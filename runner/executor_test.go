@@ -873,7 +873,7 @@ func TestPolicyCredentialsValidation(t *testing.T) {
 // spelled out only in the removal table (a bare mention anywhere else would
 // read as a live feature), so the name comes from there while the message an
 // operator sees is pinned literally.
-func TestLoadPolicyRejectsRemovedEnvFiles(t *testing.T) {
+func TestLoadPolicyRejectsRemovedField(t *testing.T) {
 	require.Len(t, removedPolicyFields, 1)
 	for field := range removedPolicyFields {
 		path := t.TempDir() + "/policy.json"

@@ -113,8 +113,13 @@ The broker and workers hold no Kubernetes credentials.
    argo-runner-broker mint 15m
    ```
 
-3. Create an operator-owned `/etc/argo-runner/policy.json` on the Linux host.
-   For a dedicated Ansible or SSH runner pool, enable egress, mount SSH keys read-only, load credentials from `.env` files (automatically redacted from logs), and optionally expose a writable output directory:
+3. Register the credentials the jobs need on the broker, then create an operator-owned `/etc/argo-runner/policy.json` on the Linux host.
+   For a dedicated Ansible or SSH runner pool, enable egress, mount SSH keys read-only, allow the `ansible` credential (the broker injects its values into the job when a runner claims it, and the runner redacts them from logs), and optionally expose a writable output directory.
+   Run `credential import` with the broker configuration (`BROKER_DATABASE_URL`, `BROKER_NAMESPACE`, `BROKER_POOL`, and `BROKER_CREDENTIAL_KEY_FILE`); see [Manage credentials](runner-broker.md#manage-credentials).
+
+   ```bash
+   argo-runner-broker credential import ansible.env --name ansible
+   ```
 
    ```json
    {
@@ -128,8 +133,8 @@ The broker and workers hold no Kubernetes credentials.
      "writableMounts": [
        "/var/lib/argo-runner/out:/out:rw"
      ],
-     "envFiles": [
-       "/etc/argo-runner/ansible.env"
+     "credentials": [
+       "ansible"
      ]
    }
    ```
@@ -157,4 +162,6 @@ See [runners.md](runners.md) for Docker-in-Docker, systemd, gVisor/Kata/Sysbox s
 | Run action prompt never appears | Host not in `ARGO_SERVER_RUN_ACTION_ALLOW_HOSTS`, or run submitted via `kubectl` without the marker annotation | Add the exact hostname to `ARGO_SERVER_RUN_ACTION_ALLOW_HOSTS` and submit from the UI (or copy `workflows-ui-action-marker` onto the Workflow). |
 | Remote Ansible/SSH job cannot connect to target hosts | `allowEgress` defaults to `false` (internal Docker network) | Set `"allowEgress": true` in `policy.json` on a dedicated pool and restrict egress with host firewall rules. |
 | Remote SSH job reports `Permission denied` or `UNPROTECTED PRIVATE KEY FILE` | Job runs as `65534:65534` and `ssh` rejects group/world-readable keys | Run `chown 65534:65534` and `chmod 0400` on the key file mounted via `readOnlyMounts`. |
+| Remote step fails before its container starts because of a credential name | The template's `credentials` names a credential that the runner policy's `credentials` list does not allow, or that is not registered on the broker | Register the credential on the broker if it is missing, then add its name to `credentials` in the policy of every runner in the pool. |
+| Remote step fails with `runner credentials are not configured on this broker` | The broker runs without `BROKER_CREDENTIAL_KEY_FILE` | Create the key Secret with `argo-runner-broker credential keygen` and restart the broker; see [Manage credentials](runner-broker.md#manage-credentials). |
 | Remote step fails with `image is not digest-pinned` | Broker and runner require immutable `@sha256:...` image references | Pin the step's image by digest (for example, `ghcr.io/org/ansible@sha256:...`). |

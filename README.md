@@ -26,7 +26,7 @@ Argo resource names, permissions, APIs, CLI commands, and URLs remain compatible
 | **Dynamic parameter sources** | Populate submit dropdowns from ConfigMaps or allowlisted HTTPS JSON APIs (with dependent selectors and Secret-backed auth headers) using caller RBAC. | [Parameter sources](docs/parameter-sources.md) |
 | **Run actions** | Surface approved HTTPS browser links and one-time codes (for example, device-code sign-in) from running pod logs. | [Run actions](docs/run-actions.md) |
 | **Per-Job concurrency** | Turn Job annotations (`max-concurrent-runs`, `on-conflict: queue\|replace\|reject`) into native Argo mutexes and semaphores on submit. | [Per-Job concurrency](docs/job-concurrency.md) |
-| **Remote Linux runners** | Combine Kubernetes steps and remote Linux host steps in one workflow via a PostgreSQL-backed broker, signed Ed25519 workers, and runner-local security policies (`readOnlyMounts`, `writableMounts`, `envFiles`, sandbox runtimes, Cosign). | [Runner broker](docs/runner-broker.md) / [Runners](docs/runners.md) |
+| **Remote Linux runners** | Combine Kubernetes steps and remote Linux host steps in one workflow via a PostgreSQL-backed broker, signed Ed25519 workers, centrally managed credentials (encrypted on the broker and injected into a job when a runner claims it), and runner-local security policies (`readOnlyMounts`, `writableMounts`, a credential allow-list, sandbox runtimes, Cosign). | [Runner broker](docs/runner-broker.md) / [Runners](docs/runners.md) |
 | **Session hardening** | Validates client tokens via `POST /auth/token`, sets `HttpOnly` + `SameSite=Strict` cookies, and refuses server auth mode on caller-scoped extensions. | [Security guidance](docs/fork-security.md) |
 
 ### Dynamic parameter sources
@@ -63,6 +63,7 @@ See [per-Job concurrency](docs/job-concurrency.md).
 
 The standalone runner broker lets one workflow combine Kubernetes steps with steps executed on remote Linux hosts.
 It provides PostgreSQL-backed queue state, runner pools and labels, signed enrollment, lease recovery, and runner-local security policies.
+Credentials are registered on the broker, stored encrypted in PostgreSQL, and injected into a remote step when a runner claims it; see [Manage credentials](docs/runner-broker.md#manage-credentials).
 
 See [the runner broker](docs/runner-broker.md) and [runner operations](docs/runners.md).
 

@@ -40,6 +40,8 @@ The runner binary (`argo-runner`, see [runners.md](runners.md)) reads these; fla
 | `BROKER_PLUGIN_TOKEN` | Plugin-only fallback when the stock agent's sidecar can inject the credential as an environment variable but cannot add a volume. |
 | `BROKER_ADMIN_TOKEN_FILE` | Optional file containing a separate bearer credential for the broker's `/v1/admin/*` fleet management and log-reading endpoints. Omit to keep the admin API disabled. |
 | `BROKER_ADMIN_TOKEN` | Optional inline fallback for `BROKER_ADMIN_TOKEN_FILE`. |
+| `BROKER_CREDENTIAL_KEY_FILE` | File with the key that encrypts [runner credentials](runner-broker.md#manage-credentials) in the broker's database (AES-256-GCM); create it from the output of `argo-runner-broker credential keygen` and mount it from a Secret. Use the same key on every replica and in the operator environment that runs the `credential` commands. Without a key the broker starts, but its credential endpoints answer `503` and jobs that request credentials fail. |
+| `BROKER_CREDENTIAL_KEY` | Inline fallback for `BROKER_CREDENTIAL_KEY_FILE` when the pod cannot mount a volume. Prefer the file. |
 | `BROKER_URL` | HTTPS origin the plugin calls; use a certificate trusted by the plugin container. |
 | `BROKER_CA_PEM` | Optional private CA PEM for the plugin's HTTPS client. |
 | `BROKER_TLS_CERT`, `BROKER_TLS_KEY` | TLS certificate and key paths for the broker HTTPS listener. |

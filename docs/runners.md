@@ -84,7 +84,7 @@ The operator owns the policy; it can only restrict what the control plane reques
   "workspaceMB": 1024,
   "readOnlyMounts": [],
   "writableMounts": [],
-  "envFiles": []
+  "credentials": []
 }
 ```
 
@@ -94,7 +94,8 @@ The operator owns the policy; it can only restrict what the control plane reques
 - `jobSigners`: pinned job-spec signer keys (see [the gate](#signed-job-specs-gate)).
 - `readOnlyMounts`: operator-owned host paths mounted read-only into job containers (format `"/host/path:/container/path"` or `"/host/path:/container/path:ro"`). Use on a dedicated runner pool for SSH keys, `tbot` or Vault Agent certificate directories, or config files. Writable options, Docker sockets, `/work`, and `/tmp` targets are rejected, and `initWorkspace` never receives these mounts. For non-root jobs (`65534:65534`), set SSH private key ownership and mode to `65534:65534` and `0400`.
 - `writableMounts`: operator-owned host directories mounted read-write into job containers (format `"/host/path:/container/path"` or `"/host/path:/container/path:rw"`). Use only on a dedicated, trusted runner pool when jobs must persist files on the runner host. Host system directories (`/etc`, `/proc`, `/sys`, `/dev`, `/boot`, `/root`, `/usr`, `/bin`, `/sbin`, `/lib`, `/lib64`, `/run`, `/var/run`), Docker sockets, `/work`, and `/tmp` targets are refused, and `initWorkspace` never receives these mounts. For non-root jobs, `chown 65534:65534` the host directory.
-- `envFiles`: operator-owned `.env` files on the runner host whose `KEY=VALUE` entries are loaded at job start (so rotations take effect immediately), take precedence over job-provided env vars, and are automatically redacted as `[REDACTED]` from streamed job logs. Supports `#` comments, optional `export ` prefixes, single/double quotes, and `\n` escapes for multiline values (256 KiB per-file limit, fail closed on missing or invalid files).
+- `credentials`: names of [credentials registered on the broker](runner-broker.md#manage-credentials) that this runner accepts. It is an allow-list that can only restrict: the broker injects the values of each requested credential into the job environment when a runner claims the job, and the runner refuses a job that names a credential missing from this list before it creates any container. Empty (the default) accepts none. The runner redacts injected values from streamed job logs, but `docker inspect` on the host still shows them.
+  The policy no longer accepts a list of operator-owned `.env` files; a policy that still carries that entry fails at startup. To migrate, run `argo-runner-broker credential import ansible.env --name ansible` with the broker configuration, then add `"credentials": ["ansible"]` to the policy.
 
 Sandbox presets ship in [`deploy/runners/`](../deploy/runners/): `policy-gvisor.json` (`runsc`), `policy-sysbox.json` (`sysbox-runc`), `policy-kata.json` (`kata-runtime`), all requiring digest-pinned images with egress off.
 Install the runtime on the host, then mount the preset as `/etc/argo-runner/policy.json`.

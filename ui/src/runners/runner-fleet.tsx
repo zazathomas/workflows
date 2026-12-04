@@ -14,6 +14,7 @@ import {Context} from '../shared/context';
 import * as nsUtils from '../shared/namespaces';
 import {services} from '../shared/services';
 import {ActiveJob, FleetResponse, PoolSnapshot, WorkerState, WorkerStatus} from '../shared/services/runner-fleet-service';
+import {CredentialPanel} from './credential-panel';
 
 import './runner-fleet.scss';
 
@@ -344,107 +345,115 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                             </button>
                         </div>
 
-                        <section className='runner-fleet__section'>
-                            <div className='runner-fleet__section-header'>
-                                <h3 className='runner-fleet__section-title'>Enrolled workers</h3>
-                                <span className='runner-fleet__section-count'>{workerRows.length} shown</span>
-                            </div>
-                            <div className='runner-fleet__table-wrap'>
-                                {workerRows.length === 0 ? (
-                                    <div className='runner-fleet__empty'>No enrolled workers match the current filters.</div>
-                                ) : (
-                                    <table className='runner-fleet__table' aria-label='Enrolled workers'>
-                                        <thead>
-                                            <tr>
-                                                <th>Worker</th>
-                                                <th>Pool</th>
-                                                <th>State</th>
-                                                <th>Labels</th>
-                                                <th>Last heartbeat</th>
-                                                <th>Active job</th>
-                                                <th>Actions</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            {workerRows.map(row => {
-                                                const {worker} = row;
-                                                const isBusy = busyWorker === worker.id;
-                                                return (
-                                                    <tr key={`${row.namespace}/${row.pool}/${worker.id}`}>
-                                                        <td>
-                                                            <div className='runner-fleet__mono'>{worker.id}</div>
-                                                            <div className='runner-fleet__meta'>
-                                                                {[worker.hostname, worker.flavour, worker.version].filter(Boolean).join(' · ') || 'No host metadata'}
-                                                            </div>
-                                                        </td>
-                                                        <td>
-                                                            <span className='runner-fleet__mono'>
-                                                                {row.namespace}/{row.pool}
-                                                            </span>
-                                                        </td>
-                                                        <td>
-                                                            <span className={`runner-fleet__status runner-fleet__status--${worker.state}`}>{capitalize(worker.state)}</span>
-                                                        </td>
-                                                        <td>
-                                                            {worker.labels && worker.labels.length > 0 ? (
-                                                                <div className='runner-fleet__labels'>
-                                                                    {worker.labels.map(label => (
-                                                                        <span key={label} className='runner-fleet__label-chip'>
-                                                                            {label}
-                                                                        </span>
-                                                                    ))}
+                        <div className='credential-panel-layout'>
+                            <section className='runner-fleet__section'>
+                                <div className='runner-fleet__section-header'>
+                                    <h3 className='runner-fleet__section-title'>Enrolled workers</h3>
+                                    <span className='runner-fleet__section-count'>{workerRows.length} shown</span>
+                                </div>
+                                <div className='runner-fleet__table-wrap'>
+                                    {workerRows.length === 0 ? (
+                                        <div className='runner-fleet__empty'>No enrolled workers match the current filters.</div>
+                                    ) : (
+                                        <table className='runner-fleet__table' aria-label='Enrolled workers'>
+                                            <thead>
+                                                <tr>
+                                                    <th>Worker</th>
+                                                    <th>Pool</th>
+                                                    <th>State</th>
+                                                    <th>Labels</th>
+                                                    <th>Last heartbeat</th>
+                                                    <th>Active job</th>
+                                                    <th>Actions</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {workerRows.map(row => {
+                                                    const {worker} = row;
+                                                    const isBusy = busyWorker === worker.id;
+                                                    return (
+                                                        <tr key={`${row.namespace}/${row.pool}/${worker.id}`}>
+                                                            <td>
+                                                                <div className='runner-fleet__mono'>{worker.id}</div>
+                                                                <div className='runner-fleet__meta'>
+                                                                    {[worker.hostname, worker.flavour, worker.version].filter(Boolean).join(' · ') || 'No host metadata'}
                                                                 </div>
-                                                            ) : (
-                                                                <span className='runner-fleet__meta'>—</span>
-                                                            )}
-                                                        </td>
-                                                        <td title={worker.lastHeartbeat || 'Never'}>{formatRelativeTime(worker.lastHeartbeat, referenceTime)}</td>
-                                                        <td>
-                                                            {worker.activeJob ? (
-                                                                <div>
-                                                                    <Link
-                                                                        className='runner-fleet__link'
-                                                                        to={uiUrl(`workflows/${worker.activeJob.namespace}/${worker.activeJob.workflowName}`)}>
-                                                                        {worker.activeJob.workflowName}
-                                                                    </Link>
-                                                                    <div className='runner-fleet__meta'>
-                                                                        {worker.activeJob.nodeName} · attempt {worker.activeJob.attempt}
+                                                            </td>
+                                                            <td>
+                                                                <span className='runner-fleet__mono'>
+                                                                    {row.namespace}/{row.pool}
+                                                                </span>
+                                                            </td>
+                                                            <td>
+                                                                <span className={`runner-fleet__status runner-fleet__status--${worker.state}`}>{capitalize(worker.state)}</span>
+                                                            </td>
+                                                            <td>
+                                                                {worker.labels && worker.labels.length > 0 ? (
+                                                                    <div className='runner-fleet__labels'>
+                                                                        {worker.labels.map(label => (
+                                                                            <span key={label} className='runner-fleet__label-chip'>
+                                                                                {label}
+                                                                            </span>
+                                                                        ))}
                                                                     </div>
-                                                                </div>
-                                                            ) : (
-                                                                <span className='runner-fleet__meta'>Idle</span>
-                                                            )}
-                                                        </td>
-                                                        <td>
-                                                            {worker.active ? (
-                                                                <div className='runner-fleet__actions'>
-                                                                    <button
-                                                                        type='button'
-                                                                        className='argo-button argo-button--base-o'
-                                                                        disabled={isBusy}
-                                                                        onClick={() => handleDrainToggle(row)}>
-                                                                        {worker.draining ? 'Resume' : 'Drain'}
-                                                                    </button>
-                                                                    <button
-                                                                        type='button'
-                                                                        className='argo-button argo-button--base-o'
-                                                                        disabled={isBusy}
-                                                                        onClick={() => handleRevoke(row)}>
-                                                                        Revoke
-                                                                    </button>
-                                                                </div>
-                                                            ) : (
-                                                                <span className='runner-fleet__meta'>Revoked</span>
-                                                            )}
-                                                        </td>
-                                                    </tr>
-                                                );
-                                            })}
-                                        </tbody>
-                                    </table>
-                                )}
+                                                                ) : (
+                                                                    <span className='runner-fleet__meta'>—</span>
+                                                                )}
+                                                            </td>
+                                                            <td title={worker.lastHeartbeat || 'Never'}>{formatRelativeTime(worker.lastHeartbeat, referenceTime)}</td>
+                                                            <td>
+                                                                {worker.activeJob ? (
+                                                                    <div>
+                                                                        <Link
+                                                                            className='runner-fleet__link'
+                                                                            to={uiUrl(`workflows/${worker.activeJob.namespace}/${worker.activeJob.workflowName}`)}>
+                                                                            {worker.activeJob.workflowName}
+                                                                        </Link>
+                                                                        <div className='runner-fleet__meta'>
+                                                                            {worker.activeJob.nodeName} · attempt {worker.activeJob.attempt}
+                                                                        </div>
+                                                                    </div>
+                                                                ) : (
+                                                                    <span className='runner-fleet__meta'>Idle</span>
+                                                                )}
+                                                            </td>
+                                                            <td>
+                                                                {worker.active ? (
+                                                                    <div className='runner-fleet__actions'>
+                                                                        <button
+                                                                            type='button'
+                                                                            className='argo-button argo-button--base-o'
+                                                                            disabled={isBusy}
+                                                                            onClick={() => handleDrainToggle(row)}>
+                                                                            {worker.draining ? 'Resume' : 'Drain'}
+                                                                        </button>
+                                                                        <button
+                                                                            type='button'
+                                                                            className='argo-button argo-button--base-o'
+                                                                            disabled={isBusy}
+                                                                            onClick={() => handleRevoke(row)}>
+                                                                            Revoke
+                                                                        </button>
+                                                                    </div>
+                                                                ) : (
+                                                                    <span className='runner-fleet__meta'>Revoked</span>
+                                                                )}
+                                                            </td>
+                                                        </tr>
+                                                    );
+                                                })}
+                                            </tbody>
+                                        </table>
+                                    )}
+                                </div>
+                            </section>
+
+                            <div className='credential-panel-column'>
+                                {filteredPools.map(p => (
+                                    <CredentialPanel key={`${p.namespace}/${p.pool}`} namespace={p.namespace} pool={p.pool} />
+                                ))}
                             </div>
-                        </section>
+                        </div>
 
                         <section className='runner-fleet__section'>
                             <div className='runner-fleet__section-header'>

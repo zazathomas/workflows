@@ -65,6 +65,35 @@ export interface FleetResponse {
     pools: PoolSnapshot[];
 }
 
+// Metadata for one credential held by a broker. Values are never returned by the
+// API: they are write-only and delivered to jobs as secret environment variables.
+export interface CredentialMetadata {
+    name: string;
+    keys: string[];
+    version: number;
+    createdBy?: string;
+    updatedBy?: string;
+    createdAt: string;
+    updatedAt: string;
+}
+
+export interface CredentialEntry {
+    name: string;
+    value: string;
+}
+
+export interface CredentialsResponse {
+    credentials: CredentialMetadata[];
+}
+
+export interface CredentialsPutRequest {
+    entries: CredentialEntry[];
+}
+
+function poolPath(namespace: string, pool: string): string {
+    return `api/v1/extensions/runner-fleet/pools/${encodeURIComponent(namespace)}/${encodeURIComponent(pool)}`;
+}
+
 export const RunnerFleetService = {
     getFleet(namespace?: string): Promise<FleetResponse> {
         const params = namespace ? `?${queryParams({namespace}).join('&')}` : '';
@@ -73,15 +102,30 @@ export const RunnerFleetService = {
 
     drainWorker(namespace: string, pool: string, workerID: string, draining: boolean): Promise<WorkerStatus> {
         return requests
-            .post(`api/v1/extensions/runner-fleet/pools/${encodeURIComponent(namespace)}/${encodeURIComponent(pool)}/workers/${encodeURIComponent(workerID)}/drain`)
+            .post(`${poolPath(namespace, pool)}/workers/${encodeURIComponent(workerID)}/drain`)
             .send({draining})
             .then(res => res.body as WorkerStatus);
     },
 
     revokeWorker(namespace: string, pool: string, workerID: string): Promise<WorkerStatus> {
+        return requests.post(`${poolPath(namespace, pool)}/workers/${encodeURIComponent(workerID)}/revoke`).then(res => res.body as WorkerStatus);
+    },
+
+    listCredentials(namespace: string, pool: string): Promise<CredentialsResponse> {
+        return requests.get(`${poolPath(namespace, pool)}/credentials`).then(res => ({credentials: (res.body as CredentialsResponse)?.credentials || []}));
+    },
+
+    // Creates or replaces the credential; values travel only in this request body.
+    setCredential(namespace: string, pool: string, name: string, entries: CredentialEntry[]): Promise<CredentialMetadata> {
+        const body: CredentialsPutRequest = {entries};
         return requests
-            .post(`api/v1/extensions/runner-fleet/pools/${encodeURIComponent(namespace)}/${encodeURIComponent(pool)}/workers/${encodeURIComponent(workerID)}/revoke`)
-            .then(res => res.body as WorkerStatus);
+            .put(`${poolPath(namespace, pool)}/credentials/${encodeURIComponent(name)}`)
+            .send(body)
+            .then(res => res.body as CredentialMetadata);
+    },
+
+    deleteCredential(namespace: string, pool: string, name: string): Promise<void> {
+        return requests.delete(`${poolPath(namespace, pool)}/credentials/${encodeURIComponent(name)}`).then((): void => undefined);
     },
 
     streamRemoteLogs(workflow: Workflow, node: NodeStatus, grep: string): Observable<LogEntry> {

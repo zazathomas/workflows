@@ -1,4 +1,4 @@
-import {fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import * as React from 'react';
 import {MemoryRouter} from 'react-router-dom';
 
@@ -103,6 +103,8 @@ const sampleFleet: FleetResponse = {
 function renderFleet(confirmResult = true) {
     const confirm = jest.fn().mockResolvedValue(confirmResult);
     const show = jest.fn();
+    // Each rendered pool mounts a credentials panel; keep its list request offline.
+    const listCredentials = jest.spyOn(services.runnerFleet, 'listCredentials').mockResolvedValue({credentials: []});
     render(
         <MemoryRouter>
             <Context.Provider value={{popup: {confirm}, notifications: {show}, navigation: {goto: jest.fn()}} as any}>
@@ -110,7 +112,7 @@ function renderFleet(confirmResult = true) {
             </Context.Provider>
         </MemoryRouter>
     );
-    return {confirm, show};
+    return {confirm, show, listCredentials};
 }
 
 afterEach(() => {
@@ -161,7 +163,32 @@ test('shows operator-scoped access notice on 403', async () => {
 test('shows empty configuration state when no runner brokers are configured', async () => {
     jest.spyOn(services.runnerFleet, 'getFleet').mockResolvedValue({configured: false, pools: []});
 
-    renderFleet();
+    const {listCredentials} = renderFleet();
 
     await waitFor(() => expect(screen.getByText('No runner brokers configured')).toBeInTheDocument());
+    expect(listCredentials).not.toHaveBeenCalled();
+});
+
+test('mounts a credentials panel for every pool in scope, beside the workers table', async () => {
+    jest.spyOn(services.runnerFleet, 'getFleet').mockResolvedValue({
+        configured: true,
+        pools: [...sampleFleet.pools, {...sampleFleet.pools[0], pool: 'gpu', workers: [], activeJobs: []}]
+    });
+
+    const {listCredentials} = renderFleet();
+
+    await waitFor(() => expect(listCredentials).toHaveBeenCalledTimes(2));
+    expect(listCredentials).toHaveBeenCalledWith('builds', 'build');
+    expect(listCredentials).toHaveBeenCalledWith('builds', 'gpu');
+
+    const workersTable = screen.getByRole('table', {name: 'Enrolled workers'});
+    const layout = workersTable.closest('.credential-panel-layout') as HTMLElement;
+    expect(layout).not.toBeNull();
+    expect(within(layout).getByRole('region', {name: 'Credentials for builds/build'})).toBeInTheDocument();
+    expect(within(layout).getByRole('region', {name: 'Credentials for builds/gpu'})).toBeInTheDocument();
+
+    // Narrowing the pool filter to one pool leaves a single panel.
+    fireEvent.change(screen.getByRole('combobox', {name: 'Filter by pool'}), {target: {value: 'builds/gpu'}});
+    expect(screen.queryByRole('region', {name: 'Credentials for builds/build'})).not.toBeInTheDocument();
+    expect(screen.getByRole('region', {name: 'Credentials for builds/gpu'})).toBeInTheDocument();
 });

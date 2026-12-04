@@ -64,6 +64,13 @@ CREATE TABLE IF NOT EXISTS runner_broker_outputs (
   job text REFERENCES runner_broker_jobs(id) ON DELETE CASCADE,
   attempt int NOT NULL, name text NOT NULL, content bytea NOT NULL,
   PRIMARY KEY(job, attempt, name)
+);
+CREATE TABLE IF NOT EXISTS runner_broker_credentials (
+  scope text NOT NULL, name text NOT NULL, version int NOT NULL DEFAULT 1,
+  nonce bytea NOT NULL, ciphertext bytea NOT NULL, keys text[] NOT NULL,
+  created_by text NOT NULL DEFAULT '', updated_by text NOT NULL DEFAULT '',
+  created timestamptz NOT NULL DEFAULT clock_timestamp(), updated timestamptz NOT NULL DEFAULT clock_timestamp(),
+  PRIMARY KEY(scope, name)
 );`
 
 // Migrate initializes the broker tables in a dedicated PostgreSQL database.
@@ -90,6 +97,9 @@ type submission struct {
 	Capabilities   []string          `json:"capabilities"`
 	TimeoutSeconds int               `json:"timeoutSeconds"`
 	Inputs         map[string][]byte `json:"inputs,omitempty"`
+	// Credentials names the broker credentials to inject at claim time. Only
+	// the names travel with the submission; values never do.
+	Credentials []string `json:"credentials,omitempty"`
 }
 
 type outcome struct {
@@ -242,6 +252,18 @@ func (s *Server) claim(ctx context.Context, worker string) (*api.JobSpec, error)
 		return nil, err
 	}
 	job.Workflow, job.NodeID, job.Task, job.RunnerID, job.Pool = in.Workflow, in.Node, in.Task, worker, s.pool
+	if len(in.Credentials) > 0 {
+		// The values join the claim response only. A request that can never be
+		// satisfied fails here instead of occupying a worker; anything else
+		// (a database or decryption failure) leaves the job queued.
+		if err := s.injectCredentials(ctx, tx, &job, &in); err != nil {
+			var rejected *rejectedJob
+			if !errors.As(err, &rejected) {
+				return nil, err
+			}
+			return nil, s.failQueued(ctx, tx, job.ID, job.Attempt, rejected.message)
+		}
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM runner_broker_outputs WHERE job=$1 AND attempt<$2`, job.ID, job.Attempt); err != nil {
 		return nil, err
 	}
@@ -249,6 +271,28 @@ func (s *Server) claim(ctx context.Context, worker string) (*api.JobSpec, error)
 		return nil, err
 	}
 	return &job, nil
+}
+
+// failQueued terminates a job the broker just selected but cannot hand out.
+// The claim already locked the row and counted the attempt; the result is
+// written only while none exists. Committing lets the worker's claim loop
+// move on to the next job.
+func (s *Server) failQueued(ctx context.Context, tx *sql.Tx, jobID string, attempt int, message string) error {
+	result, err := json.Marshal(api.Result{Phase: api.PhaseError, Message: message})
+	if err != nil {
+		return err
+	}
+	r, err := tx.ExecContext(ctx, `UPDATE runner_broker_jobs SET result=$4, finished=clock_timestamp()
+	WHERE scope=$1 AND id=$2 AND attempt=$3 AND result IS NULL`, s.scope, jobID, attempt, string(result))
+	if err != nil {
+		return err
+	}
+	if n, err := r.RowsAffected(); err != nil {
+		return err
+	} else if n != 1 {
+		return errConflict
+	}
+	return tx.Commit()
 }
 
 const live = `scope=$1 AND id=$2 AND worker=$3 AND token=$4 AND result IS NULL AND lease>clock_timestamp()

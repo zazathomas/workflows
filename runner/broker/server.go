@@ -33,11 +33,18 @@ type Config struct {
 	PluginToken string
 	AdminToken  string
 	Concurrency int
+	// CredentialKey encrypts the broker's credential store (AES-256-GCM). A
+	// broker without a key serves no credentials and fails jobs that request
+	// them.
+	CredentialKey []byte
 }
 
+// Server is one broker pool. The credential cipher is nil when the broker
+// runs without a key.
 type Server struct {
 	db                                              *sql.DB
 	scope, namespace, pool, pluginToken, adminToken string
+	cipher                                          *credentialCipher
 	concurrency                                     int
 	slots                                           chan struct{}
 	claimSlots                                      chan struct{}
@@ -49,6 +56,14 @@ func NewServer(db *sql.DB, cfg Config) (*Server, error) {
 	if db == nil || len(validation.IsDNS1123Label(cfg.Namespace)) != 0 || len(validation.IsDNS1123Label(cfg.Pool)) != 0 || !validCredential(cfg.PluginToken) || (cfg.AdminToken != "" && !validCredential(cfg.AdminToken)) || cfg.Concurrency < 1 || cfg.Concurrency > 256 {
 		return nil, errors.New("broker requires a database, DNS-label namespace and pool, random plugin token and concurrency between 1 and 256")
 	}
+	var cipher *credentialCipher
+	if len(cfg.CredentialKey) > 0 {
+		configured, err := newCredentialCipher(cfg.Namespace+"/"+cfg.Pool, cfg.CredentialKey)
+		if err != nil {
+			return nil, err
+		}
+		cipher = configured
+	}
 	return &Server{
 		db:          db,
 		scope:       cfg.Namespace + "/" + cfg.Pool,
@@ -56,6 +71,7 @@ func NewServer(db *sql.DB, cfg Config) (*Server, error) {
 		pool:        cfg.Pool,
 		pluginToken: cfg.PluginToken,
 		adminToken:  cfg.AdminToken,
+		cipher:      cipher,
 		concurrency: cfg.Concurrency,
 		slots:       make(chan struct{}, 128),
 		claimSlots:  make(chan struct{}, 80),
@@ -290,12 +306,17 @@ func (s *Server) validate(in submission) error {
 	if n.Namespace != s.namespace || len(validation.IsDNS1123Subdomain(n.Name)) != 0 || len(n.UID) == 0 || len(n.UID) > 128 || strings.ContainsRune(n.UID, 0) || len(in.Node) == 0 || len(in.Node) > 1024 || strings.ContainsRune(in.Node, 0) || (in.Node != n.Name && !strings.HasPrefix(in.Node, n.Name+".") && !strings.HasPrefix(in.Node, n.Name+"[")) || in.Retry < 0 || in.Retry > 1000 || in.TimeoutSeconds < 1 || in.TimeoutSeconds > 3600 || !api.IsDigestPinned(in.Task.Image) {
 		return errConflict
 	}
-	spec := api.RunnerTemplate{Pool: s.pool, Image: in.Task.Image, Command: in.Task.Command, Args: in.Task.Args, Env: in.Task.Env, Resources: in.Task.Resources, RunsOn: in.Capabilities}
+	spec := api.RunnerTemplate{Pool: s.pool, Image: in.Task.Image, Command: in.Task.Command, Args: in.Task.Args, Env: in.Task.Env, Resources: in.Task.Resources, RunsOn: in.Capabilities, Credentials: in.Credentials}
 	if err := spec.Validate(); err != nil {
 		return err
 	}
+	if err := validateCredentialNames(in.Credentials); err != nil {
+		return errConflict
+	}
 	for _, v := range in.Task.Env {
-		if v.SecretKeyRef != nil {
+		// Only the broker marks the values it injects; a submission must not
+		// pass off its own variables as credential-derived.
+		if v.SecretKeyRef != nil || v.Credential != "" {
 			return errConflict
 		}
 	}
@@ -551,6 +572,13 @@ func writeError(w http.ResponseWriter, err error) {
 		http.Error(w, "job state conflict", 409)
 	case errors.Is(err, errProof):
 		http.Error(w, "unauthorized runner", 401)
+	case errors.Is(err, errInvalidCredential):
+		// Validation messages carry names and limits only, never a value.
+		http.Error(w, err.Error(), http.StatusBadRequest)
+	case errors.Is(err, errCredentialLimit):
+		http.Error(w, errCredentialLimit.Error(), http.StatusConflict)
+	case errors.Is(err, errCredentialsUnavailable):
+		http.Error(w, errCredentialsUnavailable.Error(), http.StatusServiceUnavailable)
 	default:
 		http.Error(w, "broker temporarily unavailable", 503)
 	}

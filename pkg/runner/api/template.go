@@ -30,6 +30,10 @@ type RunnerTemplate struct {
 	// RunsOn requires capability labels on the runner ("gpu", "arm64"). A
 	// job is handed only to runners whose labels include every entry.
 	RunsOn []string `json:"runsOn,omitempty"`
+	// Credentials names broker-managed credentials whose entries are injected
+	// as secret environment variables when a runner claims the job. Names are
+	// DNS labels.
+	Credentials []string `json:"credentials,omitempty"`
 	// Timeout is a Go duration string ("90s", "5m"). Empty or zero means no
 	// deadline.
 	Timeout string `json:"timeout,omitempty"`
@@ -46,6 +50,9 @@ type EnvVar struct {
 	// (on the resolved wire value, never from a template): the runner uses it
 	// to redact the value from the job's logs.
 	Secret bool `json:"secret,omitempty"`
+	// Credential names the broker credential a value came from. Only the
+	// broker sets it, on resolved values; templates must not set it.
+	Credential string `json:"credential,omitempty"`
 }
 
 type SecretKeySelector struct {
@@ -117,6 +124,12 @@ var (
 	poolNamePattern   = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
 	secretNamePattern = regexp.MustCompile(`^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`)
 )
+
+// ValidEnvVarName reports whether name is a valid environment variable
+// name: a letter or underscore, then letters, digits and underscores.
+func ValidEnvVarName(name string) bool {
+	return envNamePattern.MatchString(name)
+}
 
 // ValidateRunnerLabels checks capability labels for a runner record or a
 // `runsOn` requirement: DNS labels, bounded in count and length, no
@@ -233,6 +246,9 @@ func (t *RunnerTemplate) Validate() error {
 			// for redaction (nothing to gain) and must not bypass the
 			// secretKeyRef rules.
 			return fmt.Errorf("env var %q must not set secret (the server marks resolved Secret values)", e.Name)
+		}
+		if e.Credential != "" {
+			return fmt.Errorf("env var %q must not set credential (the broker tags resolved credential values)", e.Name)
 		}
 		if len(e.Value) > MaxEnvValueBytes {
 			return fmt.Errorf("env var %q value exceeds %d bytes", e.Name, MaxEnvValueBytes)

@@ -91,6 +91,12 @@ const (
 	MaxLogChunkBytes = 256 << 10
 	// MaxLogBytes caps the total log output collected for one job.
 	MaxLogBytes = 16 << 20
+	// MaxCredentialsPerJob caps how many named credentials one job may request.
+	MaxCredentialsPerJob = 16
+	// MaxCredentialsPerScope caps how many credentials one broker pool stores.
+	MaxCredentialsPerScope = 64
+	// MaxCredentialBytes caps the total plaintext of one credential.
+	MaxCredentialBytes = 256 << 10
 	// MaxClaimResponseBytes caps the claim response body the gate is willing
 	// to buffer. A legal claim can be large (MaxEnvVars values of up to
 	// MaxEnvValueBytes plus artifacts), so the cap is generous; a larger body
@@ -213,6 +219,10 @@ type JobSpec struct {
 	Task   JobTemplate `json:"task"`
 	// RunnerID is the runner that claimed the job.
 	RunnerID string `json:"runnerID,omitempty"`
+	// Credentials lists the named credentials the broker resolved into
+	// Task.Env for this job (see EnvVar.Credential). The runner policy
+	// checks it against its allow-list before creating a container.
+	Credentials []string `json:"credentials,omitempty"`
 	// Token is the single-use job token, bound to the lease and runner. It
 	// authorises heartbeat and result submission.
 	Token string `json:"token"`

@@ -30,9 +30,10 @@ type RunnerTemplate struct {
 	// RunsOn requires capability labels on the runner ("gpu", "arm64"). A
 	// job is handed only to runners whose labels include every entry.
 	RunsOn []string `json:"runsOn,omitempty"`
-	// Credentials names broker-managed credentials whose entries are injected
-	// as secret environment variables when a runner claims the job. Names are
-	// DNS labels.
+	// Credentials names the broker-managed credentials the job needs, as
+	// DNS labels ("registry-login", "prod-api"). The broker resolves them
+	// when the job is claimed and delivers the entries as secret env vars. A
+	// runner whose policy allow-list omits one of the names refuses the job.
 	Credentials []string `json:"credentials,omitempty"`
 	// Timeout is a Go duration string ("90s", "5m"). Empty or zero means no
 	// deadline.
@@ -50,8 +51,9 @@ type EnvVar struct {
 	// (on the resolved wire value, never from a template): the runner uses it
 	// to redact the value from the job's logs.
 	Secret bool `json:"secret,omitempty"`
-	// Credential names the broker credential a value came from. Only the
-	// broker sets it, on resolved values; templates must not set it.
+	// Credential names the broker-managed credential a resolved value came
+	// from. The broker sets it at claim time, together with Secret. A
+	// template must not set it: Validate rejects that, as it does Secret.
 	Credential string `json:"credential,omitempty"`
 }
 
@@ -125,31 +127,38 @@ var (
 	secretNamePattern = regexp.MustCompile(`^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`)
 )
 
-// ValidEnvVarName reports whether name is a valid environment variable
-// name: a letter or underscore, then letters, digits and underscores.
-func ValidEnvVarName(name string) bool {
-	return envNamePattern.MatchString(name)
-}
-
 // ValidateRunnerLabels checks capability labels for a runner record or a
 // `runsOn` requirement: DNS labels, bounded in count and length, no
 // duplicates (a duplicate is almost always a typo).
 func ValidateRunnerLabels(labels []string) error {
-	if len(labels) > MaxRunnerLabels {
-		return fmt.Errorf("%d labels exceeds the limit of %d", len(labels), MaxRunnerLabels)
+	return validateDNSLabelList("label", labels, MaxRunnerLabels, MaxRunnerLabelLength)
+}
+
+// validateCredentialNames checks the credential names a template requests
+// with the rules that apply to runner labels.
+func validateCredentialNames(names []string) error {
+	return validateDNSLabelList("credential", names, MaxCredentialsPerJob, MaxRunnerLabelLength)
+}
+
+// validateDNSLabelList checks that every entry is a DNS label, that there
+// are no more than maxCount of them and none longer than maxLength, and that
+// none is repeated. noun names the entries in error messages.
+func validateDNSLabelList(noun string, values []string, maxCount, maxLength int) error {
+	if len(values) > maxCount {
+		return fmt.Errorf("%d %ss exceeds the limit of %d", len(values), noun, maxCount)
 	}
-	seen := make(map[string]struct{}, len(labels))
-	for _, label := range labels {
-		if len(label) > MaxRunnerLabelLength {
-			return fmt.Errorf("label %q exceeds %d characters", label, MaxRunnerLabelLength)
+	seen := make(map[string]struct{}, len(values))
+	for _, v := range values {
+		if len(v) > maxLength {
+			return fmt.Errorf("%s %q exceeds %d characters", noun, v, maxLength)
 		}
-		if !poolNamePattern.MatchString(label) {
-			return fmt.Errorf("label %q is not a valid DNS label", label)
+		if !poolNamePattern.MatchString(v) {
+			return fmt.Errorf("%s %q is not a valid DNS label", noun, v)
 		}
-		if _, dup := seen[label]; dup {
-			return fmt.Errorf("label %q is listed twice", label)
+		if _, dup := seen[v]; dup {
+			return fmt.Errorf("%s %q is listed twice", noun, v)
 		}
-		seen[label] = struct{}{}
+		seen[v] = struct{}{}
 	}
 	return nil
 }
@@ -234,6 +243,9 @@ func (t *RunnerTemplate) Validate() error {
 	if err := ValidateRunnerLabels(t.RunsOn); err != nil {
 		return fmt.Errorf("invalid runsOn: %w", err)
 	}
+	if err := validateCredentialNames(t.Credentials); err != nil {
+		return fmt.Errorf("invalid credentials: %w", err)
+	}
 	if len(t.Env) > MaxEnvVars {
 		return fmt.Errorf("runner template has %d env vars, limit is %d", len(t.Env), MaxEnvVars)
 	}
@@ -248,6 +260,7 @@ func (t *RunnerTemplate) Validate() error {
 			return fmt.Errorf("env var %q must not set secret (the server marks resolved Secret values)", e.Name)
 		}
 		if e.Credential != "" {
+			// Same reason as Secret: the broker tags the values it resolves.
 			return fmt.Errorf("env var %q must not set credential (the broker tags resolved credential values)", e.Name)
 		}
 		if len(e.Value) > MaxEnvValueBytes {

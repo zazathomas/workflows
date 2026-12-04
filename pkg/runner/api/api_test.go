@@ -4,7 +4,11 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -27,6 +31,7 @@ func TestParseRunnerTemplateValid(t *testing.T) {
 		"command": ["echo"],
 		"args": ["hi"],
 		"env": [{"name": "FOO", "value": "bar"}, {"name": "TOKEN", "secretKeyRef": {"name": "build-creds", "key": "token"}}],
+		"credentials": ["registry-login", "prod-api"],
 		"resources": {"cpuMillis": 250, "memoryMB": 128},
 		"timeout": "90s"
 	}}`)
@@ -34,6 +39,7 @@ func TestParseRunnerTemplateValid(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "build", rt.Pool)
 	assert.Equal(t, "docker.io/library/busybox:1.37", rt.Image)
+	assert.Equal(t, []string{"registry-login", "prod-api"}, rt.Credentials)
 	require.Len(t, rt.Env, 2)
 	assert.Equal(t, EnvVar{Name: "TOKEN", SecretKeyRef: &SecretKeySelector{Name: "build-creds", Key: "token"}}, rt.Env[1])
 	d, err := rt.TimeoutDuration()
@@ -252,4 +258,242 @@ func TestJobSpecSignature(t *testing.T) {
 	tampered = *spec
 	tampered.Token = "other-token"
 	assert.False(t, VerifyJobSpecSignature(&tampered, signature, []ed25519.PublicKey{publicKey}))
+}
+
+func TestRunnerTemplateCredentials(t *testing.T) {
+	maxLength := strings.Repeat("a", MaxRunnerLabelLength)
+	atLimit := make([]string, MaxCredentialsPerJob)
+	for i := range atLimit {
+		atLimit[i] = fmt.Sprintf("cred-%02d", i)
+	}
+	overLimit := append(append([]string{}, atLimit...), "one-too-many")
+	for name, tc := range map[string]struct {
+		credentials []string
+		wantErr     string
+	}{
+		"absent":        {},
+		"empty":         {credentials: []string{}},
+		"valid":         {credentials: []string{"registry-login", "prod-api", "a1"}},
+		"max length":    {credentials: []string{maxLength}},
+		"at limit":      {credentials: atLimit},
+		"uppercase":     {credentials: []string{"Prod_API"}, wantErr: `credential "Prod_API" is not a valid DNS label`},
+		"leading dash":  {credentials: []string{"-nope"}, wantErr: `credential "-nope" is not a valid DNS label`},
+		"trailing dash": {credentials: []string{"nope-"}, wantErr: `credential "nope-" is not a valid DNS label`},
+		"dots":          {credentials: []string{"prod.api"}, wantErr: `credential "prod.api" is not a valid DNS label`},
+		"empty name":    {credentials: []string{""}, wantErr: `credential "" is not a valid DNS label`},
+		"too long":      {credentials: []string{maxLength + "a"}, wantErr: fmt.Sprintf("credential %q exceeds %d characters", maxLength+"a", MaxRunnerLabelLength)},
+		"duplicate":     {credentials: []string{"a", "b", "a"}, wantErr: `credential "a" is listed twice`},
+		"over limit":    {credentials: overLimit, wantErr: fmt.Sprintf("%d credentials exceeds the limit of %d", MaxCredentialsPerJob+1, MaxCredentialsPerJob)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := (&RunnerTemplate{Pool: "build", Image: "busybox", Credentials: tc.credentials}).Validate()
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Equal(t, "invalid credentials: "+tc.wantErr, err.Error())
+		})
+	}
+}
+
+func TestRunnerTemplateRejectsCredentialOnEnvVar(t *testing.T) {
+	_, err := ParseRunnerTemplate(mustPlugin(t, `{"runner": {"pool": "p", "image": "busybox", "env": [{"name": "TOKEN", "value": "v", "credential": "registry-login"}]}}`))
+	require.Error(t, err)
+	assert.Equal(t, `env var "TOKEN" must not set credential (the broker tags resolved credential values)`, err.Error())
+
+	// An empty credential is the same as an unset one.
+	rt, err := ParseRunnerTemplate(mustPlugin(t, `{"runner": {"pool": "p", "image": "busybox", "env": [{"name": "TOKEN", "value": "v", "credential": ""}]}}`))
+	require.NoError(t, err)
+	assert.Empty(t, rt.Env[0].Credential)
+}
+
+func TestCredentialJSONFields(t *testing.T) {
+	// Both fields are omitted when empty, so specs without credentials keep
+	// their exact wire form (and signatures made before the fields existed
+	// still verify).
+	plain, err := json.Marshal(&JobSpec{ID: "j", Task: JobTemplate{Image: "busybox", Env: []EnvVar{{Name: "A", Value: "b"}}}})
+	require.NoError(t, err)
+	assert.NotContains(t, string(plain), `"credentials"`)
+	assert.NotContains(t, string(plain), `"credential"`)
+
+	spec := &JobSpec{
+		ID:          "j",
+		Credentials: []string{"registry-login"},
+		Task: JobTemplate{Image: "busybox", Env: []EnvVar{
+			{Name: "REGISTRY_USER", Value: "deploy", Secret: true, Credential: "registry-login"},
+			{Name: "PLAIN", Value: "b"},
+		}},
+	}
+	raw, err := json.Marshal(spec)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{
+		"id": "j", "pool": "", "attempt": 0, "deadline": "0001-01-01T00:00:00Z", "workflow": {"uid": "", "name": "", "namespace": ""}, "nodeID": "",
+		"task": {"image": "busybox", "inputs": {}, "outputs": {}, "env": [
+			{"name": "REGISTRY_USER", "value": "deploy", "secret": true, "credential": "registry-login"},
+			{"name": "PLAIN", "value": "b"}
+		]},
+		"credentials": ["registry-login"], "token": ""
+	}`, string(raw))
+	var back JobSpec
+	require.NoError(t, json.Unmarshal(raw, &back))
+	assert.Equal(t, spec.Credentials, back.Credentials)
+	assert.Equal(t, spec.Task.Env, back.Task.Env)
+
+	// The job-spec signature covers both: the requested names and the tags
+	// on the resolved values.
+	_, signerKey, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	publicKey := signerKey.Public().(ed25519.PublicKey)
+	signature, err := SignJobSpec(signerKey, spec)
+	require.NoError(t, err)
+	assert.True(t, VerifyJobSpecSignature(spec, signature, []ed25519.PublicKey{publicKey}))
+	tampered := *spec
+	tampered.Credentials = nil
+	assert.False(t, VerifyJobSpecSignature(&tampered, signature, []ed25519.PublicKey{publicKey}))
+	tampered = *spec
+	tampered.Task.Env = append([]EnvVar{}, spec.Task.Env...)
+	tampered.Task.Env[0].Credential = "other-credential"
+	assert.False(t, VerifyJobSpecSignature(&tampered, signature, []ed25519.PublicKey{publicKey}))
+}
+
+func TestParseEnvFile(t *testing.T) {
+	for name, tc := range map[string]struct {
+		input string
+		want  []EnvVar
+	}{
+		"empty file":               {input: ""},
+		"only comments and blanks": {input: "# comment\n\n   \n\t# indented comment\n\r\n"},
+		"plain values": {
+			input: "A=1\nB=two words\nURL=https://host/path?a=b&c=d\n",
+			want:  []EnvVar{{Name: "A", Value: "1"}, {Name: "B", Value: "two words"}, {Name: "URL", Value: "https://host/path?a=b&c=d"}},
+		},
+		"surrounding whitespace": {input: "  A  =  1  \n", want: []EnvVar{{Name: "A", Value: "1"}}},
+		"no trailing newline":    {input: "A=1", want: []EnvVar{{Name: "A", Value: "1"}}},
+		"crlf line endings":      {input: "A=1\r\nB='two'\r\n", want: []EnvVar{{Name: "A", Value: "1"}, {Name: "B", Value: "two"}}},
+		"blank values":           {input: "A=\nB=\n", want: []EnvVar{{Name: "A"}, {Name: "B"}}},
+		"export prefix": {
+			input: "export A=1\nexport  B=2\nexportC=3\nexport=4\n",
+			want:  []EnvVar{{Name: "A", Value: "1"}, {Name: "B", Value: "2"}, {Name: "exportC", Value: "3"}, {Name: "export", Value: "4"}},
+		},
+		"single quotes are literal": {
+			input: "A='lit \\n value'\nB='has \"quotes\" and = signs'\nC=''\n",
+			want:  []EnvVar{{Name: "A", Value: `lit \n value`}, {Name: "B", Value: `has "quotes" and = signs`}, {Name: "C"}},
+		},
+		"double quotes have escapes": {
+			input: "A=\"line1\\nline2\"\nB=\"tab\\there\"\nC=\"cr\\rhere\"\nD=\"quote\\\"here\"\nE=\"back\\\\slash\"\nF=\"unknown\\qescape\"\nG=\"\"\nH=\"ends with a backslash\\\\\"\n",
+			want: []EnvVar{
+				{Name: "A", Value: "line1\nline2"},
+				{Name: "B", Value: "tab\there"},
+				{Name: "C", Value: "cr\rhere"},
+				{Name: "D", Value: `quote"here`},
+				{Name: "E", Value: `back\slash`},
+				{Name: "F", Value: `unknown\qescape`},
+				{Name: "G"},
+				{Name: "H", Value: `ends with a backslash\`},
+			},
+		},
+		"duplicate keys are kept in order": {
+			input: "A=first\nB=x\nA=second\n",
+			want:  []EnvVar{{Name: "A", Value: "first"}, {Name: "B", Value: "x"}, {Name: "A", Value: "second"}},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := ParseEnvFile(strings.NewReader(tc.input))
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestParseEnvFileErrors(t *testing.T) {
+	for name, tc := range map[string]struct{ input, wantErr string }{
+		"not an assignment":         {"WHAT\n", "line 1: expected KEY=VALUE"},
+		"export without a value":    {"export \n", "line 1: expected KEY=VALUE"},
+		"name starts with a digit":  {"1BAD=x\n", `line 1: invalid variable name "1BAD"`},
+		"empty name":                {"=x\n", `line 1: invalid variable name ""`},
+		"dash in name":              {"A-B=x\n", `line 1: invalid variable name "A-B"`},
+		"unterminated single quote": {"A='oops\n", "line 1: unterminated single-quoted value"},
+		"unterminated double quote": {"A=\"oops\n", "line 1: unterminated double-quoted value"},
+		"lone quote":                {"A='\n", "line 1: unterminated single-quoted value"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := ParseEnvFile(strings.NewReader(tc.input))
+			require.Error(t, err)
+			assert.Equal(t, tc.wantErr, err.Error())
+			assert.Nil(t, got)
+		})
+	}
+
+	// Line numbers count comments and blank lines. The message names no
+	// file: the caller wraps it with the path.
+	_, err := ParseEnvFile(strings.NewReader("# header\n\nOK=1\n\nBROKEN\n"))
+	require.Error(t, err)
+	assert.Equal(t, "line 5: expected KEY=VALUE", err.Error())
+	assert.Equal(t, "/etc/argo-runner/creds.env: line 5: expected KEY=VALUE", fmt.Errorf("%s: %w", "/etc/argo-runner/creds.env", err).Error())
+}
+
+func TestParseEnvFileSizeLimit(t *testing.T) {
+	atLimit := "A=" + strings.Repeat("x", MaxEnvFileBytes-2)
+	vars, err := ParseEnvFile(strings.NewReader(atLimit))
+	require.NoError(t, err)
+	require.Len(t, vars, 1)
+	assert.Len(t, vars[0].Value, MaxEnvFileBytes-2)
+
+	_, err = ParseEnvFile(strings.NewReader(atLimit + "\nB=1"))
+	require.Error(t, err)
+	assert.Equal(t, fmt.Sprintf("env file exceeds %d byte limit", MaxEnvFileBytes), err.Error())
+
+	// A failing reader is reported as such, not treated as a short file.
+	_, err = ParseEnvFile(iotest.ErrReader(errors.New("disk on fire")))
+	require.Error(t, err)
+	assert.Equal(t, "reading env file: disk on fire", err.Error())
+}
+
+func TestValidEnvVarName(t *testing.T) {
+	for _, name := range []string{"A", "a", "_", "_private", "a1_B2", "A_"} {
+		assert.True(t, ValidEnvVarName(name), name)
+	}
+	for _, name := range []string{"", "1A", "A-B", "A B", "A.B", "A\n", "Ä", "A=B"} {
+		assert.False(t, ValidEnvVarName(name), name)
+	}
+
+	// The template validator and the .env parser accept the same names.
+	for _, name := range []string{"A", "_", "a1_B2", "1A", "A-B"} {
+		templateErr := (&RunnerTemplate{Pool: "p", Image: "busybox", Env: []EnvVar{{Name: name, Value: "v"}}}).Validate()
+		_, fileErr := ParseEnvFile(strings.NewReader(name + "=v\n"))
+		if ValidEnvVarName(name) {
+			assert.NoError(t, templateErr, name)
+			assert.NoError(t, fileErr, name)
+		} else {
+			assert.Error(t, templateErr, name)
+			assert.Error(t, fileErr, name)
+		}
+	}
+}
+
+func TestParseEnvValue(t *testing.T) {
+	for raw, want := range map[string]string{
+		"":                          "",
+		"plain value":               "plain value",
+		"'literal \\n'":             `literal \n`,
+		"''":                        "",
+		`""`:                        "",
+		`"a\nb"`:                    "a\nb",
+		`"a\rb"`:                    "a\rb",
+		`"a\tb"`:                    "a\tb",
+		`"a\"b"`:                    `a"b`,
+		`"a\\b"`:                    `a\b`,
+		`"a\qb"`:                    `a\qb`,
+		`"ends with a backslash\\"`: `ends with a backslash\`,
+	} {
+		got, err := ParseEnvValue(raw)
+		require.NoError(t, err)
+		assert.Equal(t, want, got, "%q", raw)
+	}
+	for _, raw := range []string{"'", "'open", `"`, `"open`, `'open"`, `"open'`} {
+		_, err := ParseEnvValue(raw)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "unterminated", "%q", raw)
+	}
 }

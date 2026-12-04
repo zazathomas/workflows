@@ -87,16 +87,21 @@ const (
 	MaxRunnerLabels = 8
 	// MaxRunnerLabelLength caps one runner label (a DNS label).
 	MaxRunnerLabelLength = 32
+	// MaxCredentialsPerJob caps how many credentials one template may
+	// request.
+	MaxCredentialsPerJob = 16
+	// MaxCredentialsPerScope caps how many credentials one broker (one pool's
+	// scope) stores.
+	MaxCredentialsPerScope = 64
+	// MaxCredentialBytes caps the total plaintext of one credential, all of
+	// its entries together, before the broker encrypts it.
+	MaxCredentialBytes = 256 << 10
+	// MaxEnvFileBytes caps the size of a .env file ParseEnvFile accepts.
+	MaxEnvFileBytes = 256 << 10
 	// MaxLogChunkBytes caps a single log chunk sent by a runner.
 	MaxLogChunkBytes = 256 << 10
 	// MaxLogBytes caps the total log output collected for one job.
 	MaxLogBytes = 16 << 20
-	// MaxCredentialsPerJob caps how many named credentials one job may request.
-	MaxCredentialsPerJob = 16
-	// MaxCredentialsPerScope caps how many credentials one broker pool stores.
-	MaxCredentialsPerScope = 64
-	// MaxCredentialBytes caps the total plaintext of one credential.
-	MaxCredentialBytes = 256 << 10
 	// MaxClaimResponseBytes caps the claim response body the gate is willing
 	// to buffer. A legal claim can be large (MaxEnvVars values of up to
 	// MaxEnvValueBytes plus artifacts), so the cap is generous; a larger body
@@ -217,12 +222,15 @@ type JobSpec struct {
 	// NodeID is the workflow node this job fulfils.
 	NodeID string      `json:"nodeID"`
 	Task   JobTemplate `json:"task"`
+	// Credentials lists the broker-managed credential names the template
+	// requested. The broker resolves them when the job is claimed and
+	// appends the entries to Task.Env with Secret set and Credential naming
+	// the credential they came from. The names stay on the spec so the
+	// runner can check them against its policy allow-list before it creates
+	// a container.
+	Credentials []string `json:"credentials,omitempty"`
 	// RunnerID is the runner that claimed the job.
 	RunnerID string `json:"runnerID,omitempty"`
-	// Credentials lists the named credentials the broker resolved into
-	// Task.Env for this job (see EnvVar.Credential). The runner policy
-	// checks it against its allow-list before creating a container.
-	Credentials []string `json:"credentials,omitempty"`
 	// Token is the single-use job token, bound to the lease and runner. It
 	// authorises heartbeat and result submission.
 	Token string `json:"token"`

@@ -13730,7 +13730,7 @@
           "$ref": "#/definitions/io.k8s.api.core.v1.ObjectFieldSelector"
         },
         "fileKeyRef": {
-          "description": "FileKeyRef selects a key of the env file. Requires the EnvFiles feature gate to be enabled.",
+          "description": "FileKeyRef selects a key of the env file. Requires the env-files feature gate to be enabled.",
           "$ref": "#/definitions/io.k8s.api.core.v1.FileKeySelector"
         },
         "resourceFieldRef": {
@@ -13924,7 +13924,7 @@
       ],
       "properties": {
         "key": {
-          "description": "The key within the env file. An invalid key will prevent the pod from starting. The keys defined within a source may consist of any printable ASCII characters except '='. During Alpha stage of the EnvFiles feature gate, the key size is limited to 128 characters.",
+          "description": "The key within the env file. An invalid key will prevent the pod from starting. The keys defined within a source may consist of any printable ASCII characters except '='. During the Alpha stage of the env-files feature gate, the key size is limited to 128 characters.",
           "type": "string"
         },
         "optional": {

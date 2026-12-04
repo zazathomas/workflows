@@ -4,6 +4,7 @@ import {useContext, useEffect, useRef, useState} from 'react';
 import {Observable} from 'rxjs';
 import {filter, map, publishReplay, refCount, tap} from 'rxjs/operators';
 
+import {copyText} from '../../../shared/clipboard';
 import {Button} from '../../../shared/components/button';
 import {ErrorNotice} from '../../../shared/components/error-notice';
 import {InfoIcon, WarningIcon} from '../../../shared/components/fa-icons';
@@ -15,6 +16,7 @@ import {execSpec} from '../../../shared/models';
 import {getPodName, getTemplateNameFromNode} from '../../../shared/pod-name';
 import {ScopedLocalStorage} from '../../../shared/scoped-local-storage';
 import {services} from '../../../shared/services';
+import {isRunnerNode} from '../../../shared/template-resolution';
 import {useLocalStorage} from '../../../shared/use-local-storage';
 import {isArgoRuntimeLog} from './argo-runtime-log';
 import {FullHeightLogsViewer} from './full-height-logs-viewer';
@@ -85,7 +87,9 @@ export function WorkflowLogsViewer({workflow, initialNodeId, initialPodName, con
     const storage = new ScopedLocalStorage('workflow-logs-viewer');
 
     const {popup} = useContext(Context);
-    const [podName, setPodName] = useState(initialPodName || '');
+    const initialNode = initialNodeId ? workflow.status.nodes?.[initialNodeId] : undefined;
+    const initialSelection = initialPodName || (isRunnerNode(workflow, initialNode) ? initialNode.name : '');
+    const [podName, setPodName] = useState(initialSelection);
     const [selectedContainer, setContainer] = useState(container);
     const [grep, setGrep] = useState('');
     const [error, setError] = useState<Error>();
@@ -131,21 +135,26 @@ export function WorkflowLogsViewer({workflow, initialNodeId, initialPodName, con
         setUITimezone(timezone);
     }, [timezone]);
 
-    // Map pod names to node IDs before creating the log stream; the selected
-    // node can change as a newly submitted Run reports its pods.
+    // Map pod/remote-step names to node IDs before creating the log stream; the selected
+    // node can change as a newly submitted Run reports its pods or remote steps.
     const podNamesToNodeIDs = new Map<string, string>();
     const podNames = [{value: '', label: 'All'}].concat(
         Object.values(workflow.status.nodes || {})
-            .filter(x => x.type === 'Pod')
+            .filter(x => x.type === 'Pod' || isRunnerNode(workflow, x))
             .map(targetNode => {
                 const {name, id, displayName} = targetNode;
+                if (isRunnerNode(workflow, targetNode)) {
+                    podNamesToNodeIDs.set(name, id);
+                    return {value: name, label: (displayName || name) + ' (remote)'};
+                }
                 const targetPodName = getPodName(workflow, targetNode);
                 podNamesToNodeIDs.set(targetPodName, id);
                 return {value: targetPodName, label: (displayName || name) + ' (' + targetPodName + ')'};
             })
     );
-    const nodeId = initialNodeId || podNamesToNodeIDs.get(podName);
+    const nodeId = podNamesToNodeIDs.get(podName) || (podName === initialSelection ? initialNodeId : undefined);
     const node = workflow.status.nodes?.[nodeId];
+    const remoteStep = isRunnerNode(workflow, node);
 
     useEffect(() => {
         setError(null);
@@ -283,27 +292,14 @@ export function WorkflowLogsViewer({workflow, initialNodeId, initialPodName, con
     }
 
     async function copyLogs() {
-        const text = plainLogLines.current.join('');
-        try {
-            if (navigator.clipboard && navigator.clipboard.writeText) {
-                await navigator.clipboard.writeText(text);
-            } else {
-                // non-secure contexts (plain http off localhost) have no clipboard
-                // API; fall back to the legacy copy so the button still works
-                const textarea = document.createElement('textarea');
-                textarea.value = text;
-                textarea.style.position = 'fixed';
-                textarea.style.opacity = '0';
-                document.body.appendChild(textarea);
-                textarea.select();
-                document.execCommand('copy');
-                document.body.removeChild(textarea);
-            }
-            setCopied(true);
-            window.setTimeout(() => setCopied(false), COPY_FEEDBACK_MS);
-        } catch (err) {
-            setError(new Error('Could not copy the logs: ' + (err as Error).message));
+        // Handles the non-secure-context fallback internally.
+        const ok = await copyText(plainLogLines.current.join(''));
+        if (!ok) {
+            setError(new Error('Could not copy the logs to the clipboard.'));
+            return;
         }
+        setCopied(true);
+        window.setTimeout(() => setCopied(false), COPY_FEEDBACK_MS);
     }
 
     function downloadLogs() {
@@ -343,27 +339,35 @@ export function WorkflowLogsViewer({workflow, initialNodeId, initialPodName, con
                             setPodName(item.value);
                         }}
                     />{' '}
-                    /{' '}
-                    <Autocomplete
-                        items={containers}
-                        value={candidateContainer}
-                        onSelect={v => {
-                            setCandidateContainer(v);
-                            setContainer(v);
-                        }}
-                        onChange={v => setCandidateContainer(v.target.value)}
-                        renderInput={props => (
-                            <input
-                                {...props}
-                                onKeyUp={event => {
-                                    if (event.keyCode === 13) {
-                                        // ENTER, to confirm custom container name input
-                                        setContainer(candidateContainer);
-                                    }
+                    {remoteStep ? (
+                        <span className='workflow-logs-viewer__remote-badge' title='Live log stream from the remote runner broker'>
+                            <i className='fa fa-server' aria-hidden='true' /> Remote runner
+                        </span>
+                    ) : (
+                        <>
+                            /{' '}
+                            <Autocomplete
+                                items={containers}
+                                value={candidateContainer}
+                                onSelect={v => {
+                                    setCandidateContainer(v);
+                                    setContainer(v);
                                 }}
+                                onChange={v => setCandidateContainer(v.target.value)}
+                                renderInput={props => (
+                                    <input
+                                        {...props}
+                                        onKeyUp={event => {
+                                            if (event.keyCode === 13) {
+                                                // ENTER, to confirm custom container name input
+                                                setContainer(candidateContainer);
+                                            }
+                                        }}
+                                    />
+                                )}
                             />
-                        )}
-                    />
+                        </>
+                    )}
                     <Button onClick={popupJsonFieldSelector} icon={'exchange-alt'} title={'Choose which JSON fields to display'}>
                         Log Fields
                     </Button>

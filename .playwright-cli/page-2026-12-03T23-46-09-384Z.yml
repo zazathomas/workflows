@@ -1,0 +1,469 @@
+- generic:
+  - generic:
+    - generic [aria-hidden]:
+      - link:
+        - /url: "#main-canvas"
+        - text: Skip to content
+      - banner:
+        - generic:
+          - link:
+            - /url: /
+            - generic: Curio
+          - generic:
+            - button: K
+            - button:
+              - generic: Dark
+            - button
+            - generic: dev@localhost
+            - button: Sign out
+      - generic:
+        - navigation:
+          - list:
+            - listitem:
+              - link:
+                - /url: /
+                - generic [aria-hidden]: "[1]"
+                - generic: Gallery
+            - listitem:
+              - link:
+                - /url: /settings
+                - generic [aria-hidden]: "[2]"
+                - generic: Settings
+            - listitem:
+              - link:
+                - /url: /admin
+                - generic [aria-hidden]: "[3]"
+                - generic: Operator
+            - listitem:
+              - link:
+                - /url: /confirmations
+                - generic [aria-hidden]: "[4]"
+                - generic: Confirmations
+                - generic: "1"
+        - main:
+          - generic:
+            - generic:
+              - generic:
+                - heading [level=1]: Artifacts
+                - paragraph: Everything agents and teammates publish, versioned at a stable URL.
+              - button: New artifact
+            - generic:
+              - complementary:
+                - generic:
+                  - heading [level=2]: Directories
+                  - generic: "3"
+                - tree:
+                  - treeitem [selected]:
+                    - generic:
+                      - button [pressed]:
+                        - generic: All my artifacts
+                  - treeitem:
+                    - generic:
+                      - button:
+                        - generic: zaza
+                      - generic: "0"
+                      - button
+                      - button
+                  - treeitem [expanded]:
+                    - generic:
+                      - button
+                      - button:
+                        - generic: zazzaa
+                      - generic: "0"
+                      - button
+                      - button
+                    - group:
+                      - treeitem:
+                        - generic:
+                          - button:
+                            - generic: test
+                          - generic: "1"
+                          - button
+                          - button
+                - paragraph: Drag artifacts or folders to organize.
+                - generic:
+                  - generic: New folder name
+                  - textbox:
+                    - /placeholder: New folder name
+                  - button: Create folder
+              - generic:
+                - generic:
+                  - tablist:
+                    - tab [selected]: Owned
+                    - tab: Shared with me
+                    - tab: Templates
+                    - tab: This session
+                  - group:
+                    - button [pressed]: Grid view
+                    - button: Table view
+                - generic:
+                  - generic: Search artifacts
+                  - textbox:
+                    - /placeholder: Search title or content
+                  - generic: Filter by type
+                  - button:
+                    - generic: All types
+                  - generic: Filter by tag
+                  - combobox
+                  - button: ★ Starred
+                - list:
+                  - listitem:
+                    - generic:
+                      - generic [aria-hidden]: 📊
+                      - generic:
+                        - link:
+                          - /url: /a/amber-ember-70e180
+                          - text: "Example Board: Release 4.2 — Epics, Tasks & Subtasks"
+                        - paragraph:
+                          - text: Board ·
+                          - generic: v14
+                          - text: · 59m ago
+                      - button: ☆
+                    - paragraph: Sample Kanban board showing epics, tasks and subtasks across Backlog, Ready, In Progress, In Review and Done.
+                    - generic:
+                      - code: amber-ember-70e180
+                      - button:
+                        - generic [aria-hidden]: ⋯
+                  - listitem:
+                    - generic:
+                      - generic [aria-hidden]: ▦
+                      - generic:
+                        - link:
+                          - /url: /a/hidden-ridge-9ce6c2
+                          - text: Untitled
+                        - paragraph:
+                          - text: CSV ·
+                          - generic: v1
+                          - text: · 1h ago
+                      - button: ☆
+                    - generic:
+                      - code: hidden-ridge-9ce6c2
+                      - button:
+                        - generic [aria-hidden]: ⋯
+                  - listitem:
+                    - generic:
+                      - generic [aria-hidden]: 🛠️
+                      - generic:
+                        - link:
+                          - /url: /a/humble-beacon-3a8a89
+                          - text: Curio MCP/API — Developer Fix Checklist
+                        - paragraph:
+                          - text: Markdown ·
+                          - generic: v1
+                          - text: · 1h ago
+                      - button: ☆
+                    - paragraph: "Developer-ready fix list consolidating four review passes of the Curio MCP tools: severity-tagged (P0-P4), exact repro steps, actual vs expected behavior, and a concrete fix per item. Supersedes the earlier narrative checklist (polar-forest-649c54), which hit its 5-version cap."
+                    - generic:
+                      - code: humble-beacon-3a8a89
+                      - button:
+                        - generic [aria-hidden]: ⋯
+                  - listitem:
+                    - generic:
+                      - generic [aria-hidden]: ▤
+                      - generic:
+                        - link:
+                          - /url: /a/solar-nebula-2a6bf2
+                          - text: probe code weird lang
+                        - paragraph:
+                          - text: Code ·
+                          - generic: v1
+                          - text: · 1h ago
+                      - button: ☆
+                    - generic:
+                      - code: solar-nebula-2a6bf2
+                      - button:
+                        - generic [aria-hidden]: ⋯
+                  - listitem:
+                    - generic:
+                      - generic [aria-hidden]: ▸
+                      - generic:
+                        - link:
+                          - /url: /a/nimble-kettle-6965b4
+                          - text: probe slides malformed
+                        - paragraph:
+                          - text: Slides ·
+                          - generic: v1
+                          - text: · 1h ago
+                      - button: ☆
+                    - generic:
+                      - code: nimble-kettle-6965b4
+                      - button:
+                        - generic [aria-hidden]: ⋯
+                  - listitem:
+                    - generic:
+                      - generic [aria-hidden]: ◈
+                      - generic:
+                        - link:
+                          - /url: /a/rapid-river-db7f67
+                          - text: probe svg bad xml
+                        - paragraph:
+                          - text: SVG ·
+                          - generic: v1
+                          - text: · 1h ago
+                      - button: ☆
+                    - generic:
+                      - code: rapid-river-db7f67
+                      - button:
+                        - generic [aria-hidden]: ⋯
+                  - listitem:
+                    - generic:
+                      - generic [aria-hidden]: ▦
+                      - generic:
+                        - link:
+                          - /url: /a/silent-quartz-a78aba
+                          - text: probe csv bad quotes
+                        - paragraph:
+                          - text: CSV ·
+                          - generic: v1
+                          - text: · 1h ago
+                      - button: ☆
+                    - generic:
+                      - code: silent-quartz-a78aba
+                      - button:
+                        - generic [aria-hidden]: ⋯
+                  - listitem:
+                    - generic:
+                      - generic [aria-hidden]: ⤳
+                      - generic:
+                        - link:
+                          - /url: /a/swift-ember-87d631
+                          - text: probe mermaid garbage
+                        - paragraph:
+                          - text: Mermaid ·
+                          - generic: v1
+                          - text: · 1h ago
+                      - button: ☆
+                    - generic:
+                      - code: swift-ember-87d631
+                      - button:
+                        - generic [aria-hidden]: ⋯
+                  - listitem:
+                    - generic:
+                      - generic [aria-hidden]: 🧪
+                      - generic:
+                        - link:
+                          - /url: /a/gentle-glacier-791370
+                          - text: Fork probe of markdown
+                        - paragraph:
+                          - text: Markdown ·
+                          - generic: v1
+                          - text: · 1h ago
+                      - button: ☆
+                    - paragraph: md probe
+                    - generic: fork
+                    - generic:
+                      - code: gentle-glacier-791370
+                      - button:
+                        - generic [aria-hidden]: ⋯
+                  - listitem:
+                    - generic:
+                      - generic [aria-hidden]: <>
+                      - generic:
+                        - link:
+                          - /url: /a/amber-ridge-fe6bce
+                          - text: Curio Error Page Options — 404 & 403/401
+                        - paragraph:
+                          - text: HTML ·
+                          - generic: v3
+                          - text: · 10h ago
+                      - button: ☆
+                    - generic:
+                      - code: amber-ridge-fe6bce
+                      - button:
+                        - generic [aria-hidden]: ⋯
+                  - listitem:
+                    - generic:
+                      - generic [aria-hidden]: ⚡
+                      - generic:
+                        - link:
+                          - /url: /a/vivid-comet-c1ca33
+                          - text: Argo Workflows UI — 5 Curio-Feel Design Concepts
+                        - paragraph:
+                          - text: React ·
+                          - generic: v2
+                          - text: · 1d ago
+                      - button: ☆
+                    - paragraph: Interactive prototype blending the 'Getting Started with Curio' design feel (teal header wash, KPI StatCards, crisp bordered cards, dark terminal blocks, clean tabs) with Argo Workflows UI's existing dark/light color tokens and job-runner ergonomics.
+                    - generic:
+                      - code: vivid-comet-c1ca33
+                      - button:
+                        - generic [aria-hidden]: ⋯
+                  - listitem:
+                    - generic:
+                      - generic [aria-hidden]: 🎛️
+                      - generic:
+                        - link:
+                          - /url: /a/hidden-beacon-860609
+                          - text: Argo Workflows UI — Curio-feel proposal
+                        - paragraph:
+                          - text: React ·
+                          - generic: v4
+                          - text: · 1d ago
+                      - button: ☆
+                    - paragraph: A clickable mock of the workflows console re-styled to the rhythm of the Getting Started with Curio artifact, holding the existing teal/slate palette. Theme toggle, list-style toggle and a delta list for review.
+                    - generic:
+                      - code: hidden-beacon-860609
+                      - button:
+                        - generic [aria-hidden]: ⋯
+                  - listitem:
+                    - generic:
+                      - generic [aria-hidden]: 🚀
+                      - generic:
+                        - link:
+                          - /url: /a/faint-harbor-59537b
+                          - text: Getting Started with Curio
+                        - paragraph:
+                          - text: React ·
+                          - generic: v1
+                          - text: · 1d ago
+                      - button: ☆
+                    - paragraph: "A tour of Curio: connect an agent over MCP, publish your first artifact, iterate with patches and proposals, and share with roles and time-boxed grants."
+                    - generic:
+                      - code: faint-harbor-59537b
+                      - button:
+                        - generic [aria-hidden]: ⋯
+                  - listitem:
+                    - generic:
+                      - generic [aria-hidden]: ¶
+                      - generic:
+                        - link:
+                          - /url: /a/quiet-yacht-1a4250
+                          - text: test
+                        - paragraph:
+                          - text: Markdown ·
+                          - generic: v5
+                          - text: · 1d ago
+                      - button: ☆
+                    - generic:
+                      - button:
+                        - generic: zazzaa / test
+                      - generic: Template · testing
+                    - generic:
+                      - code: quiet-yacht-1a4250
+                      - button:
+                        - generic [aria-hidden]: ⋯
+                  - listitem:
+                    - generic:
+                      - generic [aria-hidden]: <>
+                      - generic:
+                        - link:
+                          - /url: /a/vivid-orbit-336b07
+                          - text: Curio Comment & Reply Design Systems (5 Options)
+                        - paragraph:
+                          - text: HTML ·
+                          - generic: v1
+                          - text: · 2d ago
+                      - button: ☆
+                    - paragraph: Interactive side-by-side comparison of 5 comment & nested-reply UI design systems in light and dark modes.
+                    - generic:
+                      - code: vivid-orbit-336b07
+                      - button:
+                        - generic [aria-hidden]: ⋯
+                  - listitem:
+                    - generic:
+                      - generic [aria-hidden]: <>
+                      - generic:
+                        - link:
+                          - /url: /a/steady-meadow-c7845d
+                          - text: Curio Logo & Favicon Concepts (5 Options)
+                        - paragraph:
+                          - text: HTML ·
+                          - generic: v1
+                          - text: · 2d ago
+                      - button: ☆
+                    - paragraph: Interactive side-by-side comparison of 5 Curio logo & favicon concepts at 16px, 24px, 32px, and 56px in light and dark modes.
+                    - generic:
+                      - code: steady-meadow-c7845d
+                      - button:
+                        - generic [aria-hidden]: ⋯
+                  - listitem:
+                    - generic:
+                      - generic [aria-hidden]: ⚛
+                      - generic:
+                        - link:
+                          - /url: /a/nimble-jungle-3f7edc
+                          - text: Crusoe Inference v2 — Product Launch
+                        - paragraph:
+                          - text: React ·
+                          - generic: v2
+                          - text: · 2d ago
+                      - button: ☆
+                    - paragraph: Interactive product launch showcase for Crusoe Inference v2 & AI Factory with live Recharts benchmarks and cluster sizing calculator.
+                    - generic:
+                      - generic: "#crusoe"
+                      - generic: "#dashboard"
+                      - generic: "#launch"
+                      - generic: "#react"
+                    - generic:
+                      - code: nimble-jungle-3f7edc
+                      - button:
+                        - generic [aria-hidden]: ⋯
+                  - listitem:
+                    - generic:
+                      - generic [aria-hidden]: ✎
+                      - generic:
+                        - link:
+                          - /url: /a/faint-meadow-877eb0
+                          - text: Crusoe Cloud — AI Factory Architecture
+                        - paragraph:
+                          - text: Excalidraw ·
+                          - generic: v2
+                          - text: · 2d ago
+                      - button: ☆
+                    - paragraph: End-to-end Crusoe Cloud architecture from clean stranded energy to liquid-cooled NVIDIA GPU fabrics and Inference v2.
+                    - generic:
+                      - generic: "#architecture"
+                      - generic: "#crusoe"
+                      - generic: "#excalidraw"
+                      - generic: "#launch"
+                    - generic:
+                      - code: faint-meadow-877eb0
+                      - button:
+                        - generic [aria-hidden]: ⋯
+                  - listitem:
+                    - generic:
+                      - generic [aria-hidden]: ¶
+                      - generic:
+                        - link:
+                          - /url: /a/quiet-anchor-8209f2
+                          - text: test
+                        - paragraph:
+                          - text: Markdown ·
+                          - generic: v8
+                          - text: · 2d ago
+                      - button: ☆
+                    - generic:
+                      - code: quiet-anchor-8209f2
+                      - button:
+                        - generic [aria-hidden]: ⋯
+                - generic: 19 shown
+      - contentinfo:
+        - generic:
+          - generic: Curio — agent artifacts platform
+          - generic [aria-hidden]: ·
+          - generic: Local-first, self-hosted, no third-party requests.
+          - generic: F6
+          - generic: cycles regions
+    - region [aria-hidden]
+    - generic: 1 confirmation waiting for review
+  - dialog "Command palette" [ref=e605]:
+    - heading "Command palette" [level=2] [ref=e606]
+    - generic [ref=e607]:
+      - generic [aria-hidden] [ref=e608]: ⌕
+      - combobox "Search commands and artifacts" [expanded] [active] [ref=e609]
+      - generic [ref=e610]: ↵
+      - generic [ref=e611]: Esc
+    - listbox "Commands" [ref=e612]:
+      - generic [ref=e613]:
+        - paragraph [ref=e614]: Navigation
+        - option "Go to Gallery" [selected] [ref=e615] [cursor=pointer]
+      - option "Go to Owned artifacts" [ref=e618] [cursor=pointer]
+      - option "Go to Shared with me" [ref=e621] [cursor=pointer]
+      - option "Go to Settings" [ref=e624] [cursor=pointer]
+      - option "Go to Confirmations" [ref=e627] [cursor=pointer]
+      - generic [ref=e629]:
+        - paragraph [ref=e630]: Appearance
+        - option "Use system theme" [ref=e631] [cursor=pointer]
+      - option "Switch to Light theme" [ref=e634] [cursor=pointer]
+      - option "Switch to Dark theme" [ref=e637] [cursor=pointer]
+      - option "Switch to High contrast theme" [ref=e640] [cursor=pointer]

@@ -1,0 +1,202 @@
+- generic [ref=e2]:
+  - generic [ref=e3]:
+    - link "Skip to content" [ref=e4] [cursor=pointer]:
+      - /url: "#main-canvas"
+    - banner [ref=e5]:
+      - generic [ref=e6]:
+        - link "Curio" [ref=e7] [cursor=pointer]:
+          - /url: /
+        - generic [ref=e13]:
+          - button "Open command palette (Ctrl+K)" [ref=e14]: K
+          - 'button "Switch theme (current: Dark)" [ref=e656]':
+            - generic [ref=e20]: Dark
+          - button "Keyboard shortcuts (press question mark)" [ref=e21]
+          - generic "dev@localhost" [ref=e25]
+          - button "Sign out" [ref=e26]
+    - generic [ref=e30]:
+      - navigation "Primary" [ref=e31]:
+        - list [ref=e32]:
+          - listitem [ref=e33]:
+            - link "Gallery" [ref=e34] [cursor=pointer]:
+              - /url: /
+              - generic [aria-hidden] [ref=e35]: "[1]"
+          - listitem [ref=e37]:
+            - link "Settings" [ref=e38] [cursor=pointer]:
+              - /url: /settings
+              - generic [aria-hidden] [ref=e39]: "[2]"
+          - listitem [ref=e41]:
+            - link "Operator" [ref=e42] [cursor=pointer]:
+              - /url: /admin
+              - generic [aria-hidden] [ref=e43]: "[3]"
+          - listitem [ref=e45]:
+            - link "Confirmations 1" [ref=e140] [cursor=pointer]:
+              - /url: /confirmations
+              - generic [aria-hidden] [ref=e47]: "[4]"
+              - generic [ref=e48]: Confirmations
+              - generic [ref=e141]: "1"
+      - main [ref=e49]:
+        - generic [ref=e50]:
+          - generic [ref=e51]:
+            - generic [ref=e52]:
+              - heading "Artifacts" [level=1] [ref=e53]
+              - paragraph [ref=e54]: Everything agents and teammates publish, versioned at a stable URL.
+            - button "New artifact" [ref=e55]
+          - generic [ref=e56]:
+            - complementary "Folders" [ref=e57]:
+              - generic [ref=e58]:
+                - heading "Directories" [level=2] [ref=e59]
+                - generic [ref=e60]: "3"
+              - tree "Folder directory" [ref=e61]:
+                - treeitem [selected] [ref=e62]:
+                  - button "All my artifacts" [pressed] [ref=e64]
+                - treeitem "zaza 0 New subfolder in zaza Actions for folder zaza" [ref=e142]:
+                  - generic [ref=e143]:
+                    - button "zaza" [ref=e145]
+                    - generic "0 artifact(s) · owner" [ref=e149]: "0"
+                    - button "New subfolder in zaza" [ref=e150]
+                    - button "Actions for folder zaza" [ref=e153]
+                - treeitem "Collapse zazzaa zazzaa 0 New subfolder in zazzaa Actions for folder zazzaa" [expanded] [ref=e165]:
+                  - generic [ref=e166]:
+                    - button "Collapse zazzaa" [ref=e167]
+                    - button "zazzaa" [ref=e170]
+                    - generic "0 artifact(s) · owner" [ref=e174]: "0"
+                    - button "New subfolder in zazzaa" [ref=e175]
+                    - button "Actions for folder zazzaa" [ref=e178]
+                  - group [ref=e190]:
+                    - treeitem "test 1 New subfolder in test Actions for folder test" [ref=e191]:
+                      - generic [ref=e192]:
+                        - button "test" [ref=e194]
+                        - generic "1 artifact(s) · owner" [ref=e198]: "1"
+                        - button "New subfolder in test" [ref=e199]
+                        - button "Actions for folder test" [ref=e202]
+              - paragraph [ref=e68]: Drag artifacts or folders to organize.
+              - generic [ref=e69]:
+                - generic [ref=e70]: New folder name
+                - textbox "New folder name" [ref=e71]
+                - button "Create folder" [ref=e72]
+            - generic [ref=e73]:
+              - generic [ref=e74]:
+                - tablist "Artifact scopes" [ref=e75]:
+                  - tab "Owned" [selected] [ref=e76]
+                  - tab "Shared with me" [ref=e77]
+                  - tab "Templates" [ref=e78]
+                  - tab "This session" [ref=e79]
+                - group "Gallery view" [ref=e80]:
+                  - button "▦ Grid view" [ref=e81]: Grid view
+                  - button "☰ Table view" [pressed] [ref=e87]: Table view
+              - generic [ref=e90]:
+                - generic [ref=e91]: Search artifacts
+                - textbox "Search artifacts" [ref=e92]:
+                  - /placeholder: Search title or content
+                - generic [ref=e93]: Filter by type
+                - button "Filter by type" [active] [ref=e94]:
+                  - generic [ref=e95]: React
+                - generic [ref=e98]: Filter by tag
+                - combobox "Filter by tag" [ref=e99]
+                - button "★ Starred" [ref=e100]
+                - button "Clear filters" [ref=e1072]
+              - table [ref=e1074]:
+                - rowgroup [ref=e1075]:
+                  - row [ref=e1076]:
+                    - columnheader "Select all artifacts" [ref=e1077]:
+                      - checkbox "Select all artifacts" [ref=e1078]
+                    - columnheader "Title" [ref=e1079]:
+                      - button "Title" [ref=e1080]:
+                        - text: Title
+                        - generic [aria-hidden] [ref=e1081]: ↕
+                    - columnheader "Type" [ref=e1082]:
+                      - button "Type" [ref=e1083]:
+                        - text: Type
+                        - generic [aria-hidden] [ref=e1084]: ↕
+                    - columnheader "Role" [ref=e1085]:
+                      - button "Role" [ref=e1086]:
+                        - text: Role
+                        - generic [aria-hidden] [ref=e1087]: ↕
+                    - columnheader "Version" [ref=e1088]:
+                      - button "Version" [ref=e1089]:
+                        - text: Version
+                        - generic [aria-hidden] [ref=e1090]: ↕
+                    - columnheader "Updated" [ref=e1091]:
+                      - button "Updated" [ref=e1092]:
+                        - text: Updated
+                        - generic [aria-hidden] [ref=e1093]: ▼
+                    - columnheader "Status" [ref=e1094]
+                    - columnheader "Actions" [ref=e1096]
+                - rowgroup [ref=e1098]:
+                  - row [ref=e1099]:
+                    - cell [ref=e1100]:
+                      - checkbox "Select Argo Workflows UI — 5 Curio-Feel Design Concepts" [ref=e1101]
+                    - cell [ref=e1102]:
+                      - generic [ref=e1103]:
+                        - button "Star Argo Workflows UI — 5 Curio-Feel Design Concepts" [ref=e1104]: ☆
+                        - link "Argo Workflows UI — 5 Curio-Feel Design Concepts" [ref=e1105] [cursor=pointer]:
+                          - /url: /a/vivid-comet-c1ca33
+                    - cell "React" [ref=e1106]
+                    - cell "owner" [ref=e1107]
+                    - cell "v2" [ref=e1108]
+                    - cell "1d ago" [ref=e1109]
+                    - cell [ref=e1110]
+                    - cell [ref=e1111]:
+                      - button "Actions for Argo Workflows UI — 5 Curio-Feel Design Concepts" [ref=e1112]:
+                        - generic [aria-hidden] [ref=e1113]: ⋯
+                  - row [ref=e1114]:
+                    - cell [ref=e1115]:
+                      - checkbox "Select Argo Workflows UI — Curio-feel proposal" [ref=e1116]
+                    - cell [ref=e1117]:
+                      - generic [ref=e1118]:
+                        - button "Star Argo Workflows UI — Curio-feel proposal" [ref=e1119]: ☆
+                        - link "Argo Workflows UI — Curio-feel proposal" [ref=e1120] [cursor=pointer]:
+                          - /url: /a/hidden-beacon-860609
+                    - cell "React" [ref=e1121]
+                    - cell "owner" [ref=e1122]
+                    - cell "v4" [ref=e1123]
+                    - cell "1d ago" [ref=e1124]
+                    - cell [ref=e1125]
+                    - cell [ref=e1126]:
+                      - button "Actions for Argo Workflows UI — Curio-feel proposal" [ref=e1127]:
+                        - generic [aria-hidden] [ref=e1128]: ⋯
+                  - row [ref=e1129]:
+                    - cell [ref=e1130]:
+                      - checkbox "Select Getting Started with Curio" [ref=e1131]
+                    - cell [ref=e1132]:
+                      - generic [ref=e1133]:
+                        - button "Star Getting Started with Curio" [ref=e1134]: ☆
+                        - link "Getting Started with Curio" [ref=e1135] [cursor=pointer]:
+                          - /url: /a/faint-harbor-59537b
+                    - cell "React" [ref=e1136]
+                    - cell "owner" [ref=e1137]
+                    - cell "v1" [ref=e1138]
+                    - cell "1d ago" [ref=e1139]
+                    - cell [ref=e1140]
+                    - cell [ref=e1141]:
+                      - button "Actions for Getting Started with Curio" [ref=e1142]:
+                        - generic [aria-hidden] [ref=e1143]: ⋯
+                  - row [ref=e1144]:
+                    - cell [ref=e1145]:
+                      - checkbox "Select Crusoe Inference v2 — Product Launch" [ref=e1146]
+                    - cell [ref=e1147]:
+                      - generic [ref=e1148]:
+                        - button "Star Crusoe Inference v2 — Product Launch" [ref=e1149]: ☆
+                        - link "Crusoe Inference v2 — Product Launch" [ref=e1150] [cursor=pointer]:
+                          - /url: /a/nimble-jungle-3f7edc
+                    - cell "React" [ref=e1151]
+                    - cell "owner" [ref=e1152]
+                    - cell "v2" [ref=e1153]
+                    - cell "2d ago" [ref=e1154]
+                    - 'cell "#crusoe #dashboard" [ref=e1155]':
+                      - generic [ref=e1156]:
+                        - generic [ref=e1157]: "#crusoe"
+                        - generic [ref=e1158]: "#dashboard"
+                    - cell [ref=e1159]:
+                      - button "Actions for Crusoe Inference v2 — Product Launch" [ref=e1160]:
+                        - generic [aria-hidden] [ref=e1161]: ⋯
+              - generic [ref=e130]: 4 shown
+    - contentinfo [ref=e132]:
+      - generic [ref=e133]:
+        - generic [ref=e134]: Curio — agent artifacts platform
+        - generic [aria-hidden] [ref=e135]: ·
+        - generic [ref=e136]: Local-first, self-hosted, no third-party requests.
+        - generic [ref=e137]: F6
+        - generic [ref=e138]: cycles regions
+  - region "Notifications"
+  - generic [ref=e139]: 1 confirmation waiting for review

@@ -124,7 +124,7 @@ func NewOptionsHandler(config OptionsHandlerConfig) *OptionsHandler {
 			Timeout:   requestTimeout,
 			Transport: safeTransport(),
 			CheckRedirect: func(req *http.Request, via []*http.Request) error {
-				if len(via) >= 10 || (len(via) > 0 && len(via[0].Header) > 0 && !strings.EqualFold(req.URL.Host, via[0].URL.Host)) {
+				if len(via) >= 10 || (len(via) > 0 && !strings.EqualFold(req.URL.Hostname(), via[0].URL.Hostname())) {
 					return errors.New("parameter source redirect is not permitted")
 				}
 				if err := validateURL(req.URL, allowedHosts); err != nil {
@@ -282,13 +282,19 @@ func (h *OptionsHandler) allowIdentity(r *http.Request) bool {
 	entry := h.limits[key]
 	if entry == nil {
 		if len(h.limits) >= 1024 {
-			for key, existing := range h.limits {
+			var oldestKey [32]byte
+			var oldestTime time.Time
+			for k, existing := range h.limits {
 				if now.Sub(existing.lastUsed) > time.Minute {
-					delete(h.limits, key)
+					delete(h.limits, k)
+					continue
+				}
+				if oldestTime.IsZero() || existing.lastUsed.Before(oldestTime) {
+					oldestKey, oldestTime = k, existing.lastUsed
 				}
 			}
-			if len(h.limits) >= 1024 {
-				return false
+			if len(h.limits) >= 1024 && !oldestTime.IsZero() {
+				delete(h.limits, oldestKey)
 			}
 		}
 		entry = &identityLimit{limiter: rate.NewLimiter(rate.Limit(5), 10)}
@@ -411,6 +417,9 @@ func (h *OptionsHandler) addSecretHeader(request *http.Request, r *http.Request)
 	if secretNamespace == "" || secretKey == "" || headerName == "" {
 		return errors.New("secretNamespace, secretKey, and header are required with secretName")
 	}
+	if !validHeaderName(headerName) {
+		return errors.New("invalid secret header name")
+	}
 	secret, err := kube.CoreV1().Secrets(secretNamespace).Get(r.Context(), secretName, metav1.GetOptions{})
 	if err != nil {
 		logging.RequireLoggerFromContext(r.Context()).WithError(err).Warn(r.Context(), "failed to read parameter source secret")
@@ -420,8 +429,31 @@ func (h *OptionsHandler) addSecretHeader(request *http.Request, r *http.Request)
 	if !ok {
 		return fmt.Errorf("parameter source secret key %q was not found", secretKey)
 	}
-	request.Header.Set(headerName, string(value))
+	headerValue := strings.TrimRight(string(value), "\r\n")
+	if strings.ContainsAny(headerValue, "\r\n") {
+		return errors.New("parameter source secret value contains invalid header characters")
+	}
+	request.Header.Set(headerName, headerValue)
 	return nil
+}
+
+func validHeaderName(name string) bool {
+	if name == "" || len(name) > 128 {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+			continue
+		}
+		switch c {
+		case '!', '#', '$', '%', '&', '\'', '*', '+', '-', '.', '^', '_', '`', '|', '~':
+			continue
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func mapOptions(document any, itemsPath, labelPath, valuePath string) ([]Option, error) {

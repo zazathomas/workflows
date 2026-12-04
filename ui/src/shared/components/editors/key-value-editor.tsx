@@ -2,6 +2,7 @@ import * as React from 'react';
 import {useState} from 'react';
 
 import {ANNOTATION_DESCRIPTION, ANNOTATION_TITLE} from '../../annotations';
+import {isActionEnter} from '../../ime';
 import {SuspenseReactMarkdownGfm} from '../suspense-react-markdown-gfm';
 import {TextInput} from '../text-input';
 
@@ -47,28 +48,29 @@ export function KeyValueEditor({onChange, keyValues = {}, hide, source}: KeyValu
                             {source == 'annotations' && [ANNOTATION_DESCRIPTION, ANNOTATION_TITLE].indexOf(k) !== -1 ? <SuspenseReactMarkdownGfm markdown={v} /> : v}
                         </div>
                         <div className='columns small-2'>
-                            <button onClick={() => deleteItem(k)}>
-                                <i className='fa fa-times-circle' />
+                            <button type='button' aria-label={`Remove ${k}`} onClick={() => deleteItem(k)}>
+                                <i className='fa fa-times-circle' aria-hidden='true' />
                             </button>
                         </div>
                     </div>
                 ))}
             <div
                 className='row white-box__details-row'
-                onKeyPress={e => {
-                    if (e.key === 'Enter') {
+                onKeyDown={e => {
+                    if (isActionEnter(e)) {
+                        e.preventDefault();
                         addItem();
                     }
                 }}>
                 <div className='columns small-4'>
-                    <TextInput value={name} onChange={setName} placeholder='Name...' />
+                    <TextInput value={name} onChange={setName} placeholder='Name...' ariaLabel='New entry name' />
                 </div>
                 <div className='columns small-6'>
-                    <TextInput value={value} onChange={setValue} placeholder='Value...' />
+                    <TextInput value={value} onChange={setValue} placeholder='Value...' ariaLabel='New entry value' />
                 </div>
                 <div className='columns small-2'>
-                    <button onClick={() => addItem()}>
-                        <i className='fa fa-plus-circle' />
+                    <button type='button' aria-label='Add entry' onClick={() => addItem()}>
+                        <i className='fa fa-plus-circle' aria-hidden='true' />
                     </button>
                 </div>
             </div>

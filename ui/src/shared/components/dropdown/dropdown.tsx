@@ -14,12 +14,43 @@ export interface DropDownProps {
 
 const FOCUSABLE_SELECTOR = 'button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
 
+// `popover` and `position-anchor` are not in this project's React types yet, so
+// the attributes are spread through a cast rather than dropped.
+const POPOVER_ATTR = {popover: 'manual'} as Record<string, string>;
+
+let dropDownCounter = 0;
+
+function supportsAnchorPositioning(): boolean {
+    return typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('anchor-name: --a');
+}
+
+/**
+ * Trigger + revealed panel.
+ *
+ * The panel is a `popover` in the top layer, so it is not clipped by an
+ * ancestor's `overflow` and needs no z-index arms race. Positioning is CSS
+ * anchor positioning where the browser has it (`position-area` plus
+ * `position-try-fallbacks` flips it inside the viewport); the measured
+ * `top`/`left` path stays as the fallback for browsers without it.
+ *
+ * This models a button group in a popover, not an ARIA menu: there is no
+ * `role="menu"` and no `aria-haspopup`, because those promise arrow-key
+ * navigation that the panel does not implement. The trigger carries
+ * `aria-expanded`/`aria-controls` so the open state is still exposed.
+ */
 export function DropDown({isMenu, anchor, closeOnInsideClick, contentClassName, children}: DropDownProps) {
     const [opened, setOpened] = useState(false);
     const [left, setLeft] = useState(0);
     const [top, setTop] = useState(0);
     const anchorRef = useRef<HTMLDivElement>(null);
     const contentRef = useRef<HTMLDivElement>(null);
+    const idsRef = useRef<{panel: string; anchorName: string} | null>(null);
+    if (!idsRef.current) {
+        dropDownCounter += 1;
+        idsRef.current = {panel: `dropdown-panel-${dropDownCounter}`, anchorName: `--dropdown-anchor-${dropDownCounter}`};
+    }
+    const {panel: panelId, anchorName} = idsRef.current;
+    const anchored = supportsAnchorPositioning();
     const anchorEl = anchorRef.current;
     const contentEl = contentRef.current;
 
@@ -72,6 +103,37 @@ export function DropDown({isMenu, anchor, closeOnInsideClick, contentClassName, 
         setOpened(false);
     }
 
+    // Promote the panel into the top layer while it is open. `popover=manual`
+    // keeps dismissal ours (Escape and the outside click below) instead of the
+    // browser's own light dismiss.
+    useEffect(() => {
+        const panel = contentEl as (HTMLElement & {showPopover?: () => void; hidePopover?: () => void}) | null;
+        if (!panel) {
+            return;
+        }
+        if (opened) {
+            panel.showPopover?.();
+        } else {
+            panel.hidePopover?.();
+        }
+    });
+
+    // Expose the open state on the trigger. The trigger is whatever focusable
+    // element the caller passed as `anchor`, so it is looked up rather than
+    // cloned with injected props.
+    useEffect(() => {
+        const trigger = anchorEl?.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+        if (!trigger) {
+            return;
+        }
+        trigger.setAttribute('aria-expanded', String(opened));
+        trigger.setAttribute('aria-controls', panelId);
+        return () => {
+            trigger.removeAttribute('aria-expanded');
+            trigger.removeAttribute('aria-controls');
+        };
+    }, [opened, panelId]);
+
     useEffect(() => {
         if (!opened) {
             return;
@@ -105,7 +167,7 @@ export function DropDown({isMenu, anchor, closeOnInsideClick, contentClassName, 
     }, [opened]);
 
     return (
-        <div className='argo-dropdown' ref={anchorRef}>
+        <div className='argo-dropdown' ref={anchorRef} style={{anchorName} as React.CSSProperties}>
             <div
                 className='argo-dropdown__anchor'
                 onClick={event => {
@@ -119,7 +181,12 @@ export function DropDown({isMenu, anchor, closeOnInsideClick, contentClassName, 
                 {typeof anchor === 'function' ? anchor(opened) : anchor}
             </div>
             {createPortal(
-                <div className={classNames('argo-dropdown__content', contentClassName, {opened, 'is-menu': isMenu})} style={{top, left}} ref={contentRef}>
+                <div
+                    id={panelId}
+                    {...POPOVER_ATTR}
+                    className={classNames('argo-dropdown__content', contentClassName, {opened, 'is-menu': isMenu})}
+                    style={anchored ? ({positionAnchor: anchorName} as React.CSSProperties) : {top, left}}
+                    ref={contentRef}>
                     {children}
                 </div>,
                 document.body

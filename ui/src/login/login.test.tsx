@@ -43,13 +43,15 @@ describe('Login', () => {
         it('posts the token without writing it to a JavaScript cookie', async () => {
             const fetchMock = jest.fn().mockResolvedValue({ok: false});
             global.fetch = fetchMock;
-            const {getByRole, getByText} = render(LoginWithHistory(createMemoryHistory()));
+            const {getByRole, getByText, getByLabelText} = render(LoginWithHistory(createMemoryHistory()));
 
             expect(getByText('Single sign-on')).toBeInTheDocument();
             fireEvent.click(getByRole('button', {name: 'Use a service account token instead'}));
 
             const signIn = getByRole('button', {name: /^Sign in$/});
-            fireEvent.change(getByRole('textbox'), {target: {value: 'test-token'}});
+            // A password field has no `textbox` role, so the field is found by its
+            // label — which is also how a screen reader user reaches it.
+            fireEvent.change(getByLabelText('Token'), {target: {value: 'test-token'}});
             fireEvent.click(signIn);
 
             await waitFor(() =>

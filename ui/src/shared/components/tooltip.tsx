@@ -1,35 +1,19 @@
 import {Tooltip as ArgoTooltip} from 'argo-ui/src/components/tooltip/tooltip';
 import React from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkBreaks from 'remark-breaks';
-import remarkGfm from 'remark-gfm';
-
-import {openLinkWithKey} from './links';
 
 type TooltipProps = React.ComponentProps<typeof ArgoTooltip>;
 
-function NestedAnchor(props: React.ComponentProps<'a'>) {
-    return (
-        <a
-            {...props}
-            onClick={ev => {
-                ev.preventDefault();
-                // eslint-disable-next-line react/prop-types
-                if (props.href) {
-                    openLinkWithKey(props.href); // eslint-disable-line react/prop-types
-                }
-            }}
-        />
-    );
-}
+// Same chunk as the other markdown renderer, so markdown loads once for both.
+const LazyTooltipMarkdown = React.lazy(() => import(/* webpackChunkName: "react-markdown-plus-gfm" */ './_tooltip-markdown'));
 
 // eslint-disable-next-line react/prop-types
 export function Tooltip({content, ...props}: TooltipProps) {
     const isMarkdown = typeof content === 'string';
     const renderedContent = isMarkdown ? (
-        <ReactMarkdown components={{a: NestedAnchor}} remarkPlugins={[remarkGfm, remarkBreaks]}>
-            {content as string}
-        </ReactMarkdown>
+        // The raw text stands in while the markdown renderer loads.
+        <React.Suspense fallback={<span>{content as string}</span>}>
+            <LazyTooltipMarkdown markdown={content as string} />
+        </React.Suspense>
     ) : (
         content
     );

@@ -67,21 +67,6 @@ For GitOps, commit the patch and your manifest source instead of editing the clu
 Deploy the [standalone runner broker and stock executor plugin](runner-broker.md) for workflows that run on remote Linux hosts.
 The Argo server deployment does not need runner credentials, configuration, or extra RBAC.
 
-## Fork worker
-
-Deploy the [fork worker example](../deploy/fork-worker/worker.yaml) to use approvals or notifications.
-Use the same fork image digest on the worker and API, and set one workload namespace per worker deployment.
-Set the stock controller ConfigMap name with `--configmap` if you don't use the default; grant access to that ConfigMap only.
-Replicas in the example contend for one namespace Lease, so only one reads Workflow events and runs timers.
-Use a separate service account and the [egress policy example](../deploy/fork-worker/network-policy.example.yaml) on the worker.
-If the stock controller offloads node status, grant the worker access to the same persistence configuration and the required database connection.
-
-Install the record admission policy from [the protected namespace examples](../deploy/approvals/protected-namespace.yaml) and label the namespace `platform.argoproj.io/protect-extension-state=true` before enabling the extensions.
-Use the separate `protect-runs` label only where you intend to restrict all workflow writes.
-On the API set the approval and test-send namespace as needed; set the outbound notification allowlist only on the worker.
-If you previously installed `argo-server-notify` cluster-wide, remove that ClusterRoleBinding and ClusterRole after the worker is ready.
-Rolling back roles removes delivery and approval processing; keep their state ConfigMaps until you have exported or processed them.
-
 ## Allowlists
 
 Both variables belong on the `argo-server` Deployment, never in the controller ConfigMap or workflow Pods.
@@ -124,3 +109,5 @@ Size `--api-rate-limit` for aggregate gateway traffic, and set replicas, resourc
 Do not put port 2746 on the internet without an ingress or gateway that enforces TLS, access controls, and request limits.
 Do not expose server auth mode to untrusted users, because it uses the server's service account.
 Review the server ClusterRole before applying it, especially access to Secrets and namespaces.
+If you serve the UI under a subpath, set `--base-href` (or `ARGO_BASE_HREF`) to that path, for example `/argo/`.
+The server's framing and Content-Security-Policy headers are described in [the security guide](fork-security.md#ui-response-headers).

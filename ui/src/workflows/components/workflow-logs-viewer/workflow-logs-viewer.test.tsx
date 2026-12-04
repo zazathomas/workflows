@@ -108,3 +108,43 @@ test('the minimum level filter hides less severe and unlabeled lines', async () 
     expect(getLogs).toHaveBeenCalledTimes(2);
     getLogs.mockRestore();
 });
+
+test('streams live logs for remote runner plugin steps in the Logs panel', async () => {
+    window.localStorage.removeItem('SHOW_VERBOSE_POD_LOGS');
+    const remoteWorkflow = {
+        metadata: {uid: 'mixed-uid', name: 'mixed-1', namespace: 'builds'},
+        spec: {
+            templates: [
+                {
+                    name: 'remote',
+                    plugin: {runner: {pool: 'build', image: 'busybox@sha256:abc', node: 'mixed-1.remote'}}
+                }
+            ]
+        },
+        status: {
+            nodes: {
+                'node-remote': {
+                    id: 'node-remote',
+                    name: 'mixed-1.remote',
+                    displayName: 'remote',
+                    templateName: 'remote',
+                    type: 'Plugin',
+                    phase: 'Running'
+                }
+            }
+        }
+    } as any;
+
+    const getLogs = jest.spyOn(services.workflows, 'getContainerLogs').mockImplementation(() => of({podName: 'remote', content: 'compiling on remote linux worker'}));
+
+    render(
+        <Context.Provider value={{popup: {}, navigation: {goto: jest.fn()}} as any}>
+            <WorkflowLogsViewer workflow={remoteWorkflow} initialPodName='' initialNodeId='node-remote' container='main' archived={false} />
+        </Context.Provider>
+    );
+
+    await waitFor(() => expect(screen.getByTestId('log-lines')).toHaveTextContent('compiling on remote linux worker'));
+    expect(screen.getByText('Remote runner')).toBeInTheDocument();
+    expect(getLogs).toHaveBeenCalledWith(remoteWorkflow, 'mixed-1.remote', 'node-remote', 'main', '', false);
+    getLogs.mockRestore();
+});

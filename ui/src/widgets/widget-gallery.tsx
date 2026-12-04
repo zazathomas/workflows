@@ -1,9 +1,10 @@
 import * as React from 'react';
 
 import {uiUrl} from '../shared/base';
+import {copyText} from '../shared/clipboard';
 
 function WidgetSnippet({path}: {path: string}) {
-    const [copied, setCopied] = React.useState(false);
+    const [copied, setCopied] = React.useState<'idle' | 'copied' | 'failed'>('idle');
     const html = `<iframe frameborder="0" src="${window.location.origin}${uiUrl(path)}"></iframe>`;
     return (
         <div style={{margin: '10px 0'}}>
@@ -12,14 +13,15 @@ function WidgetSnippet({path}: {path: string}) {
                 type='button'
                 className='argo-button argo-button--base-o'
                 style={{marginTop: 6}}
-                onClick={() => {
-                    navigator.clipboard?.writeText(html).then(() => {
-                        setCopied(true);
-                        setTimeout(() => setCopied(false), 1500);
-                    });
+                onClick={async () => {
+                    setCopied((await copyText(html)) ? 'copied' : 'failed');
+                    setTimeout(() => setCopied('idle'), 1500);
                 }}>
-                {copied ? 'Copied' : 'Copy embed code'}
+                Copy embed code
             </button>
+            <span role='status' style={{marginLeft: 8}}>
+                {copied === 'copied' ? 'Copied' : copied === 'failed' ? 'Copy unavailable. Select the code above instead.' : ''}
+            </span>
         </div>
     );
 }

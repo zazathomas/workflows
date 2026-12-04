@@ -8,7 +8,7 @@ test('shows the container logs of a completed workflow', async ({api, workflowDe
     await api.waitForPhase(name, 'Succeeded');
 
     await workflowDetailsPage.goto(name);
-    await workflowDetailsPage.operation('Logs').click();
+    await workflowDetailsPage.runOperation('Logs');
     await expect(workflowLogsPanel.heading).toBeVisible();
 
     // The panel opens on "All" pods, so each line is prefixed with its pod name;

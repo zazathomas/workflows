@@ -93,3 +93,26 @@ func TestReplaceBaseHRef(t *testing.T) {
 		})
 	}
 }
+
+func TestReplaceBaseHRefMinified(t *testing.T) {
+	// html-webpack-plugin's minified output: one line, and the tag may carry a
+	// self-closing slash. Only the base tag may change.
+	for _, tag := range []string{`<base href="/">`, `<base href="/"/>`, `<base href="/" />`} {
+		data := `<head><meta charset="UTF-8"/>` + tag + `<link rel="preload" href="assets/fonts/Heebo-Regular.woff2" as="font" crossorigin/><script src="assets/js/theme-boot.js"></script></head>`
+		expected := `<head><meta charset="UTF-8"/><base href="/argo/"><link rel="preload" href="assets/fonts/Heebo-Regular.woff2" as="font" crossorigin/><script src="assets/js/theme-boot.js"></script></head>`
+		assert.Equal(t, expected, replaceBaseHRef(data, `<base href="/argo/">`), tag)
+	}
+}
+
+func TestContentSecurityPolicy(t *testing.T) {
+	policy := contentSecurityPolicy("DENY")
+	assert.Contains(t, policy, "script-src 'self';")
+	assert.NotContains(t, policy, "script-src 'self' 'unsafe-inline'")
+	assert.Contains(t, policy, "object-src 'none'")
+	assert.Contains(t, policy, "base-uri 'self'")
+	assert.Contains(t, policy, "frame-ancestors 'none'")
+
+	assert.Contains(t, contentSecurityPolicy("SAMEORIGIN"), "frame-ancestors 'self'")
+	// No X-Frame-Options (embedding allowed) means no frame-ancestors either.
+	assert.NotContains(t, contentSecurityPolicy(""), "frame-ancestors")
+}

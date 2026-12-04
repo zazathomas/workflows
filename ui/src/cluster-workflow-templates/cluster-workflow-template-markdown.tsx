@@ -19,7 +19,7 @@ export function ClusterWorkflowTemplateMarkdown(props: ClusterWorkflowTemplateMa
     const markdown = `${title}${description}`;
 
     return (
-        <div className={description.length ? 'wf-rows-name' : ''} aria-valuetext={markdown}>
+        <div className={description.length ? 'wf-rows-name' : ''}>
             <SuspenseReactMarkdownGfm markdown={markdown} />
         </div>
     );

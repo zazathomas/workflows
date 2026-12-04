@@ -1,0 +1,10 @@
+- generic [ref=e2]:
+  - generic [ref=e3]:
+    - link "Skip to content" [ref=e4] [cursor=pointer]:
+      - /url: "#main-canvas"
+    - banner [ref=e5]:
+      - link "Back to gallery" [ref=e7] [cursor=pointer]:
+        - /url: /
+    - main [ref=e12]:
+      - status [ref=e13]: Loading…
+  - region "Notifications"

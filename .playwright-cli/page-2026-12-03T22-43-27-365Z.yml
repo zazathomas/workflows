@@ -1,0 +1,488 @@
+- generic:
+  - generic:
+    - generic:
+      - link [aria-hidden]:
+        - /url: "#main-canvas"
+        - text: Skip to content
+      - banner [aria-hidden]:
+        - generic:
+          - generic:
+            - link:
+              - /url: /
+            - generic:
+              - heading [level=1]:
+                - generic [aria-hidden]: 📊
+                - generic: "Example Board: Release 4.2 — Epics, Tasks & Subtasks"
+              - button
+            - generic:
+              - generic: ·
+              - button:
+                - generic: v8
+                - generic: — Board update
+            - generic:
+              - button:
+                - generic: Activity
+              - button:
+                - generic: Proposals
+              - button:
+                - generic: Edit requests
+              - button:
+                - generic: Comments
+                - generic: (4)
+              - button:
+                - generic: Share
+      - generic:
+        - main:
+          - generic:
+            - generic:
+              - generic:
+                - generic:
+                  - generic [aria-hidden]:
+                    - generic:
+                      - button [pressed]: Kanban
+                      - button: List
+                    - searchbox
+                    - button:
+                      - generic: All assignees
+                    - button:
+                      - generic: All priorities
+                    - button:
+                      - generic: All types
+                  - generic:
+                    - status: Saved
+                    - generic [aria-hidden]: 28 / 28 cards
+                - generic [aria-hidden]:
+                  - generic:
+                    - generic:
+                      - generic: Backlog
+                      - generic:
+                        - button [disabled]
+                        - button
+                        - generic: "7"
+                    - generic:
+                      - generic:
+                        - article:
+                          - generic:
+                            - generic: TASK
+                            - generic: Remote runner broker GA
+                          - paragraph: Helm values for broker HA deployment
+                          - paragraph: Add replicas, PodDisruptionBudget, and pod anti-affinity to the server chart.
+                          - generic:
+                            - generic: medium
+                            - generic: "#helm"
+                            - generic: "#deployment"
+                            - generic: "2"
+                      - generic:
+                        - article:
+                          - generic:
+                            - generic: EPIC
+                            - generic: 2 tasks
+                          - paragraph: "UI: Submit form revamp"
+                          - paragraph: "Replace the single-textarea submit form with a guided flow: pick template, fill parameters, preview, submit."
+                          - generic:
+                            - generic: dev@localhost
+                            - generic: low
+                            - generic: "#ui"
+                            - generic: "#ux"
+                      - generic:
+                        - article:
+                          - generic:
+                            - generic: TASK
+                            - generic: "UI: Submit form revamp"
+                          - paragraph: Dry-run preview panel
+                          - paragraph: Show resolved templates and estimated resource usage before the user confirms submission.
+                          - generic:
+                            - generic: low
+                            - generic: "#ui"
+                      - generic:
+                        - article:
+                          - generic:
+                            - generic: TASK
+                            - generic: Artifact GC for S3
+                          - paragraph: Implement GC controller loop
+                          - generic:
+                            - generic: high
+                            - generic: "#artifacts"
+                      - generic:
+                        - article:
+                          - generic: TASK
+                          - paragraph: "Chore: upgrade golangci-lint and fix new findings"
+                          - paragraph: Bump the pinned linter version in the Makefile and address the new warnings.
+                          - generic:
+                            - generic: "@pi-sec"
+                            - generic: low
+                            - generic: "#chore"
+                            - generic: "#ci"
+                      - generic:
+                        - article:
+                          - generic:
+                            - generic: SUBTASK
+                            - generic: Idle runner reaper (merged)
+                          - paragraph: Emit reaper metrics to Prometheus (v2)
+                          - generic:
+                            - generic: low
+                            - generic: "#observability"
+                      - generic:
+                        - article:
+                          - generic: TASK
+                          - paragraph: UI audit test card
+                          - generic: high
+                      - button: Add card
+                  - generic:
+                    - generic:
+                      - generic: Ready
+                      - generic:
+                        - button
+                        - button
+                        - generic: "4"
+                    - generic:
+                      - generic:
+                        - article:
+                          - generic:
+                            - generic: TASK
+                            - generic: Remote runner broker GA
+                          - paragraph: Update runner-broker.md for GA
+                          - paragraph: Remove the experimental banner, add upgrade instructions and sizing guidance.
+                          - generic:
+                            - generic: dev@localhost
+                            - generic: medium
+                            - generic: "#docs"
+                      - generic:
+                        - article:
+                          - generic:
+                            - generic: TASK
+                            - generic: "UI: Submit form revamp"
+                          - paragraph: Validate submit payload against the CRD schema
+                          - paragraph: Run workflow/validate on the client-built payload before calling the submit endpoint.
+                          - generic:
+                            - generic: dev@localhost
+                            - generic: medium
+                            - generic: "#ui"
+                            - generic: "#validation"
+                      - generic:
+                        - article:
+                          - generic:
+                            - generic: EPIC
+                            - generic: 2 tasks
+                          - paragraph: Artifact GC for S3
+                          - paragraph: Delete workflow artifacts when their Workflow is deleted, with a dry-run mode and retention window.
+                          - generic:
+                            - generic: priya@example.com
+                            - generic: urgent
+                            - generic: "#artifacts"
+                            - generic: "#storage"
+                      - generic:
+                        - article:
+                          - generic:
+                            - generic: SUBTASK
+                            - generic: Write design proposal
+                          - paragraph: Survey existing artifact drivers
+                          - paragraph: List which drivers expose a delete operation and what gaps exist for azure, oss, and hdfs.
+                          - generic:
+                            - generic: priya@example.com
+                            - generic: high
+                      - button: Add card
+                  - generic:
+                    - generic:
+                      - generic: In Progress
+                      - generic:
+                        - button
+                        - button
+                        - generic: "6"
+                    - generic:
+                      - generic:
+                        - article:
+                          - generic:
+                            - generic: EPIC
+                            - generic: 4 tasks
+                          - paragraph: Remote runner broker GA
+                          - paragraph: Promote the standalone PostgreSQL runner broker from experimental to GA for the 4.2 release.
+                          - generic:
+                            - generic: dev@localhost
+                            - generic: high
+                            - generic: "#runners"
+                            - generic: "#ga"
+                            - generic: "#server"
+                      - generic:
+                        - article:
+                          - generic:
+                            - generic: TASK
+                            - generic: Remote runner broker GA
+                            - generic: 3 subtasks
+                          - paragraph: Idle runner reaper (merged)
+                          - paragraph: Reclaim runner slots that have not heartbeat within the configured window.
+                          - generic:
+                            - generic: priya@example.com
+                            - generic: high
+                            - generic: "#runners"
+                            - generic: "#lifecycle"
+                            - generic: "2"
+                      - generic:
+                        - article:
+                          - generic:
+                            - generic: SUBTASK
+                            - generic: Idle runner reaper (merged)
+                          - paragraph: "Integration test: reaper under load"
+                          - paragraph: Simulate 50 runners, kill half without heartbeating, assert slots are recycled within two intervals.
+                          - generic:
+                            - generic: priya@example.com
+                            - generic: high
+                            - generic: "#testing"
+                      - generic:
+                        - article:
+                          - generic:
+                            - generic: TASK
+                            - generic: Workflow archive performance
+                          - paragraph: "UI: virtualize the archive list table"
+                          - paragraph: Render only visible rows with react-window so scrolling stays smooth with 10k results.
+                          - generic:
+                            - generic: dev@localhost
+                            - generic: medium
+                            - generic: "#ui"
+                            - generic: "#performance"
+                      - generic:
+                        - article:
+                          - generic:
+                            - generic: TASK
+                            - generic: Artifact GC for S3
+                            - generic: 1 subtask
+                          - paragraph: Write design proposal
+                          - paragraph: Cover deletion strategies (OnWorkflowDeletion, OnWorkflowCompletion), retries, and dry-run semantics.
+                          - generic:
+                            - generic: priya@example.com
+                            - generic: urgent
+                            - generic: "#design"
+                      - generic:
+                        - article:
+                          - generic:
+                            - generic: TASK
+                            - generic: 1 subtask
+                          - paragraph: "Bug: argo server panics on nil archive label selector"
+                          - paragraph: ListArchivedWorkflows returns a 500 when listOptions.labelSelector is unset.
+                          - generic:
+                            - generic: alex@example.com
+                            - generic: high
+                            - generic: "#bug"
+                            - generic: "#server"
+                      - button: Add card
+                  - generic:
+                    - generic:
+                      - generic: In Review
+                      - generic:
+                        - button
+                        - button
+                        - generic: "4"
+                    - generic:
+                      - generic:
+                        - article:
+                          - generic:
+                            - generic: TASK
+                            - generic: Remote runner broker GA
+                          - paragraph: Tune PostgreSQL connection pool settings
+                          - paragraph: Benchmark pool sizes under 200 concurrent runners and set sane defaults in the Helm chart.
+                          - generic:
+                            - generic: alex@example.com
+                            - generic: medium
+                            - generic: "#runners"
+                            - generic: "#performance"
+                      - generic:
+                        - article:
+                          - generic:
+                            - generic: EPIC
+                            - generic: 3 tasks
+                          - paragraph: Workflow archive performance
+                          - paragraph: Make listing and opening archived workflows feel instant on archives with millions of rows.
+                          - generic:
+                            - generic: alex@example.com
+                            - generic: medium
+                            - generic: "#archive"
+                            - generic: "#performance"
+                            - generic: "#server"
+                      - generic:
+                        - article:
+                          - generic:
+                            - generic: TASK
+                            - generic: Workflow archive performance
+                            - generic: 1 subtask
+                          - paragraph: Hydrate offloaded node status on read
+                          - paragraph: Re-attach compressed node status from SQL when an archived workflow is fetched.
+                          - generic:
+                            - generic: alex@example.com
+                            - generic: high
+                            - generic: "#archive"
+                            - generic: "#hydrator"
+                      - generic:
+                        - article:
+                          - generic:
+                            - generic: SUBTASK
+                            - generic: "Bug: argo server panics on nil archive label selector"
+                          - paragraph: Add regression test for nil selector
+                          - generic:
+                            - generic: alex@example.com
+                            - generic: medium
+                            - generic: "#testing"
+                      - button: Add card
+                  - generic:
+                    - generic:
+                      - generic: Done
+                      - generic:
+                        - button
+                        - button [disabled]
+                        - generic: "7"
+                    - generic:
+                      - generic:
+                        - article:
+                          - generic:
+                            - generic: SUBTASK
+                            - generic: Idle runner reaper (merged)
+                          - paragraph: Add reaper interval to broker config
+                          - paragraph: Expose ARGO_BROKER_REAPER_INTERVAL with a 60s default and document it in environment-variables.md.
+                          - generic:
+                            - generic: priya@example.com
+                            - generic: medium
+                            - generic: "#config"
+                      - generic:
+                        - article:
+                          - generic:
+                            - generic: TASK
+                            - generic: Workflow archive performance
+                          - paragraph: Keyset pagination for archive list API
+                          - paragraph: Replace OFFSET pagination with a (started_at, uid) cursor in the ListArchivedWorkflows endpoint.
+                          - generic:
+                            - generic: alex@example.com
+                            - generic: high
+                            - generic: "#archive"
+                            - generic: "#api"
+                      - generic:
+                        - article:
+                          - generic:
+                            - generic: SUBTASK
+                            - generic: Hydrate offloaded node status on read
+                          - paragraph: Graceful fallback when offload row is missing
+                          - paragraph: Return the compressed status with a warning annotation instead of failing the whole read.
+                          - generic:
+                            - generic: alex@example.com
+                            - generic: medium
+                      - generic:
+                        - article:
+                          - generic:
+                            - generic: EPIC
+                            - generic: 2 tasks
+                          - paragraph: Compatibility matrix automation
+                          - paragraph: Run the API contract check against every release in upstream-versions.json on each protected tag.
+                          - generic:
+                            - generic: dev@localhost
+                            - generic: high
+                            - generic: "#ci"
+                            - generic: "#release"
+                      - generic:
+                        - article:
+                          - generic:
+                            - generic: TASK
+                            - generic: Compatibility matrix automation
+                            - generic: 1 subtask
+                          - paragraph: Multi-release contract test job
+                          - paragraph: Parameterised CI job that checks out each upstream tag and diffs the generated API contract.
+                          - generic:
+                            - generic: dev@localhost
+                            - generic: high
+                            - generic: "#ci"
+                      - generic:
+                        - article:
+                          - generic:
+                            - generic: SUBTASK
+                            - generic: Multi-release contract test job
+                          - paragraph: Pin upstream-versions.json in CI
+                          - paragraph: Ensure the job and make compatibility read the same release list.
+                          - generic:
+                            - generic: dev@localhost
+                            - generic: medium
+                      - generic:
+                        - article:
+                          - generic:
+                            - generic: TASK
+                            - generic: Compatibility matrix automation
+                          - paragraph: Publish compatibility report artifact
+                          - paragraph: Upload the per-release pass/fail table as a build artifact and link it from the release notes.
+                          - generic:
+                            - generic: dev@localhost
+                            - generic: medium
+                            - generic: "#ci"
+                            - generic: "#release"
+                      - button: Add card
+    - region [aria-hidden]
+    - generic: Updated to version 8
+  - dialog [aria-hidden]:
+    - generic:
+      - generic:
+        - button: UI audit test card
+        - paragraph: card-e7dafd26
+      - button
+    - generic:
+      - generic:
+        - generic:
+          - generic: Type
+          - button:
+            - generic: Task
+        - generic:
+          - generic: Status
+          - button [expanded]:
+            - generic: Backlog
+        - generic:
+          - generic: Priority
+          - button:
+            - generic: High
+        - generic:
+          - generic: Parent (Epic)
+          - button:
+            - generic: None
+        - generic:
+          - text: Assignee (@agent handle or email)
+          - combobox
+      - generic:
+        - generic: Description
+        - textbox:
+          - /placeholder: Describe the task, acceptance criteria, or links…
+      - generic:
+        - generic: Tags
+        - generic: No tags.
+        - generic:
+          - textbox:
+            - /placeholder: Add tag (e.g. security)…
+          - button: Add
+      - generic:
+        - generic: Subtasks (0)
+        - generic: No subtasks yet.
+        - generic:
+          - textbox:
+            - /placeholder: Add subtask…
+          - button [disabled]: Add
+      - generic:
+        - generic: Linked artifacts
+        - generic: None linked yet.
+        - generic:
+          - textbox:
+            - /placeholder: curio://artifact-slug
+          - button: Link
+      - generic:
+        - generic:
+          - paragraph: Dispatch to agent
+          - paragraph: Notifies @agent to work on this card.
+        - button: Send card to agent
+      - generic:
+        - paragraph: Card comments (0)
+        - generic:
+          - textbox:
+            - /placeholder: Comment on this card or @mention an agent…
+          - generic:
+            - button [disabled]: Post comment
+            - button [disabled]: Send to agent
+    - generic:
+      - button: Delete card
+      - button: Close
+  - menu [active] [ref=e960]:
+    - menuitem "Backlog" [ref=e961] [cursor=pointer]
+    - menuitem "Ready" [ref=e965] [cursor=pointer]
+    - menuitem "In Progress" [ref=e967] [cursor=pointer]
+    - menuitem "In Review" [ref=e969] [cursor=pointer]
+    - menuitem "Done" [ref=e971] [cursor=pointer]

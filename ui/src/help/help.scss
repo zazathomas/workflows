@@ -62,9 +62,9 @@
     }
 }
 
-// The help illustrations are light-background PNGs; inverting them is the one
-// theme difference no colour token can express.
-.theme-dark .help-box__ico {
-    opacity: 0.7;
-    filter: invert(1) brightness(1.35);
+// The help illustrations are light-background PNGs; the theme tokens invert
+// them on the dark surface.
+.help-box__ico {
+    opacity: var(--illustration-opacity);
+    filter: var(--illustration-filter);
 }

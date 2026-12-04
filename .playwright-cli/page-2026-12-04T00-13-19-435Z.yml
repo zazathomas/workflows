@@ -1,0 +1,91 @@
+- generic:
+  - generic:
+    - generic [aria-hidden]:
+      - link:
+        - /url: "#main-canvas"
+        - text: Skip to content
+      - banner:
+        - generic:
+          - generic:
+            - link:
+              - /url: /
+            - generic:
+              - heading [level=1]:
+                - generic: Untitled
+              - button [expanded]
+            - generic:
+              - generic: ·
+              - button:
+                - generic: v1
+                - generic: — Initial version
+            - generic:
+              - button:
+                - generic: Edit
+              - button:
+                - generic: Activity
+              - button:
+                - generic: Proposals
+              - button:
+                - generic: Edit requests
+              - button:
+                - generic: Comments
+              - button:
+                - generic: Share
+      - generic:
+        - main:
+          - generic:
+            - generic:
+              - generic:
+                - table:
+                  - rowgroup:
+                    - row:
+                      - columnheader: name
+                      - columnheader: status
+                      - columnheader: owner
+                  - rowgroup:
+                    - row:
+                      - cell: example
+                      - cell: planned
+                      - cell: you
+    - region [aria-hidden]
+    - generic: Folder deleted; 0 artifact(s) moved back to the library.
+  - menu "More artifact actions" [ref=e2858]:
+    - generic [ref=e2859]:
+      - paragraph [ref=e2860]: v1 · web · 0.0 KiB
+      - paragraph [ref=e2861]: hidden-ridge-9ce6c2 · 12/3/2026
+    - generic [ref=e2862]:
+      - menuitem "Share" [ref=e2863] [cursor=pointer]
+      - generic [ref=e2875]:
+        - generic [ref=e2876]: Export format
+        - button "Export format" [ref=e2877]:
+          - generic [ref=e2878]: PDF
+        - button "Export" [ref=e2881]
+      - menuitem "Download raw" [ref=e2882] [cursor=pointer]
+      - menuitem "Continue in any agent" [ref=e2888] [cursor=pointer]
+    - separator [ref=e2892]
+    - generic [ref=e2893]:
+      - menuitem "Star" [ref=e2894] [cursor=pointer]
+      - menuitem "Duplicate" [ref=e2898] [cursor=pointer]
+      - menuitem "Save as template…" [ref=e2903] [cursor=pointer]
+      - menuitem "Move to folder" [expanded] [active] [ref=e2909] [cursor=pointer]
+      - menuitem "Fork" [ref=e2918] [cursor=pointer]
+      - menuitem "History & diff" [ref=e2925] [cursor=pointer]
+      - menuitem "Version limit 1/5" [ref=e2931] [cursor=pointer]:
+        - generic [ref=e2932]: Version limit
+        - generic [ref=e2938]: 1/5
+      - menuitem "Raw source + preview" [ref=e2939] [cursor=pointer]
+      - menuitem "Show tags & sandbox info" [ref=e2945] [cursor=pointer]
+      - menuitem "Inspect artifact i" [ref=e2950] [cursor=pointer]:
+        - generic [ref=e2951]: Inspect artifact
+        - generic [ref=e2955]: i
+      - menuitem "Focus mode f" [ref=e2956] [cursor=pointer]:
+        - generic [ref=e2957]: Focus mode
+        - generic [ref=e2964]: f
+    - separator [ref=e2965]
+    - menuitem "Delete" [ref=e2967] [cursor=pointer]
+  - menu "Move to folder" [ref=e2972]:
+    - menuitem "No folder (root)" [ref=e2973] [cursor=pointer]
+    - separator [ref=e2977]
+    - menuitem "zaza" [ref=e2978] [cursor=pointer]
+    - menuitem "zazzaa" [ref=e2980] [cursor=pointer]
+    - menuitem "zazzaa / test" [ref=e2982] [cursor=pointer]

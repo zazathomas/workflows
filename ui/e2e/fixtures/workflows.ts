@@ -17,12 +17,16 @@ function base(generateName: string): Pick<TestResource, 'metadata'> {
 }
 
 const ARGOSAY = 'argoproj/argosay:v2';
+// Name the entrypoint explicitly. Without a command the controller has to look
+// it up from the image registry, which a disposable cluster often cannot do
+// unless its controller ConfigMap declares the image.
+const ARGOSAY_COMMAND = ['/argosay'];
 
 /** The spec of a single-container workflow running `argosay <args>`. */
 function oneStepSpec(args: string[]) {
     return {
         entrypoint: 'main',
-        templates: [{name: 'main', container: {image: ARGOSAY, args}}]
+        templates: [{name: 'main', container: {image: ARGOSAY, command: ARGOSAY_COMMAND, args}}]
     };
 }
 
@@ -63,7 +67,7 @@ export function dagWorkflow(generateName = 'e2e-dag-'): TestResource {
                         tasks: [{name: generate, template: 'echo'}, ...processors.map(name => ({name, template: 'echo', dependencies: [generate]}))]
                     }
                 },
-                {name: 'echo', container: {image: ARGOSAY, args: ['echo', 'hello e2e']}}
+                {name: 'echo', container: {image: ARGOSAY, command: ARGOSAY_COMMAND, args: ['echo', 'hello e2e']}}
             ]
         }
     };

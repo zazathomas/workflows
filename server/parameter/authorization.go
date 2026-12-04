@@ -96,13 +96,33 @@ func (h *OptionsHandler) authorizeSource(r *http.Request) error {
 		if err := json.Unmarshal([]byte(q.Get("parameters")), &values); err != nil {
 			return errors.New("invalid parameter values")
 		}
-		expectedURL := placeholder.ReplaceAllStringFunc(source.URL, func(match string) string {
-			name := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(match, "{{"), "}}"))
-			if after, ok := strings.CutPrefix(match, "${"); ok {
-				name = strings.TrimSuffix(after, "}")
+		var pathTraversal bool
+		queryIdx := strings.IndexByte(source.URL, '?')
+		expectedURL := source.URL
+		if matches := placeholder.FindAllStringIndex(source.URL, -1); len(matches) > 0 {
+			var b strings.Builder
+			prev := 0
+			for _, m := range matches {
+				b.WriteString(source.URL[prev:m[0]])
+				match := source.URL[m[0]:m[1]]
+				name := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(match, "{{"), "}}"))
+				if after, ok := strings.CutPrefix(match, "${"); ok {
+					name = strings.TrimSpace(strings.TrimSuffix(after, "}"))
+				}
+				val := values[name]
+				// Reject dot-segment traversal when a placeholder sits in the URL path.
+				if (queryIdx == -1 || m[0] < queryIdx) && (val == "." || val == "..") {
+					pathTraversal = true
+				}
+				b.WriteString(strings.ReplaceAll(url.QueryEscape(val), "+", "%20"))
+				prev = m[1]
 			}
-			return strings.ReplaceAll(url.QueryEscape(values[name]), "+", "%20")
-		})
+			b.WriteString(source.URL[prev:])
+			expectedURL = b.String()
+		}
+		if pathTraversal {
+			return errors.New("parameter value cannot contain path traversal segments")
+		}
 		if q.Has("url") || q.Get("configMapName") != "" {
 			return errors.New("URL source differs from the template")
 		}

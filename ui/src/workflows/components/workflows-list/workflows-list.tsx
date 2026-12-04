@@ -1,7 +1,7 @@
 import {Page} from 'argo-ui/src/components/page/page';
 import * as React from 'react';
 import {useContext, useEffect, useMemo, useRef, useState} from 'react';
-import {Link, RouteComponentProps} from 'react-router-dom';
+import {RouteComponentProps} from 'react-router-dom';
 
 import {uiUrl} from '../../../shared/base';
 import {AccessibleSlidingPanel} from '../../../shared/components/accessible-sliding-panel';
@@ -10,6 +10,7 @@ import {ErrorNotice} from '../../../shared/components/error-notice';
 import {ExampleManifests} from '../../../shared/components/example-manifests';
 import {openLinkWithKey} from '../../../shared/components/links';
 import {Loading} from '../../../shared/components/loading';
+import {PageHero, PageHeroPill} from '../../../shared/components/page-hero';
 import {PaginationPanel} from '../../../shared/components/pagination-panel';
 import {TimestampSwitch} from '../../../shared/components/timestamp';
 import {ZeroState} from '../../../shared/components/zero-state';
@@ -26,7 +27,6 @@ import {SavedView, SavedViewsBar, viewKey} from '../../../shared/saved-views';
 import {ScopedLocalStorage} from '../../../shared/scoped-local-storage';
 import {services} from '../../../shared/services';
 import {getStartedBy, startedByText} from '../../../shared/started-by';
-import {useApprovalsCount} from '../../../shared/use-approvals-count';
 import {useCollectEvent} from '../../../shared/use-collect-event';
 import useTimestamp, {TIMESTAMP_KEYS} from '../../../shared/use-timestamp';
 import * as Actions from '../../../shared/workflow-operations-map';
@@ -246,11 +246,15 @@ export function WorkflowsList({match, location, history}: RouteComponentProps<an
 
     // run once on first render
     useEffect(() => {
-        (async () => {
-            const info = await services.info.getInfo();
-            setLinks((info.links || []).filter(link => link.scope === 'workflow-list'));
-            setColumns(info.columns);
-        })();
+        services.info
+            .getInfo()
+            .then(info => {
+                setLinks((info.links || []).filter(link => link.scope === 'workflow-list'));
+                setColumns(info.columns);
+            })
+            // Links and extra columns are optional; a failed info request (such as
+            // a 401 while redirecting to sign-in) keeps the defaults.
+            .catch((): void => undefined);
     }, []);
 
     useEffect(
@@ -409,13 +413,24 @@ export function WorkflowsList({match, location, history}: RouteComponentProps<an
 
     useCollectEvent('openedWorkflowList');
 
-    // Approvals live on the Runs page: the strip counts suspended steps of
-    // running runs (sharing the nav item's poll) and links to the approvals
-    // queue.
-    const approvalsCount = useApprovalsCount(namespace);
-
     const [storedDisplayISOFormatStart, setStoredDisplayISOFormatStart] = useTimestamp(TIMESTAMP_KEYS.WORKFLOWS_ROW_STARTED);
     const [storedDisplayISOFormatFinished, setStoredDisplayISOFormatFinished] = useTimestamp(TIMESTAMP_KEYS.WORKFLOWS_ROW_FINISHED);
+
+    const heroPills = useMemo<PageHeroPill[]>(() => {
+        const pills: PageHeroPill[] = [{label: namespace ? `ns/${namespace}` : 'all namespaces', mono: true}];
+        if (workflows) {
+            const running = workflows.filter(wf => wf.status?.phase === 'Running').length;
+            const failed = workflows.filter(wf => wf.status?.phase === 'Failed' || wf.status?.phase === 'Error').length;
+            pills.push({label: `${workflows.length} in view`});
+            if (running > 0) {
+                pills.push({label: `${running} running`, tone: 'running'});
+            }
+            if (failed > 0) {
+                pills.push({label: `${failed} failed`, tone: 'failed'});
+            }
+        }
+        return pills;
+    }, [namespace, workflows]);
 
     return (
         <Page
@@ -439,17 +454,18 @@ export function WorkflowsList({match, location, history}: RouteComponentProps<an
                         }))
                     ]
                 }
-            }}>
-            <h1 className='modern-visually-hidden'>Runs</h1>
-            {approvalsCount !== undefined && approvalsCount > 0 && (
-                <div className='workflows-list__approvals-strip' role='status'>
-                    <i className='fa fa-user-check' aria-hidden='true' />
-                    <span>
-                        {approvalsCount} {approvalsCount === 1 ? 'step is' : 'steps are'} waiting for your approval
-                    </span>
-                    <Link to={uiUrl(namespace ? `approvals/${namespace}` : 'approvals')}>Review</Link>
-                </div>
-            )}
+            }}
+        >
+            <PageHero title='Runs' subtitle='Live executions, phase filters, and step-level status across your Kubernetes workflow runners.' pills={heroPills}>
+                <WorkflowsSummaryContainer
+                    workflows={workflows}
+                    selectedPhases={phases}
+                    onSelectPhase={phase => {
+                        setPhases(current => (current.length === 1 && current[0] === phase ? [] : [phase]));
+                        resetFilteredList();
+                    }}
+                />
+            </PageHero>
             <WorkflowsToolbar
                 selectedWorkflows={selectedWorkflows}
                 clearSelection={clearSelectedWorkflows}
@@ -468,18 +484,11 @@ export function WorkflowsList({match, location, history}: RouteComponentProps<an
                             onClick={() => {
                                 setSynchronization(current => (current === 'waiting' ? '' : 'waiting'));
                                 resetFilteredList();
-                            }}>
+                            }}
+                        >
                             <i className='fa fa-hourglass-half' aria-hidden='true' /> Queued only
                         </button>
                     </div>
-                    <WorkflowsSummaryContainer
-                        workflows={workflows}
-                        selectedPhases={phases}
-                        onSelectPhase={phase => {
-                            setPhases(current => (current.length === 1 && current[0] === phase ? [] : [phase]));
-                            resetFilteredList();
-                        }}
-                    />
                     <WorkflowFilters
                         workflows={workflows || []}
                         namespace={namespace}
@@ -575,7 +584,8 @@ export function WorkflowsList({match, location, history}: RouteComponentProps<an
                                             const [column, direction] = event.target.value.split(':');
                                             setSortColumn(column as SortColumn);
                                             setSortDirection(direction as SortDirection);
-                                        }}>
+                                        }}
+                                    >
                                         <option value='started:descending'>Started: newest first</option>
                                         <option value='started:ascending'>Started: oldest first</option>
                                         <option value='finished:descending'>Finished: newest first</option>
@@ -611,8 +621,11 @@ export function WorkflowsList({match, location, history}: RouteComponentProps<an
                                     </fieldset>
                                 </details>
                             </div>
-                            <div className='argo-table-list workflows-table' role='table' aria-label='Runs'>
-                                <div className='workflows-table__content'>
+                            {/* Scroll region: keyboard users must be able to reach the
+                                columns that scroll out of view, and a focusable region is
+                                what makes that possible (WCAG 2.1.1). */}
+                            <div className='workflows-table' role='region' tabIndex={0} aria-label='Runs table' aria-busy={!workflows}>
+                                <div className='argo-table-list workflows-table__content' role='table' aria-label='Runs'>
                                     <div className='row argo-table-list__head workflows-table__head' role='row'>
                                         <div className='columns small-1 workflows-list__status' role='columnheader'>
                                             <input

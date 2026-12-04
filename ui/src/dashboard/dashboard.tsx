@@ -8,6 +8,7 @@ import {uiUrl} from '../shared/base';
 import {ErrorNotice} from '../shared/components/error-notice';
 import {Loading} from '../shared/components/loading';
 import {NamespaceFilter} from '../shared/components/namespace-filter';
+import {PageHero, PageHeroPill} from '../shared/components/page-hero';
 import {PhaseIcon} from '../shared/components/phase-icon';
 import {Timestamp} from '../shared/components/timestamp';
 import {ZeroState} from '../shared/components/zero-state';
@@ -144,46 +145,77 @@ export function Dashboard({match, history}: RouteComponentProps<any>) {
         .sort((a, b) => a.next.getTime() - b.next.getTime())
         .slice(0, UPCOMING_SCHEDULES);
 
+    const heroPills: PageHeroPill[] = [
+        {label: namespace ? `ns/${namespace}` : 'all namespaces', mono: true},
+        ...(active.length > 0 ? [{label: `${active.length} running`, tone: 'running' as const}] : []),
+        ...(needsAttention.length > 0 ? [{label: `${needsAttention.length} failed (24h)`, tone: 'failed' as const}] : [])
+    ];
+
     return (
         <Page title='Overview' toolbar={{breadcrumbs: [{title: 'Overview', path: uiUrl('dashboard')}]}}>
-            <h1 className='modern-visually-hidden'>Overview</h1>
+            <PageHero
+                title='Overview'
+                subtitle='Live operational summary across runs, job templates, and upcoming schedules.'
+                pills={heroPills}
+                actions={
+                    <div className='dashboard__filters'>
+                        <label htmlFor='dashboard-namespace'>Namespace</label>
+                        <NamespaceFilter id='dashboard-namespace' ariaLabel='Dashboard namespace' value={namespace} onChange={setNamespace} />
+                    </div>
+                }>
+                {workflows && (
+                    <div className='dashboard__kpis'>
+                        <div className='dashboard__kpi dashboard__kpi--running'>
+                            <div className='dashboard__kpi-head'>
+                                <span className='dashboard__kpi-label'>Running now</span>
+                                <i className='fa fa-sync-alt dashboard__kpi-icon' aria-hidden='true' />
+                            </div>
+                            <span className='dashboard__kpi-value'>{active.length}</span>
+                        </div>
+                        <div className='dashboard__kpi dashboard__kpi--pending'>
+                            <div className='dashboard__kpi-head'>
+                                <span className='dashboard__kpi-label'>Pending</span>
+                                <i className='fa fa-clock dashboard__kpi-icon' aria-hidden='true' />
+                            </div>
+                            <span className='dashboard__kpi-value'>{pending.length}</span>
+                        </div>
+                        <div className='dashboard__kpi'>
+                            <div className='dashboard__kpi-head'>
+                                <span className='dashboard__kpi-label'>Runs today</span>
+                                <i className='fa fa-stream dashboard__kpi-icon' aria-hidden='true' />
+                            </div>
+                            <span className='dashboard__kpi-value'>{todayRuns.length}</span>
+                        </div>
+                        <div className='dashboard__kpi dashboard__kpi--succeeded'>
+                            <div className='dashboard__kpi-head'>
+                                <span className='dashboard__kpi-label'>Success (7d)</span>
+                                <i className='fa fa-check-circle dashboard__kpi-icon' aria-hidden='true' />
+                            </div>
+                            <span className='dashboard__kpi-value'>{successRate === undefined ? '-' : successRate + '%'}</span>
+                        </div>
+                        <div className='dashboard__kpi'>
+                            <div className='dashboard__kpi-head'>
+                                <span className='dashboard__kpi-label'>Avg duration (7d)</span>
+                                <i className='fa fa-stopwatch dashboard__kpi-icon' aria-hidden='true' />
+                            </div>
+                            <span className='dashboard__kpi-value'>{averageDuration === undefined ? '-' : formatDuration(averageDuration)}</span>
+                        </div>
+                    </div>
+                )}
+            </PageHero>
             <div className='dashboard'>
-                <div className='dashboard__filters'>
-                    <label htmlFor='dashboard-namespace'>Namespace</label>{' '}
-                    <NamespaceFilter id='dashboard-namespace' ariaLabel='Dashboard namespace' value={namespace} onChange={setNamespace} />
-                </div>
                 <ErrorNotice error={error} />
                 {!workflows ? (
                     !error && <Loading />
                 ) : (
                     <>
-                        <p>Totals cover the loaded live workflows. Archived workflows are not included.</p>
-                        {next && (
-                            <button className='argo-button argo-button--neutral' onClick={() => loadMore(next)}>
-                                Load more runs
-                            </button>
-                        )}
-                        <div className='dashboard__kpis'>
-                            <div className='dashboard__kpi'>
-                                <span className='dashboard__kpi-value'>{active.length}</span>
-                                <span className='dashboard__kpi-label'>Running now</span>
-                            </div>
-                            <div className='dashboard__kpi'>
-                                <span className='dashboard__kpi-value'>{pending.length}</span>
-                                <span className='dashboard__kpi-label'>Pending</span>
-                            </div>
-                            <div className='dashboard__kpi'>
-                                <span className='dashboard__kpi-value'>{todayRuns.length}</span>
-                                <span className='dashboard__kpi-label'>Runs today</span>
-                            </div>
-                            <div className='dashboard__kpi'>
-                                <span className='dashboard__kpi-value'>{successRate === undefined ? '-' : successRate + '%'}</span>
-                                <span className='dashboard__kpi-label'>Success (7d)</span>
-                            </div>
-                            <div className='dashboard__kpi'>
-                                <span className='dashboard__kpi-value'>{averageDuration === undefined ? '-' : formatDuration(averageDuration)}</span>
-                                <span className='dashboard__kpi-label'>Avg duration (7d)</span>
-                            </div>
+                        <div className='dashboard__meta'>
+                            <p className='dashboard__muted'>Totals cover the loaded live workflows. Archived workflows are not included.</p>
+                            {next && (
+                                <button type='button' className='argo-button argo-button--base-o' onClick={() => loadMore(next)}>
+                                    Load more runs
+                                </button>
+                            )}
                         </div>
                         {needsAttention.length > 0 && (
                             <section className='dashboard__attention' aria-label='Needs attention'>
@@ -319,23 +351,51 @@ function RunsPerDayChart({workflows}: {workflows: Workflow[]}) {
     });
     const max = Math.max(1, ...days.map(day => day.succeeded + day.failed + day.other));
     return (
-        <div className='dashboard__chart' role='img' aria-label='Runs per day, successes and failures'>
-            {days.map(day => {
-                const total = day.succeeded + day.failed + day.other;
-                return (
-                    <div
-                        key={day.date.toISOString()}
-                        className='dashboard__chart-column'
-                        title={`${day.date.toLocaleDateString()}: ${total} runs (${day.succeeded} succeeded, ${day.failed} failed)`}>
-                        <div className='dashboard__chart-bar' style={{height: `${(total / max) * 100}%`}}>
-                            <div className='dashboard__chart-failed' style={{flexGrow: day.failed}} />
-                            <div className='dashboard__chart-succeeded' style={{flexGrow: day.succeeded}} />
-                            <div className='dashboard__chart-other' style={{flexGrow: day.other}} />
+        <>
+            {/* The bars are a picture of the table below, so assistive technology
+                and keyboard users read the numbers from the table instead of
+                hover-only titles. */}
+            <div className='dashboard__chart' aria-hidden='true'>
+                {days.map(day => {
+                    const total = day.succeeded + day.failed + day.other;
+                    return (
+                        <div
+                            key={day.date.toISOString()}
+                            className='dashboard__chart-column'
+                            title={`${day.date.toLocaleDateString()}: ${total} runs (${day.succeeded} succeeded, ${day.failed} failed)`}>
+                            <div className='dashboard__chart-bar' style={{height: `${(total / max) * 100}%`}}>
+                                <div className='dashboard__chart-failed' style={{flexGrow: day.failed}} />
+                                <div className='dashboard__chart-succeeded' style={{flexGrow: day.succeeded}} />
+                                <div className='dashboard__chart-other' style={{flexGrow: day.other}} />
+                            </div>
+                            <span className='dashboard__chart-label'>{day.date.getDate()}</span>
                         </div>
-                        <span className='dashboard__chart-label'>{day.date.getDate()}</span>
-                    </div>
-                );
-            })}
-        </div>
+                    );
+                })}
+            </div>
+            <table className='modern-visually-hidden'>
+                <caption>Runs per day for the last {days.length} days</caption>
+                <thead>
+                    <tr>
+                        <th scope='col'>Day</th>
+                        <th scope='col'>Runs</th>
+                        <th scope='col'>Succeeded</th>
+                        <th scope='col'>Failed</th>
+                        <th scope='col'>Other</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {days.map(day => (
+                        <tr key={day.date.toISOString()}>
+                            <th scope='row'>{day.date.toLocaleDateString()}</th>
+                            <td>{day.succeeded + day.failed + day.other}</td>
+                            <td>{day.succeeded}</td>
+                            <td>{day.failed}</td>
+                            <td>{day.other}</td>
+                        </tr>
+                    ))}
+                </tbody>
+            </table>
+        </>
     );
 }

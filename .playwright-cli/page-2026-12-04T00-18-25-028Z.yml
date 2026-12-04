@@ -1,0 +1,71 @@
+- generic:
+  - generic:
+    - generic [aria-hidden]:
+      - link:
+        - /url: "#main-canvas"
+        - text: Skip to content
+      - banner:
+        - generic:
+          - generic:
+            - link:
+              - /url: /
+            - generic:
+              - heading [level=1]:
+                - generic: Untitled
+              - button
+            - generic:
+              - generic: ·
+              - button:
+                - generic: v1
+                - generic: — Initial version
+            - generic:
+              - button:
+                - generic: Edit
+              - button [pressed]:
+                - generic: Activity
+              - button:
+                - generic: Proposals
+              - button:
+                - generic: Edit requests
+              - button:
+                - generic: Comments
+              - button:
+                - generic: Share
+      - generic:
+        - main:
+          - generic:
+            - generic:
+              - generic:
+                - table:
+                  - rowgroup:
+                    - row:
+                      - columnheader: name
+                      - columnheader: status
+                      - columnheader: owner
+                  - rowgroup:
+                    - row:
+                      - cell: example
+                      - cell: planned
+                      - cell: you
+    - region [aria-hidden]
+    - generic: Folder deleted; 0 artifact(s) moved back to the library.
+  - dialog "Activity" [ref=e3050]:
+    - heading "Activity" [level=2] [ref=e3051]
+    - generic [ref=e3052]:
+      - button "All" [active] [pressed] [ref=e3053]
+      - button "Versions" [ref=e3054]
+      - button "Proposals" [ref=e3055]
+      - button "Comments" [ref=e3056]
+      - button "Access" [ref=e3057]
+    - list [ref=e3059]:
+      - listitem [ref=e3060]:
+        - generic [ref=e3061]:
+          - generic [ref=e3062]: version
+          - time [ref=e3063]: 12/3/2026, 10:39:22 PM
+        - paragraph [ref=e3064]: Published v1
+        - paragraph [ref=e3065]:
+          - text: dev@localhost ·
+          - code [ref=e3066]: artifact.created
+    - paragraph [ref=e3067]: 1 event(s)
+    - button "Close activity drawer" [ref=e3068]:
+      - generic [aria-hidden] [ref=e3069]: ✕

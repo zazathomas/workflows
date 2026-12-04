@@ -1,0 +1,123 @@
+// PageHero: Curio-feel teal header band with container-query adaptive layout.
+// All colours, radii, type sizes and spacing come from `shared/theme-tokens.scss`.
+
+.page-hero {
+    container-type: inline-size;
+    border-bottom: 1px solid var(--border);
+    background: linear-gradient(180deg, var(--hero-wash) 0%, var(--canvas) 100%);
+
+    &__inner {
+        padding: var(--space-5) var(--space-5) var(--space-5);
+    }
+
+    &__pills {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--space-2);
+        margin-bottom: var(--space-3);
+    }
+
+    &__pill {
+        display: inline-flex;
+        align-items: center;
+        padding: 2px 10px;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-pill);
+        background: var(--surface);
+        color: var(--text-secondary);
+        font-size: var(--text-xs);
+        font-weight: 500;
+        line-height: 1.5;
+
+        &--mono {
+            font-family: var(--font-mono);
+        }
+
+        &--accent {
+            border-color: var(--accent);
+            background: var(--accent-soft);
+            color: var(--accent-soft-text);
+            font-weight: 600;
+        }
+
+        &--running {
+            border-color: var(--status-running-mark);
+            background: var(--status-running-soft);
+            color: var(--status-running-text);
+            font-weight: 600;
+        }
+
+        &--succeeded {
+            border-color: var(--status-succeeded-mark);
+            background: var(--status-succeeded-soft);
+            color: var(--status-succeeded-text);
+            font-weight: 600;
+        }
+
+        &--failed {
+            border-color: var(--status-failed-mark);
+            background: var(--status-failed-soft);
+            color: var(--status-failed-text);
+            font-weight: 600;
+        }
+
+        &--pending {
+            border-color: var(--status-pending-mark);
+            background: var(--status-pending-soft);
+            color: var(--status-pending-text);
+            font-weight: 600;
+        }
+    }
+
+    &__row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: var(--space-4);
+    }
+
+    &__copy {
+        min-width: 0;
+        flex: 1 1 280px;
+    }
+
+    &__title {
+        margin: 0;
+        color: var(--text-strong);
+        font-size: var(--text-2xl);
+        font-weight: 700;
+        letter-spacing: -0.02em;
+        line-height: 1.2;
+    }
+
+    &__subtitle {
+        max-width: 46rem;
+        margin: var(--space-1) 0 0;
+        color: var(--text-secondary);
+        font-size: var(--text-md);
+        line-height: 1.55;
+    }
+
+    &__actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--space-2);
+    }
+
+    &__body {
+        margin-top: var(--space-4);
+    }
+}
+
+@container (max-width: 640px) {
+    .page-hero__inner {
+        padding: var(--space-4);
+    }
+
+    .page-hero__title {
+        font-size: var(--text-xl);
+    }
+}

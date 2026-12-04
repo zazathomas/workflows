@@ -11,6 +11,7 @@ import {Pagination} from '../pagination';
 import {isRunnerNode} from '../template-resolution';
 import requests from './requests';
 import {WorkflowDeleteResponse} from './responses';
+import {RunnerFleetService} from './runner-fleet-service';
 import {queryParams} from './utils';
 
 function isString(value: any): value is string {
@@ -35,15 +36,10 @@ function hasAnyArtifactLogs(workflow: Workflow, container: string) {
 }
 
 export const WorkflowsService = {
-    runView(namespace: string, view: 'summary' | 'gates', cursor?: string): Promise<WorkflowList> {
+    runView(namespace: string, view: 'summary', cursor?: string): Promise<WorkflowList> {
         const params = new URLSearchParams({namespace, view});
         if (cursor) params.set('continue', cursor);
         return requests.get(`api/v1/extensions/run-view?${params}`).then(res => res.body as WorkflowList);
-    },
-
-    approvalCount(namespace: string): Promise<number> {
-        const params = new URLSearchParams({namespace, view: 'gate-count'});
-        return requests.get(`api/v1/extensions/run-view?${params}`).then(res => res.body.count as number);
     },
 
     create(workflow: Workflow, namespace: string) {
@@ -320,11 +316,19 @@ export const WorkflowsService = {
     },
 
     getContainerLogs(workflow: Workflow, podName: string, nodeId: string, container: string, grep: string, archived: boolean): Observable<LogEntry> {
+        const selectedNode = nodeId ? workflow.status?.nodes?.[nodeId] : undefined;
+        const remoteNode = isRunnerNode(workflow, selectedNode);
         const getLogsFromArtifacts = (targetWorkflow = workflow) => this.getContainerLogsFromArtifacts(targetWorkflow, nodeId, container, grep, archived);
-        const getLogsFromCluster = () => (isRunnerNode(workflow, workflow.status.nodes[nodeId]) ? EMPTY : this.getContainerLogsFromCluster(workflow, podName, container, grep));
+        const getLogsFromCluster = () =>
+            remoteNode ? RunnerFleetService.streamRemoteLogs(workflow, selectedNode, grep) : this.getContainerLogsFromCluster(workflow, podName, container, grep);
         // whether the artifact repository holds archived logs for this selection:
         // the selected node's, or any node's in the all-pods view
         const hasArchivedLogs = (targetWorkflow: Workflow) => (nodeId ? hasArtifactLogs(targetWorkflow, nodeId, container) : hasAnyArtifactLogs(targetWorkflow, container));
+
+        // Remote runner logs live in the runner broker (even while running or after completion).
+        if (remoteNode) {
+            return RunnerFleetService.streamRemoteLogs(workflow, selectedNode, grep).pipe(catchError(() => getLogsFromArtifacts()));
+        }
 
         // If our workflow was deleted, try to get logs from artifacts.
         if (!isWorkflowInCluster(workflow)) {

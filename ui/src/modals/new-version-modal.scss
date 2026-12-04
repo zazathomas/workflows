@@ -4,12 +4,15 @@
     text-align: center;
 }
 
-.new-version-modal-title {
-    margin-bottom: var(--space-4);
-    color: var(--text-strong);
-    font-size: var(--text-lg);
+.new-version-modal__group {
+    // Section heading inside the dialog: level 2 keeps the outline valid under
+    // the dialog's h1, sized as a micro-label so it does not compete with it.
+    margin: var(--space-4) 0 var(--space-2);
+    color: var(--text-secondary);
+    font-size: var(--text-2xs);
     font-weight: 600;
-    text-align: center;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
 }
 
 .new-version-modal-bullets {

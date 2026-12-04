@@ -10,6 +10,7 @@ import {ErrorNotice} from '../shared/components/error-notice';
 import {ExampleManifests} from '../shared/components/example-manifests';
 import {InfoIcon} from '../shared/components/fa-icons';
 import {Loading} from '../shared/components/loading';
+import {PageHero} from '../shared/components/page-hero';
 import {PaginationPanel} from '../shared/components/pagination-panel';
 import {TimestampSwitch} from '../shared/components/timestamp';
 import {ZeroState} from '../shared/components/zero-state';
@@ -259,6 +260,11 @@ export function WorkflowTemplateList({match, location, history}: RouteComponentP
                     ]
                 }
             }}>
+            <PageHero
+                title='Jobs'
+                subtitle='Reusable workflow templates you can launch with parameters or attach to schedules.'
+                pills={[{label: namespace ? `ns/${namespace}` : 'all namespaces', mono: true}, ...(loading ? [] : [{label: `${totalShown} shown`}])]}
+            />
             <div>
                 <SavedViewsBar views={BUILT_IN_JOB_VIEWS.concat(customViews)} currentKey={currentJobViewKey} onApply={applyJobView} onSave={saveJobView} onDelete={deleteJobView} />
                 <WorkflowTemplateFilters

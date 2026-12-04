@@ -2,6 +2,7 @@ import * as React from 'react';
 import {useState} from 'react';
 
 import {TextInput} from '../../../shared/components/text-input';
+import {isActionEnter} from '../../../shared/ime';
 
 export interface SelectedJsonFields {
     values: string[];
@@ -40,25 +41,26 @@ export function JsonLogsFieldSelector({fields, onChange}: {fields: SelectedJsonF
                 <div className='row white-box__details-row' key={k}>
                     <div className='columns small-10'>{k}</div>
                     <div className='columns small-2'>
-                        <button onClick={() => deleteItem(k)}>
-                            <i className='fa fa-times-circle' />
+                        <button type='button' aria-label={`Remove field ${k}`} onClick={() => deleteItem(k)}>
+                            <i className='fa fa-times-circle' aria-hidden='true' />
                         </button>
                     </div>
                 </div>
             ))}
             <div
                 className='row white-box__details-row'
-                onKeyPress={e => {
-                    if (e.key === 'Enter') {
+                onKeyDown={e => {
+                    if (isActionEnter(e)) {
+                        e.preventDefault();
                         addItem();
                     }
                 }}>
                 <div className='columns small-10'>
-                    <TextInput value={key} onChange={setKey} placeholder='jsonPayload.message' />
+                    <TextInput value={key} onChange={setKey} placeholder='jsonPayload.message' ariaLabel='JSON field path' />
                 </div>
                 <div className='columns small-2'>
-                    <button onClick={addItem}>
-                        <i className='fa fa-plus-circle' />
+                    <button type='button' aria-label='Add field' onClick={addItem}>
+                        <i className='fa fa-plus-circle' aria-hidden='true' />
                     </button>
                 </div>
             </div>

@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -454,7 +455,22 @@ func TestExecutorSandboxRuntimePreset(t *testing.T) {
 	require.Equal(t, api.PhaseSucceeded, result.Phase, result.Message)
 	require.Len(t, docker.created, 2)
 	assert.Equal(t, "runsc", docker.created[1].Runtime, "the job container runs under the policy runtime")
-	assert.Empty(t, docker.created[0].Runtime, "the workspace init container needs no sandbox runtime")
+	assert.Equal(t, "runsc", docker.created[0].Runtime, "the workspace init container runs the untrusted image and must also use the sandbox runtime")
+}
+
+func TestCountingWriterAbortsOnOverflow(t *testing.T) {
+	var buf bytes.Buffer
+	w := &countingWriter{w: &buf, limit: 10}
+	n, err := w.Write([]byte("123456"))
+	require.NoError(t, err)
+	assert.Equal(t, 6, n)
+	assert.False(t, w.overflow)
+
+	n, err = w.Write([]byte("78901"))
+	require.ErrorIs(t, err, errArtifactTooLarge)
+	assert.Equal(t, 0, n)
+	assert.True(t, w.overflow)
+	assert.Equal(t, 6, buf.Len(), "oversized write must not be flushed to disk")
 }
 
 func TestExecutorRequiresJobSpecSignature(t *testing.T) {
@@ -651,6 +667,128 @@ func TestExecutorStreamsArtifacts(t *testing.T) {
 	assert.Equal(t, "input-content", docker.files["/work/in.txt"])
 	assert.Equal(t, "artifact-content", transfers.uploads["out"])
 	assert.Equal(t, int64(len("artifact-content")), transfers.sizes["out"])
+}
+
+func TestPolicyMountsValidation(t *testing.T) {
+	valid := Policy{
+		AllowedRegistries: []string{"docker.io"},
+		ReadOnlyMounts: []string{
+			"/etc/argo-runner/ssh:/run/creds/ssh",
+			"/etc/argo-runner/ansible.env:/run/creds/ansible.env:ro",
+		},
+		WritableMounts: []string{
+			"/var/lib/argo-runner/out:/out",
+			"/var/lib/argo-runner/cache:/cache:rw",
+		},
+	}
+	binds, err := valid.normalizedMounts()
+	require.NoError(t, err)
+	assert.Equal(t, []string{
+		"/etc/argo-runner/ssh:/run/creds/ssh:ro",
+		"/etc/argo-runner/ansible.env:/run/creds/ansible.env:ro",
+		"/var/lib/argo-runner/out:/out:rw",
+		"/var/lib/argo-runner/cache:/cache:rw",
+	}, binds)
+
+	for _, badWritable := range []string{
+		"/var/lib/argo-runner/out:/out:ro",
+		"/etc/ssh:/out:rw",
+		"/root/data:/out:rw",
+		"/var/run/docker.sock:/out:rw",
+		"/var/lib/argo-runner/out:/work/out:rw",
+		"/var/lib/argo-runner/out:/tmp/out:rw",
+	} {
+		p := Policy{WritableMounts: []string{badWritable}}
+		assert.Error(t, p.Validate(), "expected rejection for writable %q", badWritable)
+	}
+
+	crossDup := Policy{
+		ReadOnlyMounts: []string{"/etc/argo-runner/a:/shared:ro"},
+		WritableMounts: []string{"/var/lib/argo-runner/b:/shared:rw"},
+	}
+	assert.Error(t, crossDup.Validate())
+
+	for _, bad := range []string{
+		"/etc/creds:/run/creds:rw",
+		"/var/run/docker.sock:/var/run/docker.sock:ro",
+		"/etc/creds:/work/creds:ro",
+		"/etc/creds:/tmp/creds:ro",
+		"relative/path:/run/creds:ro",
+		"/etc/../secret:/run/creds:ro",
+		"/:/run/creds:ro",
+		"/etc/creds",
+	} {
+		p := Policy{ReadOnlyMounts: []string{bad}}
+		assert.Error(t, p.Validate(), "expected rejection for %q", bad)
+	}
+
+	dup := Policy{ReadOnlyMounts: []string{"/a:/run/creds:ro", "/b:/run/creds:ro"}}
+	assert.Error(t, dup.Validate())
+}
+
+func TestExecutorAppliesReadOnlyMountsAndEnvFilesWithRedaction(t *testing.T) {
+	dir := t.TempDir()
+	envFile1 := dir + "/base.env"
+	envFile2 := dir + "/override.env"
+	require.NoError(t, os.WriteFile(envFile1, []byte("# comment\nexport ANSIBLE_USER=deploy\nSSH_KEY=\"line1-secret-value\\nline2-secret-value\"\nSHARED=from-base\n"), 0o600))
+	require.NoError(t, os.WriteFile(envFile2, []byte("SHARED='from-override'\nAPI_TOKEN=super-secret-token\n"), 0o600))
+
+	docker := newFakeDocker()
+	docker.files["/work/message.txt"] = "hello\n"
+	docker.logs = []byte("connecting as deploy with super-secret-token\nkey part: line2-secret-value\n")
+	transfers := newFakeTransfers()
+
+	p := testPolicy()
+	p.ReadOnlyMounts = []string{"/etc/argo-runner/ssh:/run/creds/ssh"}
+	p.WritableMounts = []string{"/var/lib/argo-runner/out:/out"}
+	p.EnvFiles = []string{envFile1, envFile2}
+
+	job := testJob()
+	job.Task.Env = []api.EnvVar{
+		{Name: "JOB_VAR", Value: "from-job"},
+		{Name: "API_TOKEN", Value: "attacker-override-attempt"},
+	}
+
+	executor := NewExecutor(docker, p).WithTransfers(transfers)
+	result := executor.Execute(t.Context(), job)
+	require.Equal(t, api.PhaseSucceeded, result.Phase, result.Message)
+	require.Len(t, docker.created, 2)
+
+	// Workspace init container must NEVER receive credentials or host mounts.
+	assert.Empty(t, docker.created[0].ExtraBinds)
+	assert.Empty(t, docker.created[0].Env)
+
+	// Job container receives normalized :ro/:rw binds and merged env with policy precedence.
+	assert.Equal(t, []string{
+		"/etc/argo-runner/ssh:/run/creds/ssh:ro",
+		"/var/lib/argo-runner/out:/out:rw",
+	}, docker.created[1].ExtraBinds)
+	assert.Contains(t, docker.created[1].Env, "JOB_VAR=from-job")
+	assert.Contains(t, docker.created[1].Env, "ANSIBLE_USER=deploy")
+	assert.Contains(t, docker.created[1].Env, "SHARED=from-override")
+	assert.Contains(t, docker.created[1].Env, "API_TOKEN=super-secret-token")
+	assert.NotContains(t, docker.created[1].Env, "API_TOKEN=attacker-override-attempt")
+	assert.Contains(t, docker.created[1].Env, "SSH_KEY=line1-secret-value\nline2-secret-value")
+
+	// Values from envFiles (including multiline lines) are automatically redacted from logs.
+	var logged []byte
+	for _, chunk := range transfers.logs {
+		logged = append(logged, chunk.Data...)
+	}
+	assert.NotContains(t, string(logged), "super-secret-token")
+	assert.NotContains(t, string(logged), "line2-secret-value")
+	assert.Contains(t, string(logged), "[REDACTED]")
+}
+
+func TestExecutorFailsClosedOnMissingEnvFile(t *testing.T) {
+	docker := newFakeDocker()
+	p := testPolicy()
+	p.EnvFiles = []string{"/nonexistent/argo-runner-missing.env"}
+
+	result := NewExecutor(docker, p).Execute(t.Context(), testJob())
+	assert.Equal(t, api.PhaseError, result.Phase)
+	assert.Contains(t, result.Message, "opening policy envFile")
+	assert.Empty(t, docker.created, "no container should be created when envFile fails to load")
 }
 
 // recordingLogger records that a warning was logged. It embeds the real test

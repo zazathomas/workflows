@@ -12,7 +12,7 @@ test('details page follows a running workflow to completion without reloading', 
     const name = await api.submitWorkflow(sleepWorkflow(20, 'e2e-live-'));
 
     await workflowDetailsPage.goto(name);
-    await workflowDetailsPage.openTab('Summary');
+    await workflowDetailsPage.openTab('Overview');
     const status = workflowDetailsPage.summaryAttribute('Status');
     await expect(status).toContainText('Running', {timeout: 30_000 * ENV_FACTOR});
 

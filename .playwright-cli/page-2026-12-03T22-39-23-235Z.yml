@@ -1,0 +1,37 @@
+- generic [ref=f1e2]:
+  - generic [ref=f1e3]:
+    - link "Skip to content" [ref=f1e4] [cursor=pointer]:
+      - /url: "#main-canvas"
+    - banner [ref=f1e5]:
+      - generic [ref=f1e7]:
+        - link "Back to gallery" [ref=f1e8] [cursor=pointer]:
+          - /url: /
+        - generic [ref=f1e12]:
+          - heading "Untitled" [level=1] [ref=f1e13] [cursor=pointer]
+          - button "More artifact actions" [ref=f1e15]
+        - generic [ref=f1e18]:
+          - generic [ref=f1e19]: ·
+          - button "Select version" [ref=f1e20]:
+            - generic [ref=f1e21]: v1
+            - generic [ref=f1e22]: — Initial version
+        - generic [ref=f1e25]:
+          - button "Edit" [ref=f1e26]
+          - button "Activity" [ref=f1e31]
+          - button "Proposals" [ref=f1e35]
+          - button "Edit requests" [ref=f1e41]
+          - button "Comments" [ref=f1e45]
+          - button "Share" [ref=f1e49]
+    - main [ref=f1e57]:
+      - table [ref=f1e61]:
+        - rowgroup [ref=f1e62]:
+          - row [ref=f1e63]:
+            - columnheader "name" [ref=f1e64]
+            - columnheader "status" [ref=f1e65]
+            - columnheader "owner" [ref=f1e66]
+        - rowgroup [ref=f1e67]:
+          - row [ref=f1e68]:
+            - cell "example" [ref=f1e69]
+            - cell "planned" [ref=f1e70]
+            - cell "you" [ref=f1e71]
+  - region "Notifications"
+  - generic [ref=f1e72]: 1 confirmation waiting for review

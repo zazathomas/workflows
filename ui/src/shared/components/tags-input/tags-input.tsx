@@ -3,6 +3,8 @@ import classNames from 'classnames';
 import * as React from 'react';
 import {useRef, useState} from 'react';
 
+import {isComposing} from '../../ime';
+
 import './tags-input.scss';
 
 interface TagsInputProps {
@@ -18,6 +20,9 @@ interface TagsInputProps {
 export function TagsInput(props: TagsInputProps) {
     const inputRef = useRef<HTMLInputElement>(null);
     const autoCompleteRef = useRef<AutocompleteApi>(null);
+    // The keyup after an IME commit no longer reports the composition, so the
+    // keydown records it for the keyup to skip.
+    const composingEnter = useRef(false);
 
     const [input, setInput] = useState('');
     const [focused, setFocused] = useState(false);
@@ -27,6 +32,27 @@ export function TagsInput(props: TagsInputProps) {
     function setTags(tags: string[]) {
         props.onChange(tags);
         setTimeout(() => autoCompleteRef.current?.refresh());
+    }
+
+    function onInputKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+        const composing = isComposing(e);
+        if (e.key === 'Enter') {
+            composingEnter.current = composing;
+        }
+        if (e.key === 'Backspace' && !composing && props.tags.length > 0 && input === '') {
+            setTags(props.tags.slice(0, props.tags.length - 1));
+        }
+    }
+
+    // Free text becomes a tag on keyup, after the autocomplete's own keydown
+    // handling has had the chance to pick a highlighted suggestion instead.
+    function onInputKeyUp(e: React.KeyboardEvent<HTMLInputElement>) {
+        const committedIme = composingEnter.current;
+        composingEnter.current = false;
+        if (e.key === 'Enter' && !committedIme && input && props.tags.indexOf(input) === -1) {
+            setInput('');
+            setTags(props.tags.concat(input));
+        }
     }
 
     return (
@@ -91,16 +117,11 @@ export function TagsInput(props: TagsInputProps) {
                             setFocused(false);
                         }}
                         onKeyDown={e => {
-                            if (e.keyCode === 8 && props.tags.length > 0 && input === '') {
-                                setTags(props.tags.slice(0, props.tags.length - 1));
-                            }
+                            onInputKeyDown(e);
                             inputProps.onKeyDown?.(e);
                         }}
                         onKeyUp={e => {
-                            if (e.keyCode === 13 && input && props.tags.indexOf(input) === -1) {
-                                setInput('');
-                                setTags(props.tags.concat(input));
-                            }
+                            onInputKeyUp(e);
                             inputProps.onKeyUp?.(e);
                         }}
                     />

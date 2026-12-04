@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strconv"
-	"strings"
 
 	"google.golang.org/grpc/codes"
 	corev1 "k8s.io/api/core/v1"
@@ -28,34 +27,16 @@ const (
 	OnConflictReject        = "reject"
 )
 
-// jobControlAnnotationPrefixes are the annotation prefixes the server submit
-// path copies from the Job (the submitted template) onto the workflow, so
-// the dispatcher, the notification controller and the approvals handler can
-// read the controls from the workflow alone. The workflow's own values win
-// (a submit may override the Job's controls per run).
-var jobControlAnnotationPrefixes = []string{
-	common.AnnotationPrefixNotifications,
-	"approvals.argoproj.io/",
-}
-
-// jobControlAnnotationKeys are the exact keys copied the same way.
+// jobControlAnnotationKeys are the exact Job control keys the server submit
+// path copies from the submitted resource (WorkflowTemplate,
+// ClusterWorkflowTemplate or CronWorkflow) onto the workflow.
 var jobControlAnnotationKeys = []string{
 	common.AnnotationKeyMaxConcurrentRuns,
 	common.AnnotationKeyOnConflict,
-	common.AnnotationKeyApprovalApprovers,
-	common.AnnotationKeyApprovalExpiry,
-	common.AnnotationKeyApprovalAutoApproveAfter,
 }
 
-// copyJobAnnotations copies the Job control annotations from the submitted
-// resource (WorkflowTemplate, ClusterWorkflowTemplate or CronWorkflow) onto
-// the workflow.
+// isJobControlAnnotation reports whether key is a Job-level concurrency control.
 func isJobControlAnnotation(key string) bool {
-	for _, prefix := range jobControlAnnotationPrefixes {
-		if strings.HasPrefix(key, prefix) {
-			return key != common.AnnotationKeyApprovalDecisions
-		}
-	}
 	for _, exact := range jobControlAnnotationKeys {
 		if key == exact {
 			return true

@@ -39,7 +39,7 @@ for (const {kind, clusterScoped, label} of KINDS) {
 
             // As in workflow-submit.spec.ts, this run starts from scratch, so allow a
             // full pull-and-run, inside the (also scaled) per-test timeout.
-            await workflowDetailsPage.openTab('Summary');
+            await workflowDetailsPage.openTab('Overview');
             await expect(workflowDetailsPage.summaryAttribute('Status')).toContainText('Succeeded', {timeout: 45_000 * ENV_FACTOR});
         });
     });

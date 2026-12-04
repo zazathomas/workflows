@@ -54,17 +54,15 @@ ConfigMap and Secret sources need the caller to have `get` on that object in the
 These need `github.com` in `ARGO_SERVER_RUN_ACTION_ALLOW_HOSTS` (or `example.com` for the demo), pod egress to it, and permission to read pod logs.
 Submit from the UI so the marker annotation is copied onto the Run.
 
-## Fleet features
+## Concurrency and remote runners
 
 | File | What it shows |
 | --- | --- |
-| `runner-labels-gpu.yaml` | A `runsOn` requirement (the runner needs `--labels gpu`) and `spec.priority` ordering the queue |
 | `job-concurrency-replace.yaml` | `workflows.argoproj.io/max-concurrent-runs` with `on-conflict: replace` |
-| `approval-expiry.yaml` | A suspended step with approver scoping, an expiry, and approver notifications |
-| `notifications-configmap.yaml` | Notification destinations (Slack, PagerDuty, webhook, SMTP), namespace defaults, runner health |
+| `mixed-runner-broker.yaml` | A workflow combining Kubernetes steps with a remote Linux step via the runner broker |
+| `runner-labels-gpu.yaml` | A `runsOn` requirement (the runner needs `--labels gpu`) and `spec.priority` ordering the queue |
 
 The runner examples use the [standalone broker and stock executor plugin](../docs/runner-broker.md).
-Notification deliveries need their hosts in `ARGO_SERVER_NOTIFICATION_ALLOW_HOSTS`.
 
 ## Running one
 

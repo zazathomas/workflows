@@ -98,14 +98,18 @@ export function ArtifactPanel({
                                         }}
                                     />
                                 ) : (
-                                    <iframe src={downloadUrl} style={{width: '100%', height: '500px', border: 'none'}} />
+                                    <iframe title={`Artifact ${artifact.name}`} src={downloadUrl} style={{width: '100%', height: '500px', border: 'none'}} />
                                 )}
                             </ViewBox>
                         ) : tgz ? (
                             <p>Artifact cannot be shown because it is a tgz.</p>
                         ) : (
                             <p>
-                                Unknown extension &quot;{ext}&quot;, <a onClick={() => setShow(true)}>show anyway</a>.
+                                Unknown extension &quot;{ext}&quot;,{' '}
+                                <button type='button' className='text-button' onClick={() => setShow(true)}>
+                                    show anyway
+                                </button>
+                                .
                             </p>
                         )}
                         {artifactGCStrategy !== '' && artifactGCStrategy !== 'Never' && !artifact.deleted && (

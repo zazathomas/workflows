@@ -17,7 +17,9 @@ export const FirstTimeUserPanel = ({id, explanation, children, style}: {id: stri
             <div className='white-box' style={{textAlign: 'center', ...style}}>
                 <p>{explanation}</p>
                 <p>
-                    <a onClick={() => setDismissed(true)}>Continue</a>
+                    <button type='button' className='text-button' onClick={() => setDismissed(true)}>
+                        Continue
+                    </button>
                 </p>
             </div>
         );

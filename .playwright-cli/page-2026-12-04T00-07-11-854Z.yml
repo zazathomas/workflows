@@ -1,0 +1,116 @@
+- generic:
+  - generic:
+    - generic [aria-hidden]:
+      - link:
+        - /url: "#main-canvas"
+        - text: Skip to content
+      - banner:
+        - generic:
+          - generic:
+            - link:
+              - /url: /
+            - generic:
+              - heading [level=1]:
+                - generic: Untitled
+              - button
+            - generic:
+              - generic: ·
+              - button:
+                - generic: v1
+                - generic: — Initial version
+            - generic:
+              - button:
+                - generic: Edit
+              - button:
+                - generic: Activity
+              - button:
+                - generic: Proposals
+              - button:
+                - generic: Edit requests
+              - button:
+                - generic: Comments
+              - button:
+                - generic: Share
+      - generic:
+        - main:
+          - generic:
+            - generic:
+              - generic:
+                - table:
+                  - rowgroup:
+                    - row:
+                      - columnheader: name
+                      - columnheader: status
+                      - columnheader: owner
+                  - rowgroup:
+                    - row:
+                      - cell: example
+                      - cell: planned
+                      - cell: you
+    - region [aria-hidden]
+    - generic: Folder deleted; 0 artifact(s) moved back to the library.
+  - dialog "Share artifact" [ref=e2732]:
+    - generic [ref=e2733]:
+      - heading "Share artifact" [level=2] [ref=e2734]
+      - button "Close" [active] [ref=e2735]
+    - generic [ref=e2736]:
+      - generic [ref=e2737]:
+        - generic [ref=e2738]: Invite by email
+        - textbox "Invite by email" [ref=e2739]:
+          - /placeholder: teammate@example.com
+      - generic [ref=e2740]:
+        - generic [ref=e2741]: Role
+        - button "Role" [ref=e2742]:
+          - generic [ref=e2743]: Viewer
+      - generic [ref=e2746]:
+        - generic [ref=e2747]: Access duration
+        - button "Access duration" [ref=e2748]:
+          - generic [ref=e2749]: No expiry
+      - button "Invite" [ref=e2752]
+    - paragraph [ref=e2753]: Time-bounded grants close automatically when they expire, including any open live streams.
+    - generic [ref=e2754]:
+      - generic [ref=e2755]:
+        - generic [ref=e2756]: Share with a group
+        - textbox "Share with a group" [ref=e2757]:
+          - /placeholder: engineering
+        - paragraph [ref=e2758]: Every current and future member of the group gets this role; removing a member revokes access immediately.
+      - button "Add group" [ref=e2759]
+    - list [ref=e2760]:
+      - listitem [ref=e2761]: Only you have access.
+    - generic [ref=e2762]:
+      - generic [ref=e2763]:
+        - checkbox "Public link Disabled by operator policy (POLICY_PUBLIC_LINKS=false)." [disabled] [ref=e2764]
+        - generic [ref=e2765]:
+          - text: Public link
+          - generic [ref=e2766]: Disabled by operator policy (POLICY_PUBLIC_LINKS=false).
+      - generic [ref=e2767]:
+        - checkbox "Allow embedding on approved sites Disabled by the operator (EMBED_FRAME_ANCESTORS is empty)." [disabled] [ref=e2768]
+        - generic [ref=e2769]:
+          - text: Allow embedding on approved sites
+          - generic [ref=e2770]: Disabled by the operator (EMBED_FRAME_ANCESTORS is empty).
+      - button "Copy embed snippet" [disabled] [ref=e2772]
+      - generic [ref=e2773]:
+        - checkbox "Require confirmation for agent shares Every agent-initiated share on this artifact creates a pending confirmation." [ref=e2774]
+        - generic [ref=e2775]:
+          - text: Require confirmation for agent shares
+          - generic [ref=e2776]: Every agent-initiated share on this artifact creates a pending confirmation.
+      - generic [ref=e2777]:
+        - checkbox "Require proposals for edits Non-owner editors and agent curio_patch/curio_update calls are staged as proposals for owner review instead of publishing directly." [ref=e2778]
+        - generic [ref=e2779]:
+          - text: Require proposals for edits
+          - generic [ref=e2780]:
+            - text: Non-owner editors and agent
+            - code [ref=e2781]: curio_patch
+            - text: /
+            - code [ref=e2782]: curio_update
+            - text: calls are staged as proposals for owner review instead of publishing directly.
+      - generic [ref=e2783]:
+        - checkbox "Use as an organization template Teammates who can read this artifact can start a new one from it under Gallery → Templates." [ref=e2784]
+        - generic [ref=e2785]:
+          - text: Use as an organization template
+          - generic [ref=e2786]: Teammates who can read this artifact can start a new one from it under Gallery → Templates.
+      - generic [ref=e2787]:
+        - generic [ref=e2788]: Artifact auto-expiry (TTL)
+        - button "Artifact auto-expiry (TTL)" [ref=e2790]:
+          - generic [ref=e2791]: Never expire
+      - paragraph [ref=e2794]: "Declared capabilities: none"

@@ -9,6 +9,7 @@ import {ErrorNotice} from '../shared/components/error-notice';
 import {ExampleManifests} from '../shared/components/example-manifests';
 import {InfoIcon} from '../shared/components/fa-icons';
 import {Loading} from '../shared/components/loading';
+import {PageHero} from '../shared/components/page-hero';
 import {TimestampSwitch} from '../shared/components/timestamp';
 import {ZeroState} from '../shared/components/zero-state';
 import {Context} from '../shared/context';
@@ -136,6 +137,11 @@ export function CronWorkflowList({match, location, history}: RouteComponentProps
                     ]
                 }
             }}>
+            <PageHero
+                title='Schedules'
+                subtitle='Cron-based job triggers with timezone handling, concurrency policies, and next-run previews.'
+                pills={[{label: namespace ? `ns/${namespace}` : 'all namespaces', mono: true}, ...(cronWorkflows ? [{label: `${visibleCronWorkflows.length} shown`}] : [])]}
+            />
             <div>
                 <CronWorkflowFilters
                     cronWorkflows={cronWorkflows || []}

@@ -54,8 +54,10 @@ type ContainerSpec struct {
 	CPUMillis int64
 	MemoryMB  int64
 
-	// Mounts: the fresh per-job workspace volume.
+	// Mounts: the fresh per-job workspace volume and optional operator-controlled
+	// host mounts (never populated for workspace init containers).
 	VolumeName string
+	ExtraBinds []string
 }
 
 // DockerAPI is the narrow Docker Engine API surface the executor needs. Tests
@@ -123,6 +125,14 @@ func (e *Executor) Execute(ctx context.Context, job *api.JobSpec) api.Result {
 	if err := e.policy.CheckJob(job); err != nil {
 		return api.Result{Phase: api.PhaseError, Message: err.Error()}
 	}
+	extraBinds, err := e.policy.normalizedMounts()
+	if err != nil {
+		return api.Result{Phase: api.PhaseError, Message: err.Error()}
+	}
+	policyEnv, err := e.policy.loadEnvFiles()
+	if err != nil {
+		return api.Result{Phase: api.PhaseError, Message: err.Error()}
+	}
 	if err := e.verifyImage(ctx, job); err != nil {
 		return api.Result{Phase: api.PhaseError, Message: err.Error()}
 	}
@@ -188,9 +198,10 @@ func (e *Executor) Execute(ctx context.Context, job *api.JobSpec) api.Result {
 		Image:       job.Task.Image,
 		Command:     job.Task.Command,
 		Args:        job.Task.Args,
-		Env:         envList(job),
+		Env:         envList(job, policyEnv),
 		NetworkID:   networkID,
 		VolumeName:  volumeName,
+		ExtraBinds:  extraBinds,
 		Runtime:     e.policy.Runtime,
 		AllowEgress: e.policy.AllowEgress,
 		// Hardening defaults. Only the runner-local policy could ever
@@ -228,7 +239,7 @@ func (e *Executor) Execute(ctx context.Context, job *api.JobSpec) api.Result {
 	// Stream the container log to argo-server while the job runs (live logs
 	// in the UI); the pump finishes when the container exits and the stream
 	// ends, and is drained before the result is returned.
-	logDone := e.streamLogs(ctx, job, containerID, secretValues(job))
+	logDone := e.streamLogs(ctx, job, containerID, secretValues(job, policyEnv))
 
 	exitCode, err := e.docker.WaitContainer(ctx, containerID)
 	if err != nil {
@@ -345,17 +356,31 @@ func (e *Executor) sendLogChunk(ctx context.Context, job *api.JobSpec, offset in
 // redacted is what a secret value is replaced with in the job log.
 const redacted = "[REDACTED]"
 
-// secretValues returns the values the job container received from Secrets
-// (plus the per-job identity token), which must not reach the server logs. A
-// job can still leak a value indirectly (split across a chunk boundary, or
-// transformed), so this is best effort.
-func secretValues(job *api.JobSpec) []string {
+// secretValues returns the values the job container received from Secrets,
+// operator policy envFiles, and the per-job identity token, which must not
+// reach the server logs. A job can still leak a value indirectly (split across
+// a chunk boundary, or transformed), so this is best effort.
+func secretValues(job *api.JobSpec, policyEnv []envEntry) []string {
 	var values []string
 	for _, env := range job.Task.Env {
 		if !env.Secret || env.Value == "" {
 			continue
 		}
 		values = append(values, env.Value)
+	}
+	for _, env := range policyEnv {
+		if env.Value == "" {
+			continue
+		}
+		values = append(values, env.Value)
+		if strings.Contains(env.Value, "\n") {
+			for line := range strings.SplitSeq(env.Value, "\n") {
+				line = strings.TrimSpace(line)
+				if len(line) >= 8 {
+					values = append(values, line)
+				}
+			}
+		}
 	}
 	if job.IdentityToken != "" {
 		values = append(values, job.IdentityToken)
@@ -444,10 +469,12 @@ func isFrameHeader(b []byte) bool {
 
 // initWorkspace chowns a fresh workspace volume to the job user with a
 // one-shot container from the job image (volume roots are root-owned). The
-// container runs the untrusted job image, so it gets the same hardening as a
-// job container plus only the CAP_CHOWN capability it needs, a read-only root
-// filesystem and no network.
+// container runs the untrusted job image, so it gets the same hardening and
+// sandbox runtime as a job container plus only the CAP_CHOWN capability it
+// needs, a read-only root filesystem, a short timeout and no network.
 func (e *Executor) initWorkspace(ctx context.Context, job *api.JobSpec, volumeName, user string) error {
+	initCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
 	spec := ContainerSpec{
 		Name:       sanitizeName(job.ID) + "-init",
 		Image:      job.Task.Image,
@@ -455,6 +482,7 @@ func (e *Executor) initWorkspace(ctx context.Context, job *api.JobSpec, volumeNa
 		Args:       []string{user, api.WorkspacePath},
 		VolumeName: volumeName,
 		User:       "0:0",
+		Runtime:    e.policy.Runtime,
 		// No network: this container only touches the volume.
 		NetworkID:      "",
 		CapDrop:        []string{"ALL"},
@@ -466,15 +494,15 @@ func (e *Executor) initWorkspace(ctx context.Context, job *api.JobSpec, volumeNa
 		CPUMillis:      200,
 		MemoryMB:       64,
 	}
-	id, err := e.docker.CreateContainer(ctx, spec)
+	id, err := e.docker.CreateContainer(initCtx, spec)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = e.docker.RemoveContainer(context.WithoutCancel(ctx), id, true) }()
-	if err := e.docker.StartContainer(ctx, id); err != nil {
+	if err := e.docker.StartContainer(initCtx, id); err != nil {
 		return err
 	}
-	if _, err := e.docker.WaitContainer(ctx, id); err != nil {
+	if _, err := e.docker.WaitContainer(initCtx, id); err != nil {
 		return err
 	}
 	return nil
@@ -498,10 +526,14 @@ func (e *Executor) stageInputs(ctx context.Context, job *api.JobSpec, containerI
 		tmpName := tmp.Name()
 		defer func() { _ = os.Remove(tmpName) }()
 		// Copy at most one byte past the cap so an oversized artifact is
-		// detected without buffering it.
+		// Abort as soon as the download would exceed the cap so an oversized
+		// stream cannot fill the runner's temporary filesystem.
 		sized := &countingWriter{w: tmp, limit: api.MaxArtifactBytes}
 		if err := e.transfers.DownloadArtifact(ctx, job.ID, job.Token, artifact.Name, sized); err != nil {
 			_ = tmp.Close()
+			if sized.overflow || errors.Is(err, errArtifactTooLarge) {
+				return fmt.Errorf("input artifact %q exceeds %d bytes", artifact.Name, api.MaxArtifactBytes)
+			}
 			return fmt.Errorf("downloading input artifact %q: %v", artifact.Name, err)
 		}
 		if sized.overflow {
@@ -608,9 +640,11 @@ func (e *Executor) readContainerFile(ctx context.Context, containerID, filePath 
 	return content, nil
 }
 
-// countingWriter counts bytes written to a temporary file and records whether
-// the caller's limit was exceeded (the bytes are still written, so the caller
-// reports an oversize error actively rather than receiving a truncation).
+var errArtifactTooLarge = errors.New("artifact exceeds size limit")
+
+// countingWriter counts bytes written to a temporary file and aborts as soon
+// as a write would exceed the caller's limit so an oversized stream cannot
+// exhaust disk space.
 type countingWriter struct {
 	w        io.Writer
 	limit    int64
@@ -621,18 +655,29 @@ type countingWriter struct {
 func (c *countingWriter) Write(p []byte) (int, error) {
 	if c.limit > 0 && c.written+int64(len(p)) > c.limit {
 		c.overflow = true
+		return 0, errArtifactTooLarge
 	}
 	n, err := c.w.Write(p)
 	c.written += int64(n)
 	return n, err
 }
 
-func envList(job *api.JobSpec) []string {
-	env := make([]string, 0, len(job.Task.Env)+1)
+func envList(job *api.JobSpec, policyEnv []envEntry) []string {
+	policyKeys := make(map[string]struct{}, len(policyEnv))
+	for _, e := range policyEnv {
+		policyKeys[e.Name] = struct{}{}
+	}
+	env := make([]string, 0, len(job.Task.Env)+len(policyEnv)+1)
 	for _, e := range job.Task.Env {
 		if e.SecretKeyRef != nil {
 			continue // rejected server-side; never delivered
 		}
+		if _, overridden := policyKeys[e.Name]; overridden {
+			continue // operator policy envFiles take precedence over job-supplied values
+		}
+		env = append(env, e.Name+"="+e.Value)
+	}
+	for _, e := range policyEnv {
 		env = append(env, e.Name+"="+e.Value)
 	}
 	// Workload identity: the short-lived per-job OIDC token, when the
@@ -735,6 +780,9 @@ func (m *mobyDocker) CreateContainer(ctx context.Context, spec ContainerSpec) (s
 	if len(spec.Command) > 0 {
 		config.Entrypoint = spec.Command
 	}
+	binds := make([]string, 0, 1+len(spec.ExtraBinds))
+	binds = append(binds, spec.VolumeName+":"+api.WorkspacePath+":rw")
+	binds = append(binds, spec.ExtraBinds...)
 	hostConfig := &container.HostConfig{
 		CapDrop:        spec.CapDrop,
 		CapAdd:         spec.CapAdd,
@@ -745,7 +793,7 @@ func (m *mobyDocker) CreateContainer(ctx context.Context, spec ContainerSpec) (s
 		NetworkMode:    container.NetworkMode(spec.NetworkID),
 		LogConfig:      container.LogConfig{Type: "local", Config: map[string]string{"max-size": "8m", "max-file": "2"}},
 		Runtime:        spec.Runtime,
-		Binds:          []string{spec.VolumeName + ":" + api.WorkspacePath + ":rw"},
+		Binds:          binds,
 	}
 	if spec.NetworkID == "" {
 		// Containers that only touch their volume (the workspace init) get no

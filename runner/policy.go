@@ -1,10 +1,13 @@
 package runner
 
 import (
+	"bufio"
 	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
+	"path"
 	"strings"
 	"time"
 
@@ -67,6 +70,34 @@ type Policy struct {
 	// warns when the daemon refuses the size option and the job keeps an
 	// unbounded workspace; use a driver with quota support to enforce it.
 	WorkspaceMB int64 `json:"workspaceMB"`
+	// ReadOnlyMounts are operator-controlled host paths bind-mounted read-only
+	// into job containers (format "/host/path:/container/path" or
+	// "/host/path:/container/path:ro"). Use for SSH keys, tbot/Vault Agent
+	// credential directories, or config files on a dedicated runner pool.
+	// Workflows cannot set or alter these mounts, and Docker sockets, /work,
+	// /tmp, and writable options are refused.
+	ReadOnlyMounts []string `json:"readOnlyMounts"`
+	// WritableMounts are operator-controlled host directories bind-mounted
+	// read-write into job containers (format "/host/path:/container/path" or
+	// "/host/path:/container/path:rw"). Use only on a dedicated, trusted
+	// runner pool when jobs must persist files on the runner host. Host
+	// system directories (/etc, /proc, /sys, /dev, /boot, /root, /usr, /bin,
+	// /sbin, /lib, /lib64, /run, /var/run), Docker sockets, /work, and /tmp
+	// are refused.
+	WritableMounts []string `json:"writableMounts"`
+	// EnvFiles are operator-controlled .env files on the runner host whose
+	// KEY=VALUE entries are injected into every job container on this runner
+	// and automatically redacted from streamed job logs. Files are read at
+	// job start so credential rotations take effect without restarting the
+	// runner.
+	EnvFiles []string `json:"envFiles"`
+}
+
+const maxEnvFileBytes = 256 << 10
+
+type envEntry struct {
+	Name  string
+	Value string
 }
 
 // Defaults for a job that omits resources and for the workspace quota.
@@ -143,7 +174,253 @@ func LoadPolicy(path string) (Policy, error) {
 	if err := dec.Decode(&p); err != nil {
 		return Policy{}, fmt.Errorf("parsing policy file %s: %w", path, err)
 	}
+	if err := p.Validate(); err != nil {
+		return Policy{}, fmt.Errorf("invalid policy file %s: %w", path, err)
+	}
 	return p, nil
+}
+
+// Validate checks operator-configured policy fields for safety and syntax.
+func (p *Policy) Validate() error {
+	if _, err := p.normalizedMounts(); err != nil {
+		return err
+	}
+	for _, f := range p.EnvFiles {
+		if err := validateHostPath("envFiles", f); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateHostPath(field, raw string) error {
+	if raw == "" || strings.ContainsAny(raw, "\x00\r\n") {
+		return fmt.Errorf("%s entry must be a non-empty path without control characters", field)
+	}
+	if !strings.HasPrefix(raw, "/") {
+		return fmt.Errorf("%s path %q must be absolute", field, raw)
+	}
+	for _, seg := range strings.Split(raw, "/") {
+		if seg == ".." {
+			return fmt.Errorf("%s path %q must not contain '..'", field, raw)
+		}
+	}
+	cleaned := path.Clean(raw)
+	if cleaned == "/" {
+		return fmt.Errorf("%s path must not be root '/'", field)
+	}
+	if strings.Contains(strings.ToLower(cleaned), "docker.sock") {
+		return fmt.Errorf("%s path %q must not reference a Docker socket", field, raw)
+	}
+	return nil
+}
+
+var forbiddenWritableSources = []string{
+	"/etc", "/proc", "/sys", "/dev", "/boot", "/root",
+	"/usr", "/bin", "/sbin", "/lib", "/lib64", "/run", "/var/run",
+}
+
+func isForbiddenWritableSource(cleanSrc string) bool {
+	for _, prefix := range forbiddenWritableSources {
+		if cleanSrc == prefix || strings.HasPrefix(cleanSrc, prefix+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *Policy) normalizedMounts() ([]string, error) {
+	if len(p.ReadOnlyMounts) == 0 && len(p.WritableMounts) == 0 {
+		return nil, nil
+	}
+	binds := make([]string, 0, len(p.ReadOnlyMounts)+len(p.WritableMounts))
+	seenTargets := make(map[string]struct{}, len(p.ReadOnlyMounts)+len(p.WritableMounts))
+	parseMount := func(field, mode, raw string, checkWritableSrc bool) (string, error) {
+		if raw == "" || strings.ContainsAny(raw, "\x00\r\n") {
+			return "", fmt.Errorf("%s entry must not be empty or contain control characters", field)
+		}
+		parts := strings.Split(raw, ":")
+		if len(parts) != 2 && len(parts) != 3 {
+			return "", fmt.Errorf("%s entry %q must be /host/path:/container/path[:%s]", field, raw, mode)
+		}
+		if len(parts) == 3 && parts[2] != mode {
+			return "", fmt.Errorf("%s entry %q only permits the %q option", field, raw, mode)
+		}
+		src, dst := parts[0], parts[1]
+		if err := validateHostPath(field+" source", src); err != nil {
+			return "", err
+		}
+		if err := validateHostPath(field+" target", dst); err != nil {
+			return "", err
+		}
+		cleanSrc, cleanDst := path.Clean(src), path.Clean(dst)
+		if checkWritableSrc && isForbiddenWritableSource(cleanSrc) {
+			return "", fmt.Errorf("%s source %q cannot point into a host system directory", field, src)
+		}
+		if cleanDst == api.WorkspacePath || strings.HasPrefix(cleanDst, api.WorkspacePath+"/") ||
+			cleanDst == "/tmp" || strings.HasPrefix(cleanDst, "/tmp/") ||
+			cleanDst == "/var/tmp" || strings.HasPrefix(cleanDst, "/var/tmp/") {
+			return "", fmt.Errorf("%s target %q conflicts with job workspace or tmpfs", field, dst)
+		}
+		if _, dup := seenTargets[cleanDst]; dup {
+			return "", fmt.Errorf("%s has duplicate target %q", field, cleanDst)
+		}
+		seenTargets[cleanDst] = struct{}{}
+		return cleanSrc + ":" + cleanDst + ":" + mode, nil
+	}
+	for _, raw := range p.ReadOnlyMounts {
+		bind, err := parseMount("readOnlyMounts", "ro", raw, false)
+		if err != nil {
+			return nil, err
+		}
+		binds = append(binds, bind)
+	}
+	for _, raw := range p.WritableMounts {
+		bind, err := parseMount("writableMounts", "rw", raw, true)
+		if err != nil {
+			return nil, err
+		}
+		binds = append(binds, bind)
+	}
+	return binds, nil
+}
+
+// loadEnvFiles reads all configured policy envFiles in order (later files
+// override earlier keys) and returns deduplicated entries in stable order.
+func (p *Policy) loadEnvFiles() ([]envEntry, error) {
+	if len(p.EnvFiles) == 0 {
+		return nil, nil
+	}
+	var order []string
+	values := make(map[string]string)
+	for _, filePath := range p.EnvFiles {
+		if err := validateHostPath("envFiles", filePath); err != nil {
+			return nil, err
+		}
+		entries, err := parseEnvFile(filePath)
+		if err != nil {
+			return nil, err
+		}
+		for _, entry := range entries {
+			if _, exists := values[entry.Name]; !exists {
+				order = append(order, entry.Name)
+			}
+			values[entry.Name] = entry.Value
+		}
+	}
+	result := make([]envEntry, 0, len(order))
+	for _, name := range order {
+		result = append(result, envEntry{Name: name, Value: values[name]})
+	}
+	return result, nil
+}
+
+func parseEnvFile(filePath string) ([]envEntry, error) {
+	f, err := os.Open(filePath)
+	if err != nil {
+		return nil, fmt.Errorf("opening policy envFile %q: %w", filePath, err)
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(io.LimitReader(f, maxEnvFileBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("reading policy envFile %q: %w", filePath, err)
+	}
+	if len(data) > maxEnvFileBytes {
+		return nil, fmt.Errorf("policy envFile %q exceeds %d byte limit", filePath, maxEnvFileBytes)
+	}
+	var entries []envEntry
+	scanner := bufio.NewScanner(strings.NewReader(string(data)))
+	scanner.Buffer(make([]byte, 0, 16<<10), maxEnvFileBytes)
+	lineNo := 0
+	for scanner.Scan() {
+		lineNo++
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if after, ok := strings.CutPrefix(line, "export "); ok {
+			line = strings.TrimSpace(after)
+		}
+		name, rawVal, found := strings.Cut(line, "=")
+		if !found {
+			return nil, fmt.Errorf("policy envFile %q line %d: expected KEY=VALUE", filePath, lineNo)
+		}
+		name = strings.TrimSpace(name)
+		if !validEnvVarName(name) {
+			return nil, fmt.Errorf("policy envFile %q line %d: invalid variable name %q", filePath, lineNo, name)
+		}
+		val, err := parseEnvValue(strings.TrimSpace(rawVal))
+		if err != nil {
+			return nil, fmt.Errorf("policy envFile %q line %d: %w", filePath, lineNo, err)
+		}
+		entries = append(entries, envEntry{Name: name, Value: val})
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("scanning policy envFile %q: %w", filePath, err)
+	}
+	return entries, nil
+}
+
+func validEnvVarName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		isLetter := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+		isDigit := c >= '0' && c <= '9'
+		if i == 0 && !isLetter {
+			return false
+		}
+		if !isLetter && !isDigit {
+			return false
+		}
+	}
+	return true
+}
+
+func parseEnvValue(raw string) (string, error) {
+	if raw == "" {
+		return "", nil
+	}
+	if strings.HasPrefix(raw, "'") {
+		if len(raw) < 2 || !strings.HasSuffix(raw, "'") {
+			return "", fmt.Errorf("unterminated single-quoted value")
+		}
+		return raw[1 : len(raw)-1], nil
+	}
+	if strings.HasPrefix(raw, "\"") {
+		if len(raw) < 2 || !strings.HasSuffix(raw, "\"") {
+			return "", fmt.Errorf("unterminated double-quoted value")
+		}
+		inner := raw[1 : len(raw)-1]
+		var b strings.Builder
+		b.Grow(len(inner))
+		for i := 0; i < len(inner); i++ {
+			if inner[i] == '\\' && i+1 < len(inner) {
+				i++
+				switch inner[i] {
+				case 'n':
+					b.WriteByte('\n')
+				case 'r':
+					b.WriteByte('\r')
+				case 't':
+					b.WriteByte('\t')
+				case '"':
+					b.WriteByte('"')
+				case '\\':
+					b.WriteByte('\\')
+				default:
+					b.WriteByte('\\')
+					b.WriteByte(inner[i])
+				}
+				continue
+			}
+			b.WriteByte(inner[i])
+		}
+		return b.String(), nil
+	}
+	return raw, nil
 }
 
 // CheckJob verifies a job against the policy before any container is

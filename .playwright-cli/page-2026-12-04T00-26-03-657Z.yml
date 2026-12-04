@@ -1,0 +1,94 @@
+- generic:
+  - generic:
+    - generic [aria-hidden]:
+      - link:
+        - /url: "#main-canvas"
+        - text: Skip to content
+      - banner:
+        - generic:
+          - generic:
+            - link:
+              - /url: /
+            - generic:
+              - heading [level=1]:
+                - generic: Untitled
+              - button
+            - generic:
+              - generic: ·
+              - button:
+                - generic: v1
+                - generic: — Initial version
+            - generic:
+              - button:
+                - generic: Edit
+              - button:
+                - generic: Activity
+              - button:
+                - generic: Proposals
+              - button:
+                - generic: Edit requests
+              - button [pressed]:
+                - generic: Comments
+                - generic: (1)
+              - button:
+                - generic: Share
+      - generic:
+        - main:
+          - generic:
+            - generic:
+              - generic:
+                - table:
+                  - rowgroup:
+                    - row:
+                      - columnheader: name
+                      - columnheader: status
+                      - columnheader: owner
+                  - rowgroup:
+                    - row:
+                      - cell: example
+                      - cell: planned
+                      - cell: you
+        - complementary:
+          - generic:
+            - region:
+              - generic:
+                - heading [level=2]: Comments
+                - generic:
+                  - checkbox
+                  - text: show resolved
+              - list:
+                - listitem:
+                  - generic:
+                    - generic: v1
+                    - button: ✓ Resolve
+                  - generic:
+                    - generic:
+                      - generic: dev@localhost
+                      - time: 12:24 AM
+                    - paragraph: Testing the comment box @
+                    - generic:
+                      - button
+                      - button: Reply
+                      - button: Edit
+                      - button: Delete
+                  - button: Reply to thread…
+              - generic:
+                - generic:
+                  - generic:
+                    - checkbox [checked]
+                    - text: Anchor to my current selection
+                - generic: Comment
+                - generic:
+                  - textbox:
+                    - /placeholder: Leave a comment for the team or the next agent… Type @ to mention someone.
+                - generic:
+                  - button: Post comment
+                  - button: Send to agent
+    - region [aria-hidden]
+    - generic: Updated to version 1
+  - dialog "Delete comment" [ref=e3111]:
+    - heading "Delete comment" [level=2] [ref=e3112]
+    - paragraph [ref=e3113]: Delete this comment? This cannot be undone.
+    - generic [ref=e3114]:
+      - button "Cancel" [active] [ref=e3115]
+      - button "Delete comment" [ref=e3116]

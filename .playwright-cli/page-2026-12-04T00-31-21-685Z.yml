@@ -1,0 +1,57 @@
+- generic [ref=e2]:
+  - generic [ref=e3]:
+    - link "Skip to content" [ref=e4] [cursor=pointer]:
+      - /url: "#main-canvas"
+    - banner [ref=e5]:
+      - generic [ref=e2795]:
+        - link "Back to gallery" [ref=e2796] [cursor=pointer]:
+          - /url: /
+        - generic [ref=e2800]:
+          - heading "Untitled" [level=1] [ref=e2801] [cursor=pointer]
+          - button "More artifact actions" [ref=e2803]
+        - generic [ref=e2806]:
+          - generic [ref=e2807]: ·
+          - button "Select version" [ref=e2808]:
+            - generic [ref=e2809]: v1
+            - generic [ref=e2810]: — Initial version
+        - generic [ref=e2813]:
+          - button "Edit" [ref=e3032]
+          - button "Activity" [ref=e2819]
+          - button "Proposals" [ref=e2823]
+          - button "Edit requests" [ref=e2829]
+          - button "Comments" [pressed] [ref=e3117]
+          - button "Share" [ref=e2837]
+    - generic [ref=e30]:
+      - main [ref=e49]:
+        - table [ref=e3038]:
+          - rowgroup [ref=e3039]:
+            - row [ref=e3040]:
+              - columnheader "name" [ref=e3041]
+              - columnheader "status" [ref=e3042]
+              - columnheader "owner" [ref=e3043]
+          - rowgroup [ref=e3044]:
+            - row [ref=e3045]:
+              - cell "example" [ref=e3046]
+              - cell "planned" [ref=e3047]
+              - cell "you" [ref=e3048]
+      - complementary "Comments" [ref=e3071]:
+        - region "Comments" [ref=e3073]:
+          - generic [ref=e3074]:
+            - heading "Comments" [level=2] [ref=e3075]
+            - generic [ref=e3076]:
+              - checkbox "show resolved" [ref=e3077]
+              - text: show resolved
+          - list [ref=e3078]:
+            - listitem [ref=e3118]: No comments yet.
+          - generic [ref=e3080]:
+            - generic [ref=e3082]:
+              - checkbox "Anchor to my current selection" [checked] [ref=e3083]
+              - text: Anchor to my current selection
+            - generic [ref=e3084]: Comment
+            - textbox "Comment" [ref=e3086]:
+              - /placeholder: Leave a comment for the team or the next agent… Type @ to mention someone.
+            - generic [ref=e3087]:
+              - button "Post comment" [ref=e3088]
+              - button "Send to agent" [ref=e3089]
+  - region "Notifications"
+  - generic [ref=e139]: Updated to version 1

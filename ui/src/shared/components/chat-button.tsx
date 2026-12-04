@@ -6,17 +6,19 @@ import {services} from '../services';
 
 import './chat-button.scss';
 
+const DEFAULT_HELP_LINK: Link = {name: 'Get help', scope: 'chat', url: 'https://argo-workflows.readthedocs.io/en/latest/'};
+
 export function ChatButton() {
     const [link, setLink] = useState<Link>();
 
     useEffect(() => {
         services.info
             .getInfo()
-            .then(info => info.links)
-            .then(links => (links || []).concat({name: 'Get help', scope: 'chat', url: 'https://argo-workflows.readthedocs.io/en/latest/'}).filter(x => x.scope === 'chat'))
-            .then(links => {
-                setLink(links[0]);
-            });
+            .then(info => (info.links || []).find(x => x.scope === 'chat') || DEFAULT_HELP_LINK)
+            // Without server info (for example a 401 while the page redirects to
+            // sign-in) keep the default link rather than leave the rejection unhandled.
+            .catch(() => DEFAULT_HELP_LINK)
+            .then(setLink);
     }, []);
 
     if (!link) {

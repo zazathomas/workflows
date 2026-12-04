@@ -1,0 +1,167 @@
+import {fireEvent, render, screen, waitFor} from '@testing-library/react';
+import * as React from 'react';
+import {MemoryRouter} from 'react-router-dom';
+
+import {Context} from '../shared/context';
+import {services} from '../shared/services';
+import {FleetResponse} from '../shared/services/runner-fleet-service';
+import {RunnerFleet} from './runner-fleet';
+
+const sampleFleet: FleetResponse = {
+    configured: true,
+    pools: [
+        {
+            namespace: 'builds',
+            pool: 'build',
+            concurrency: 4,
+            serverTime: '2026-04-01T12:00:30Z',
+            health: {
+                status: 'healthy',
+                enrolledWorkers: 2,
+                onlineWorkers: 1,
+                drainingWorkers: 1,
+                revokedWorkers: 0,
+                activeJobs: 1,
+                queuedJobs: 1,
+                concurrency: 4
+            },
+            workers: [
+                {
+                    id: 'r-11111111111111111111111111111111',
+                    hostname: 'gpu-worker-01',
+                    flavour: 'dind',
+                    version: 'v4.1.6',
+                    labels: ['gpu', 'linux'],
+                    state: 'online',
+                    active: true,
+                    draining: false,
+                    enrolledAt: '2026-04-01T10:00:00Z',
+                    lastHeartbeat: '2026-04-01T12:00:20Z',
+                    activeJob: {
+                        id: 'job-1',
+                        workflowUID: 'wf-1',
+                        workflowName: 'mixed-runner-abc',
+                        namespace: 'builds',
+                        nodeName: 'mixed-runner-abc.remote',
+                        retry: 0,
+                        attempt: 1,
+                        workerID: 'r-11111111111111111111111111111111',
+                        capabilities: ['gpu'],
+                        createdAt: '2026-04-01T11:59:00Z',
+                        deadline: '2026-04-01T12:30:00Z',
+                        leaseUntil: '2026-04-01T12:01:00Z',
+                        state: 'running'
+                    }
+                },
+                {
+                    id: 'r-22222222222222222222222222222222',
+                    hostname: 'cpu-worker-02',
+                    flavour: 'native',
+                    version: 'v4.1.6',
+                    labels: ['linux'],
+                    state: 'draining',
+                    active: true,
+                    draining: true,
+                    enrolledAt: '2026-04-01T09:00:00Z',
+                    lastHeartbeat: '2026-04-01T12:00:10Z'
+                }
+            ],
+            activeJobs: [
+                {
+                    id: 'job-1',
+                    workflowUID: 'wf-1',
+                    workflowName: 'mixed-runner-abc',
+                    namespace: 'builds',
+                    nodeName: 'mixed-runner-abc.remote',
+                    retry: 0,
+                    attempt: 1,
+                    workerID: 'r-11111111111111111111111111111111',
+                    capabilities: ['gpu'],
+                    createdAt: '2026-04-01T11:59:00Z',
+                    deadline: '2026-04-01T12:30:00Z',
+                    leaseUntil: '2026-04-01T12:01:00Z',
+                    state: 'running'
+                },
+                {
+                    id: 'job-2',
+                    workflowUID: 'wf-2',
+                    workflowName: 'nightly-build-xyz',
+                    namespace: 'builds',
+                    nodeName: 'nightly-build-xyz.compile',
+                    retry: 0,
+                    attempt: 0,
+                    capabilities: ['arm64'],
+                    createdAt: '2026-04-01T12:00:00Z',
+                    deadline: '2026-04-01T12:30:00Z',
+                    state: 'queued'
+                }
+            ]
+        }
+    ]
+};
+
+function renderFleet(confirmResult = true) {
+    const confirm = jest.fn().mockResolvedValue(confirmResult);
+    const show = jest.fn();
+    render(
+        <MemoryRouter>
+            <Context.Provider value={{popup: {confirm}, notifications: {show}, navigation: {goto: jest.fn()}} as any}>
+                <RunnerFleet match={{params: {namespace: 'builds'}} as any} history={{} as any} location={{} as any} />
+            </Context.Provider>
+        </MemoryRouter>
+    );
+    return {confirm, show};
+}
+
+afterEach(() => {
+    jest.restoreAllMocks();
+});
+
+test('renders pool health, enrolled workers, labels, heartbeats, active jobs, and drain/revoke actions', async () => {
+    jest.spyOn(services.runnerFleet, 'getFleet').mockResolvedValue(sampleFleet);
+    const drainSpy = jest.spyOn(services.runnerFleet, 'drainWorker').mockResolvedValue({
+        ...sampleFleet.pools[0].workers[0],
+        draining: true,
+        state: 'draining'
+    });
+    const revokeSpy = jest.spyOn(services.runnerFleet, 'revokeWorker').mockResolvedValue({
+        ...sampleFleet.pools[0].workers[0],
+        active: false,
+        draining: false,
+        state: 'revoked'
+    });
+
+    const {confirm} = renderFleet(true);
+
+    await waitFor(() => expect(screen.getByText('gpu-worker-01 · dind · v4.1.6')).toBeInTheDocument());
+    expect(screen.getByText('Healthy')).toBeInTheDocument();
+    expect(screen.getByText('10s ago')).toBeInTheDocument();
+    expect(screen.getAllByText('gpu').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('mixed-runner-abc').length).toBeGreaterThan(0);
+    expect(screen.getByText('nightly-build-xyz')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', {name: 'Drain'}));
+    await waitFor(() => expect(drainSpy).toHaveBeenCalledWith('builds', 'build', 'r-11111111111111111111111111111111', true));
+
+    // The row stays busy (buttons disabled) until the drain reload settles.
+    await waitFor(() => expect(screen.getAllByRole('button', {name: 'Revoke'})[0]).toBeEnabled());
+    fireEvent.click(screen.getAllByRole('button', {name: 'Revoke'})[0]);
+    await waitFor(() => expect(confirm).toHaveBeenCalled());
+    await waitFor(() => expect(revokeSpy).toHaveBeenCalledWith('builds', 'build', 'r-11111111111111111111111111111111'));
+});
+
+test('shows operator-scoped access notice on 403', async () => {
+    jest.spyOn(services.runnerFleet, 'getFleet').mockRejectedValue({status: 403, message: 'Forbidden'});
+
+    renderFleet();
+
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Operator permissions required.'));
+});
+
+test('shows empty configuration state when no runner brokers are configured', async () => {
+    jest.spyOn(services.runnerFleet, 'getFleet').mockResolvedValue({configured: false, pools: []});
+
+    renderFleet();
+
+    await waitFor(() => expect(screen.getByText('No runner brokers configured')).toBeInTheDocument());
+});

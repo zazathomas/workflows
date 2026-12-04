@@ -564,15 +564,6 @@ func (s *workflowServer) ResubmitWorkflow(ctx context.Context, req *workflowpkg.
 	return created, nil
 }
 
-func hasApprovalControls(wf *wfv1.Workflow) bool {
-	for _, key := range []string{common.AnnotationKeyApprovalApprovers, common.AnnotationKeyApprovalExpiry, common.AnnotationKeyApprovalAutoApproveAfter} {
-		if wf.Annotations[key] != "" {
-			return true
-		}
-	}
-	return false
-}
-
 func (s *workflowServer) ResumeWorkflow(ctx context.Context, req *workflowpkg.WorkflowResumeRequest) (*wfv1.Workflow, error) {
 	wfClient := auth.GetWfClient(ctx)
 	wf, err := s.getWorkflow(ctx, wfClient, req.Namespace, req.Name, "", metav1.GetOptions{})
@@ -585,9 +576,6 @@ func (s *workflowServer) ResumeWorkflow(ctx context.Context, req *workflowpkg.Wo
 		return nil, sutils.ToStatusError(err, codes.InvalidArgument)
 	}
 
-	if hasApprovalControls(wf) {
-		return nil, sutils.ToStatusError(fmt.Errorf("this workflow requires the approval API"), codes.PermissionDenied)
-	}
 	err = util.ResumeWorkflow(ctx, wfClient.ArgoprojV1alpha1().Workflows(req.Namespace), s.hydrator, wf.Name, req.NodeFieldSelector)
 	if err != nil {
 		logger := logging.RequireLoggerFromContext(ctx)
@@ -687,9 +675,6 @@ func (s *workflowServer) SetWorkflow(ctx context.Context, req *workflowpkg.Workf
 		return nil, sutils.ToStatusError(err, codes.InvalidArgument)
 	}
 
-	if req.Phase != "" && hasApprovalControls(wf) {
-		return nil, sutils.ToStatusError(fmt.Errorf("this workflow requires the approval API"), codes.PermissionDenied)
-	}
 	phaseToSet := wfv1.NodePhase(req.Phase)
 	switch phaseToSet {
 	case wfv1.NodeSucceeded, wfv1.NodeFailed, wfv1.NodeError, "":
@@ -901,8 +886,11 @@ func (s *workflowServer) SubmitWorkflow(ctx context.Context, req *workflowpkg.Wo
 		wf.Labels[key] = value
 	}
 	s.instanceIDService.Label(wf)
-	// Explicit template policy takes precedence over client-provided annotations.
-	for key := range jobAnnotations {
+	// Template job-control policy is authoritative: strip all client-supplied
+	// job-control annotations before copying the template's own policy so a
+	// submitter cannot inject auto-approve-after, on-conflict=replace, or
+	// notification overrides that the template omitted.
+	for key := range wf.Annotations {
 		if isJobControlAnnotation(key) {
 			delete(wf.Annotations, key)
 		}

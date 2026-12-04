@@ -1,0 +1,88 @@
+- generic:
+  - generic:
+    - generic [aria-hidden]:
+      - link:
+        - /url: "#main-canvas"
+        - text: Skip to content
+      - banner:
+        - generic:
+          - generic:
+            - link:
+              - /url: /
+            - generic:
+              - heading [level=1]:
+                - generic: Untitled
+              - button
+            - generic:
+              - generic: ·
+              - button:
+                - generic: v1
+                - generic: — Initial version
+            - generic:
+              - button:
+                - generic: Edit
+              - button:
+                - generic: Activity
+              - button:
+                - generic: Proposals
+              - button [pressed]:
+                - generic: Edit requests
+              - button [pressed]:
+                - generic: Comments
+              - button:
+                - generic: Share
+      - generic:
+        - main:
+          - generic:
+            - generic:
+              - generic:
+                - table:
+                  - rowgroup:
+                    - row:
+                      - columnheader: name
+                      - columnheader: status
+                      - columnheader: owner
+                  - rowgroup:
+                    - row:
+                      - cell: example
+                      - cell: planned
+                      - cell: you
+        - complementary:
+          - generic:
+            - region:
+              - generic:
+                - heading [level=2]: Comments
+                - generic:
+                  - checkbox
+                  - text: show resolved
+              - list:
+                - listitem: No comments yet.
+              - generic:
+                - generic:
+                  - generic:
+                    - checkbox [checked]
+                    - text: Anchor to my current selection
+                - generic: Comment
+                - generic:
+                  - textbox:
+                    - /placeholder: Leave a comment for the team or the next agent… Type @ to mention someone.
+                - generic:
+                  - button: Post comment
+                  - button: Send to agent
+    - region [aria-hidden]
+    - generic: Updated to version 1
+  - dialog "Edit requests for the next agent" [ref=e3135]:
+    - generic [ref=e3136]:
+      - heading "Edit requests for the next agent" [level=2] [ref=e3137]
+      - button "Close edit requests drawer" [active] [ref=e3138]: Close
+    - generic [ref=e3139]:
+      - generic [ref=e3140]:
+        - generic [ref=e3141]: "Targeting whole artifact (optional: select text to anchor)"
+        - button "Use current selection" [ref=e3142]
+      - list [ref=e3143]:
+        - listitem [ref=e3144]: No open edit requests.
+    - generic [ref=e3145]:
+      - generic [ref=e3146]: What should the agent change?
+      - textbox "What should the agent change?" [ref=e3147]:
+        - /placeholder: e.g. Rewrite this paragraph for a non-technical audience.
+      - button "Queue edit request" [ref=e3148]

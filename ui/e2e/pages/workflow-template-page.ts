@@ -18,7 +18,7 @@ export class WorkflowTemplatePage {
     ) {
         // The action menu row under the breadcrumbs; see WorkflowDetailsPage.
         this.toolbar = page.locator('.top-bar.row');
-        this.panel = page.locator('.sliding-panel--opened .sliding-panel__body');
+        this.panel = page.getByRole('dialog', {name: 'job panel'});
         this.listPath = clusterScoped ? 'cluster-workflow-templates' : `workflow-templates/${NAMESPACE}`;
     }
 
@@ -62,22 +62,22 @@ export class WorkflowTemplatePage {
     }
 
     /**
-     * Submits a workflow from the template into the suite's namespace, taking
-     * the submit panel's other defaults.
+     * Runs the template from its details page into the suite's namespace,
+     * taking the run job panel's other defaults.
      */
     async submit(): Promise<void> {
         await this.operation('Submit').click();
-        await expect(this.panel.getByRole('heading', {name: 'Submit Workflow'})).toBeVisible();
+        await expect(this.panel.getByRole('heading', {name: 'Run job'})).toBeVisible();
         if (this.clusterScoped) {
             // A cluster template has no namespace of its own, so the panel asks
             // for one. It is pre-filled once the details page has fetched the
             // server info (falling back to `default`); wait for that before
             // replacing it, or the late default would overwrite what we type.
-            const namespace = this.panel.locator('xpath=.//label[normalize-space()="Namespace"]/following-sibling::input');
+            const namespace = this.panel.getByLabel('Namespace', {exact: true});
             await expect(namespace).not.toHaveValue('');
             await namespace.fill(NAMESPACE);
             await expect(namespace).toHaveValue(NAMESPACE);
         }
-        await this.panel.getByRole('button', {name: 'Submit'}).click();
+        await this.panel.getByRole('button', {name: 'Run job', exact: true}).click();
     }
 }

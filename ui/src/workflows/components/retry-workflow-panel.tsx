@@ -18,7 +18,7 @@ export function RetryWorkflowPanel(props: Props) {
     const {navigation} = useContext(Context);
     const [overrideParameters, setOverrideParameters] = useState(false);
     const [restartSuccessful, setRestartSuccessful] = useState(false);
-    const [workflowParameters, setWorkflowParameters] = useState<Parameter[]>(JSON.parse(JSON.stringify(props.workflow.spec.arguments.parameters || [])));
+    const [workflowParameters, setWorkflowParameters] = useState<Parameter[]>(structuredClone(props.workflow.spec.arguments.parameters || []));
     const [nodeFieldSelector, setNodeFieldSelector] = useState('');
     const [error, setError] = useState<Error>();
     const [isSubmitting, setIsSubmitting] = useState(false);

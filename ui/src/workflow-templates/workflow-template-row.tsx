@@ -31,7 +31,6 @@ export function WorkflowTemplateRow(props: WorkflowTemplateRowProps) {
     // title + description vars
     const title = (wf.metadata.annotations?.[ANNOTATION_TITLE] && `${escapeInvalidMarkdown(wf.metadata.annotations[ANNOTATION_TITLE])}`) ?? wf.metadata.name;
     const description = (wf.metadata.annotations?.[ANNOTATION_DESCRIPTION] && `\n\n${escapeInvalidMarkdown(wf.metadata.annotations[ANNOTATION_DESCRIPTION])}`) || '';
-    const markdown = `${title}${description}`;
     const detailPath = props.clusterScoped ? uiUrl(`cluster-workflow-templates/${wf.metadata.name}`) : uiUrl(`workflow-templates/${wf.metadata.namespace}/${wf.metadata.name}`);
     const submitSearch = props.clusterScoped
         ? `?${new URLSearchParams({sidePanel: 'true', ...(props.targetNamespace ? {namespace: props.targetNamespace} : {})})}`
@@ -50,7 +49,7 @@ export function WorkflowTemplateRow(props: WorkflowTemplateRowProps) {
             services.workflows
                 .list(props.targetNamespace || wf.metadata.namespace, [], [runsLabelSelector(!!props.clusterScoped, wf.metadata.name)], {limit: 5})
                 .then(list => {
-                    const runs = [...(list.items || [])].sort((a, b) => new Date(b.status?.startedAt || 0).getTime() - new Date(a.status?.startedAt || 0).getTime());
+                    const runs = (list.items || []).toSorted((a, b) => new Date(b.status?.startedAt || 0).getTime() - new Date(a.status?.startedAt || 0).getTime());
                     setRecentRuns(runs);
                 })
                 .catch(() => setRecentRuns([]));
@@ -70,7 +69,7 @@ export function WorkflowTemplateRow(props: WorkflowTemplateRowProps) {
                         <i className={`fas ${expanded ? 'fa-caret-down' : 'fa-caret-right'}`} aria-hidden='true' />
                     </button>
                 </div>
-                <Link to={{pathname: detailPath}} className='columns small-5 workflow-templates-list__name' role='rowheader' aria-valuetext={markdown}>
+                <Link to={{pathname: detailPath}} className='columns small-5 workflow-templates-list__name' role='rowheader'>
                     <span className='workflow-templates-list__badge'>{props.clusterScoped ? 'Cluster' : 'Namespace'}</span>
                     <div className='wf-rows-name'>
                         <SuspenseReactMarkdownGfm markdown={title} />

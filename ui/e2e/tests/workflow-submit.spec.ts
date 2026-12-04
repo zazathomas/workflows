@@ -14,6 +14,6 @@ test('submits the example workflow from the UI and it runs to completion', async
     // has not run yet, so allow a full pull-and-run before it reports Succeeded.
     // Keep this comfortably under playwright.config.ts's per-test timeout (also
     // scaled by E2E_ENV_FACTOR), or the test dies before the assertion reports.
-    await workflowDetailsPage.openTab('Summary');
+    await workflowDetailsPage.openTab('Overview');
     await expect(workflowDetailsPage.summaryAttribute('Status')).toContainText('Succeeded', {timeout: 45_000 * ENV_FACTOR});
 });

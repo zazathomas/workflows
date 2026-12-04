@@ -26,14 +26,14 @@ func main() {
 
 func run() error {
 	if len(os.Args) < 2 {
-		return errors.New("usage: argo-runner-broker serve | plugin | migrate | mint [ttl] | revoke RUNNER_ID")
+		return errors.New("usage: argo-runner-broker serve | plugin | migrate | mint [ttl] | drain RUNNER_ID | revoke RUNNER_ID")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	mode := os.Args[1]
 	namespace, pool := os.Getenv("BROKER_NAMESPACE"), os.Getenv("BROKER_POOL")
-	var token string
-	if mode == "plugin" || mode == "serve" || mode == "mint" || mode == "revoke" {
+	var token, adminToken string
+	if mode == "plugin" || mode == "serve" || mode == "mint" || mode == "drain" || mode == "revoke" {
 		raw, err := os.ReadFile(os.Getenv("BROKER_PLUGIN_TOKEN_FILE"))
 		if mode == "plugin" && os.Getenv("BROKER_PLUGIN_TOKEN_FILE") == "" {
 			token = strings.TrimSpace(os.Getenv("BROKER_PLUGIN_TOKEN"))
@@ -43,6 +43,17 @@ func run() error {
 			token = strings.TrimSpace(string(raw))
 		}
 	}
+	if mode == "serve" {
+		if path := os.Getenv("BROKER_ADMIN_TOKEN_FILE"); path != "" {
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				return errors.New("could not read BROKER_ADMIN_TOKEN_FILE")
+			}
+			adminToken = strings.TrimSpace(string(raw))
+		} else if val := strings.TrimSpace(os.Getenv("BROKER_ADMIN_TOKEN")); val != "" {
+			adminToken = val
+		}
+	}
 	if mode == "plugin" {
 		p, err := broker.NewPlugin(os.Getenv("BROKER_URL"), token, "/var/run/argo/token", namespace, pool, os.Getenv("BROKER_CA_PEM"))
 		if err != nil {
@@ -50,7 +61,7 @@ func run() error {
 		}
 		return serve(ctx, "127.0.0.1:10176", p, "", "")
 	}
-	if mode != "serve" && mode != "migrate" && mode != "mint" && mode != "revoke" {
+	if mode != "serve" && mode != "migrate" && mode != "mint" && mode != "drain" && mode != "revoke" {
 		return errors.New("unknown broker command")
 	}
 	dsn := os.Getenv("BROKER_DATABASE_URL")
@@ -83,7 +94,7 @@ func run() error {
 			return errors.New("invalid BROKER_CONCURRENCY")
 		}
 	}
-	b, err := broker.NewServer(db, broker.Config{Namespace: namespace, Pool: pool, PluginToken: token, Concurrency: limit})
+	b, err := broker.NewServer(db, broker.Config{Namespace: namespace, Pool: pool, PluginToken: token, AdminToken: adminToken, Concurrency: limit})
 	if err != nil {
 		return err
 	}
@@ -100,6 +111,15 @@ func run() error {
 			return errors.New("could not issue broker join token")
 		}
 		fmt.Println(token)
+		return nil
+	}
+	if mode == "drain" {
+		if len(os.Args) != 3 {
+			return errors.New("drain requires a runner ID")
+		}
+		if err = b.Drain(startup, os.Args[2], true); err != nil {
+			return errors.New("could not drain runner")
+		}
 		return nil
 	}
 	if mode == "revoke" {

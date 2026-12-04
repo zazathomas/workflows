@@ -50,7 +50,7 @@ export function UserInfo() {
                             <dl>
                                 <dt>Groups:</dt>
                                 {/* Sort alphabetically to ensure readability when there are many groups */}
-                                <dd>{[...userInfo.groups].sort().join(', ')}</dd>
+                                <dd>{userInfo.groups.toSorted().join(', ')}</dd>
                             </dl>
                         )}
                         {userInfo.name && (

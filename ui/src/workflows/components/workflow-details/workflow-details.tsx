@@ -508,7 +508,7 @@ export function WorkflowDetails({history, location, match}: RouteComponentProps<
                         setLastUpdatedAt(new Date());
                         setError(null);
                     })
-                    .catch(() => undefined);
+                    .catch((): void => undefined);
             }
         );
         retryWatch.start();

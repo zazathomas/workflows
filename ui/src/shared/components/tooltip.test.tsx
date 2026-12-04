@@ -46,13 +46,15 @@ describe('Tooltip', () => {
         argoTooltipSpy.mockClear();
     });
 
-    it('renders string content through ReactMarkdown with GFM and line-break plugins', () => {
+    it('renders string content through ReactMarkdown with GFM and line-break plugins', async () => {
         render(
             <Tooltip content='**hi**'>
                 <span>trigger</span>
             </Tooltip>
         );
 
+        // Markdown is loaded lazily, so the renderer arrives after the first paint.
+        await screen.findByTestId('markdown');
         expect(ReactMarkdownSpy).toHaveBeenCalledTimes(1);
         const mdProps = ReactMarkdownSpy.mock.calls[0][0];
         expect(mdProps.children).toBe('**hi**');
@@ -97,7 +99,7 @@ describe('Tooltip', () => {
         expect(argoTooltipSpy.mock.calls[0][0].boundary).toBe('viewport');
     });
 
-    it('opens defined hrefs via openLinkWithKey and ignores undefined hrefs', () => {
+    it('opens defined hrefs via openLinkWithKey and ignores undefined hrefs', async () => {
         const spy = jest.spyOn(links, 'openLinkWithKey').mockImplementation(() => undefined);
         render(
             <Tooltip content='irrelevant'>
@@ -105,7 +107,7 @@ describe('Tooltip', () => {
             </Tooltip>
         );
 
-        fireEvent.click(screen.getByText('with-href'));
+        fireEvent.click(await screen.findByText('with-href'));
         expect(spy).toHaveBeenCalledWith('https://example.com/x');
 
         spy.mockClear();

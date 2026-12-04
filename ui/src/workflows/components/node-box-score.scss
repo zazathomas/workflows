@@ -23,13 +23,13 @@
 }
 
 .node-box-score__count {
-    font-size: 1.3em;
+    font-size: var(--text-lg);
     font-weight: 600;
     line-height: 1.1;
 }
 
 .node-box-score__label {
-    font-size: 0.78em;
+    font-size: var(--text-2xs);
     text-transform: uppercase;
     letter-spacing: 0.03em;
 }
@@ -63,7 +63,7 @@
 
 .node-box-score__total {
     color: var(--text-muted);
-    font-size: 0.9em;
+    font-size: var(--text-sm);
 }
 
 .now-running {

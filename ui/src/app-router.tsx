@@ -1,18 +1,14 @@
 import {NotificationsManager} from 'argo-ui/src/components/notifications/notification-manager';
-import {Notifications, NotificationType} from 'argo-ui/src/components/notifications/notifications';
-import {Popup, PopupProps} from 'argo-ui/src/components/popup/popup';
-import {PopupManager} from 'argo-ui/src/components/popup/popup-manager';
+import {NotificationType} from 'argo-ui/src/components/notifications/notifications';
 import * as H from 'history';
 import * as React from 'react';
 import {useEffect, useState} from 'react';
 import {Redirect, Route, Router, Switch} from 'react-router';
 
 import apiDocs from './api-docs';
-import approvals from './approvals';
 import clusterWorkflowTemplates from './cluster-workflow-templates';
 import cronWorkflows from './cron-workflows';
 import dashboard from './dashboard';
-import environment from './environment';
 import eventflow from './event-flow';
 import eventSources from './event-sources';
 import help from './help';
@@ -21,6 +17,7 @@ import {ModalSwitch} from './modals/modal-switch';
 import plugins from './plugins';
 import reports from './reports';
 import {RunActionProvider} from './run-actions/run-action-provider';
+import runners from './runners';
 import sensors from './sensors';
 import {uiUrl} from './shared/base';
 
@@ -28,11 +25,13 @@ import './keyboard-shortcuts.scss';
 
 import {ChatButton} from './shared/components/chat-button';
 import ErrorBoundary from './shared/components/error-boundary';
+import {Modal} from './shared/components/modal/modal';
 import {ModernLayout} from './shared/components/modern-layout';
+import {Notifications} from './shared/components/notifications/notifications';
+import {ConfirmDialog, ConfirmRequest, DialogPopupManager} from './shared/dialog-popup-manager';
 import {Version} from './shared/models';
 import * as nsUtils from './shared/namespaces';
 import {services} from './shared/services';
-import {useApprovalsCount} from './shared/use-approvals-count';
 import {SHORTCUTS, useKeyboardNavigation} from './shared/use-keyboard-navigation';
 import userinfo from './userinfo';
 import {Widgets} from './widgets/widgets';
@@ -55,13 +54,12 @@ const userInfoUrl = uiUrl('userinfo');
 const loginUrl = uiUrl('login');
 const timelineUrl = uiUrl('timeline');
 const reportsUrl = uiUrl('reports');
-const approvalsUrl = uiUrl('approvals');
+const runnersUrl = uiUrl('runners');
 const dashboardUrl = uiUrl('dashboard');
-const environmentUrl = uiUrl('environment');
 const rootUrl = uiUrl('');
 
-export function AppRouter({popupManager, history, notificationsManager}: {popupManager: PopupManager; history: H.History; notificationsManager: NotificationsManager}) {
-    const [popupProps, setPopupProps] = useState<PopupProps>();
+export function AppRouter({popupManager, history, notificationsManager}: {popupManager: DialogPopupManager; history: H.History; notificationsManager: NotificationsManager}) {
+    const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null);
     const [modals, setModals] = useState<{string: boolean}>();
     const [version, setVersion] = useState<Version>();
     const [namespace, setNamespace] = useState<string>();
@@ -75,16 +73,13 @@ export function AppRouter({popupManager, history, notificationsManager}: {popupM
         });
     };
     nsUtils.setOnNamespaceChange(setNamespace);
-    // Attention dot on the Runs nav item: suspended steps of running runs
-    // (polled) mean a pending approval request is waiting on a human.
-    const approvalsCount = useApprovalsCount(namespace);
     const [showShortcuts, setShowShortcuts] = useState(false);
     useKeyboardNavigation(
         () => setShowShortcuts(value => !value),
         path => history.push(path)
     );
     useEffect(() => {
-        const sub = popupManager.popupProps.subscribe(setPopupProps);
+        const sub = popupManager.requests.subscribe(setConfirmRequest);
         return () => sub.unsubscribe();
     }, [popupManager]);
     useEffect(() => {
@@ -116,28 +111,29 @@ export function AppRouter({popupManager, history, notificationsManager}: {popupM
     const namespaceSuffix = managedNamespace ? '' : '/' + (namespace || '');
     return (
         <RunActionProvider key={actionSubject || 'loading'} subject={actionSubject} history={history}>
-            {popupProps && <Popup {...popupProps} />}
+            {confirmRequest && <ConfirmDialog key={confirmRequest.id} request={confirmRequest} />}
             {showShortcuts && (
-                <div className='keyboard-shortcuts' role='dialog' aria-label='Keyboard shortcuts' onClick={() => setShowShortcuts(false)}>
-                    <div className='keyboard-shortcuts__sheet' onClick={event => event.stopPropagation()}>
-                        <h2>Keyboard shortcuts</h2>
-                        <table>
-                            <tbody>
-                                {SHORTCUTS.map(shortcut => (
-                                    <tr key={shortcut.key}>
-                                        <td>
-                                            <kbd>{shortcut.key}</kbd>
-                                        </td>
-                                        <td>{shortcut.description}</td>
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
-                        <button type='button' className='argo-button argo-button--base-o' onClick={() => setShowShortcuts(false)}>
-                            Close
-                        </button>
-                    </div>
-                </div>
+                <Modal title='Keyboard shortcuts' className='keyboard-shortcuts' dismiss={() => setShowShortcuts(false)}>
+                    <table>
+                        <caption className='modern-visually-hidden'>Keyboard shortcuts</caption>
+                        <thead className='modern-visually-hidden'>
+                            <tr>
+                                <th scope='col'>Key</th>
+                                <th scope='col'>Action</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {SHORTCUTS.map(shortcut => (
+                                <tr key={shortcut.key}>
+                                    <td>
+                                        <kbd>{shortcut.key}</kbd>
+                                    </td>
+                                    <td>{shortcut.description}</td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </Modal>
             )}
             <Router history={history}>
                 <Switch>
@@ -147,73 +143,84 @@ export function AppRouter({popupManager, history, notificationsManager}: {popupM
                         history={history}
                         navBarStyle={{backgroundColor: navBarBackgroundColor}}
                         userName={userName}
+                        // Namespaced entries link to their page in the current
+                        // namespace; `activePaths` keeps them marked current on the
+                        // namespace-less URL too (for example /dashboard after sign-in).
                         navItems={[
                             {
                                 title: 'Overview',
                                 path: dashboardUrl + namespaceSuffix,
+                                activePaths: [dashboardUrl],
                                 iconClassName: 'fa fa-tachometer-alt',
                                 group: 'Self service'
                             },
                             {
                                 title: 'Jobs',
                                 path: workflowTemplatesUrl + namespaceSuffix,
-                                activePaths: [clusterWorkflowTemplatesUrl],
+                                activePaths: [workflowTemplatesUrl, clusterWorkflowTemplatesUrl],
                                 iconClassName: 'fa fa-window-maximize',
                                 group: 'Self service'
                             },
                             {
                                 title: 'Runs',
                                 path: workflowsUrl + namespaceSuffix,
+                                activePaths: [workflowsUrl],
                                 iconClassName: 'fa fa-stream',
-                                group: 'Self service',
-                                attention: (approvalsCount ?? 0) > 0
+                                group: 'Self service'
                             },
                             {
                                 title: 'Schedules',
                                 path: cronWorkflowsUrl + namespaceSuffix,
+                                activePaths: [cronWorkflowsUrl],
                                 iconClassName: 'fa fa-clock',
                                 group: 'Self service'
                             },
                             {
                                 title: 'Event Flow',
                                 path: eventFlowUrl + namespaceSuffix,
+                                activePaths: [eventFlowUrl],
                                 iconClassName: 'fa fa-broadcast-tower',
                                 group: 'Events'
                             },
                             {
                                 title: 'Event Sources',
                                 path: eventSourceUrl + namespaceSuffix,
+                                activePaths: [eventSourceUrl],
                                 iconClassName: 'fas fa-bolt',
                                 group: 'Events'
                             },
                             {
                                 title: 'Sensors',
                                 path: sensorUrl + namespaceSuffix,
+                                activePaths: [sensorUrl],
                                 iconClassName: 'fa fa-satellite-dish',
                                 group: 'Events'
                             },
                             {
                                 title: 'Workflow Event Bindings',
                                 path: workflowsEventBindingsUrl + namespaceSuffix,
+                                activePaths: [workflowsEventBindingsUrl],
                                 iconClassName: 'fa fa-link',
                                 group: 'Events'
                             },
                             {
                                 title: 'Reports',
                                 path: reportsUrl + namespaceSuffix,
+                                activePaths: [reportsUrl],
                                 iconClassName: 'fa fa-chart-bar',
                                 group: 'Insights'
+                            },
+                            {
+                                title: 'Runner Fleet',
+                                path: runnersUrl + namespaceSuffix,
+                                activePaths: [runnersUrl],
+                                iconClassName: 'fa fa-server',
+                                group: 'Administration'
                             },
                             {
                                 title: 'User Info',
                                 path: userInfoUrl,
                                 iconClassName: 'fa fa-user-alt',
-                                group: 'Administration'
-                            },
-                            {
-                                title: 'Environment',
-                                path: environmentUrl + namespaceSuffix,
-                                iconClassName: 'fa fa-cube',
                                 group: 'Administration'
                             },
                             {
@@ -250,13 +257,12 @@ export function AppRouter({popupManager, history, notificationsManager}: {popupM
                                 <Route path={eventSourceUrl} component={eventSources.component} />
                                 <Route path={workflowsUrl} component={workflows.component} />
                                 <Route exact={true} path={dashboardUrl + '/:namespace?'} component={dashboard.component} />
-                                <Route exact={true} path={approvalsUrl + '/:namespace?'} component={approvals.component} />
-                                <Route exact={true} path={environmentUrl + '/:namespace?'} component={environment.component} />
                                 <Route path={workflowsEventBindingsUrl} component={workflowEventBindings.component} />
                                 <Route path={workflowTemplatesUrl} component={workflowTemplates.component} />
                                 <Route path={clusterWorkflowTemplatesUrl} component={clusterWorkflowTemplates.component} />
                                 <Route path={cronWorkflowsUrl} component={cronWorkflows.component} />
                                 <Route path={reportsUrl} component={reports.component} />
+                                <Route path={runnersUrl + '/:namespace?'} component={runners.component} />
                                 <Route path={pluginsUrl} component={plugins.component} />
                                 <Route exact={true} strict={true} path={helpUrl} component={help.component} />
                                 <Route exact={true} strict={true} path={apiDocsUrl} component={apiDocs.component} />

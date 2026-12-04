@@ -21,18 +21,22 @@ import (
 	"github.com/argoproj/argo-workflows/v4/util/instanceid"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
-	"github.com/argoproj/argo-workflows/v4/workflow/hydrator"
 )
 
-func TestRunViewAuthorizesBeforeProjectingGates(t *testing.T) {
+func TestRunViewAuthorizesBeforeProjectingSummary(t *testing.T) {
 	lister, err := store.NewSQLiteStore(instanceid.NewService(""))
 	require.NoError(t, err)
 	wf := &wfv1.Workflow{
-		ObjectMeta: metav1.ObjectMeta{Name: "run", Namespace: "team", UID: "test-uid", Labels: map[string]string{common.LabelKeyPhase: string(wfv1.WorkflowRunning)}, Annotations: map[string]string{"private": "annotation-value"}},
-		Spec:       wfv1.WorkflowSpec{Entrypoint: "private-entrypoint"},
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        "run",
+			Namespace:   "team",
+			UID:         "test-uid",
+			Labels:      map[string]string{common.LabelKeyPhase: string(wfv1.WorkflowRunning), common.LabelKeyWorkflowTemplate: "deploy"},
+			Annotations: map[string]string{"private": "annotation-value"},
+		},
+		Spec: wfv1.WorkflowSpec{Entrypoint: "private-entrypoint"},
 		Status: wfv1.WorkflowStatus{Phase: wfv1.WorkflowRunning, Nodes: wfv1.Nodes{
-			"gate": {ID: "gate", Name: "gate", Type: wfv1.NodeTypeSuspend, Phase: wfv1.NodeRunning, StartedAt: metav1.Now(), Message: "private-message"},
-			"pod":  {ID: "pod", Type: wfv1.NodeTypePod, Phase: wfv1.NodeRunning},
+			"pod": {ID: "pod", Type: wfv1.NodeTypePod, Phase: wfv1.NodeRunning, Message: "private-message"},
 		}},
 	}
 	require.NoError(t, lister.Add(wf))
@@ -43,14 +47,14 @@ func TestRunViewAuthorizesBeforeProjectingGates(t *testing.T) {
 		review.Status.Allowed = a.Namespace == "team" && a.Verb == "list" && a.Resource == "workflows"
 		return true, review, nil
 	})
-	h := NewRunView(lister, hydrator.New(nil))
+	h := NewRunView(lister)
 	ctx := auth.WithCallerScopedCredentials(context.WithValue(logging.TestContext(t.Context()), auth.KubeKey, kube))
 	for _, tc := range []struct {
 		name string
 		code int
 	}{{"team", http.StatusOK}, {"other", http.StatusForbidden}, {"", http.StatusForbidden}} {
 		w := httptest.NewRecorder()
-		h.ServeHTTP(w, httptest.NewRequestWithContext(ctx, http.MethodGet, "/?view=gates&namespace="+tc.name, nil))
+		h.ServeHTTP(w, httptest.NewRequestWithContext(ctx, http.MethodGet, "/?view=summary&namespace="+tc.name, nil))
 		require.Equal(t, tc.code, w.Code, w.Body.String())
 		assert.NotContains(t, w.Body.String(), "private-")
 		assert.NotContains(t, w.Body.String(), "annotation-value")
@@ -58,8 +62,8 @@ func TestRunViewAuthorizesBeforeProjectingGates(t *testing.T) {
 			var out wfv1.WorkflowList
 			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
 			require.Len(t, out.Items, 1)
-			require.Contains(t, out.Items[0].Status.Nodes, "gate")
-			assert.NotContains(t, out.Items[0].Status.Nodes, "pod")
+			assert.Equal(t, "deploy", out.Items[0].Labels[common.LabelKeyWorkflowTemplate])
+			assert.Empty(t, out.Items[0].Status.Nodes)
 		}
 	}
 }

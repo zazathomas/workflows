@@ -1,15 +1,18 @@
+import {NotificationType} from 'argo-ui/src/components/notifications/notifications';
 import {Ticker} from 'argo-ui/src/components/ticker';
 import * as React from 'react';
-import {useState} from 'react';
+import {useContext, useEffect, useRef, useState} from 'react';
 import {Link} from 'react-router-dom';
 
 import {ANNOTATION_DESCRIPTION, ANNOTATION_TITLE} from '../../../shared/annotations';
 import {uiUrl} from '../../../shared/base';
+import {copyText} from '../../../shared/clipboard';
 import {DurationPanel} from '../../../shared/components/duration-panel';
 import {PhaseIcon} from '../../../shared/components/phase-icon';
 import {SuspenseReactMarkdownGfm} from '../../../shared/components/suspense-react-markdown-gfm';
 import {Timestamp} from '../../../shared/components/timestamp';
 import {Tooltip} from '../../../shared/components/tooltip';
+import {Context} from '../../../shared/context';
 import {wfDuration} from '../../../shared/duration';
 import * as models from '../../../shared/models';
 import {isArchivedWorkflow, Workflow} from '../../../shared/models';
@@ -33,7 +36,11 @@ interface WorkflowsRowProps {
 }
 
 export function WorkflowsRow(props: WorkflowsRowProps) {
+    const {popup, notifications} = useContext(Context);
     const [hideDrawer, setHideDrawer] = useState(true);
+    const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
+    const copyResetTimer = useRef<number>();
+    useEffect(() => () => window.clearTimeout(copyResetTimer.current), []);
     const wf = props.workflow;
     const show = (column: OptionalColumn) => !props.visibleColumns || props.visibleColumns.includes(column);
     const title = (wf.metadata.annotations?.[ANNOTATION_TITLE] && `${escapeInvalidMarkdown(wf.metadata.annotations[ANNOTATION_TITLE])}`) ?? wf.metadata.name;
@@ -53,9 +60,13 @@ export function WorkflowsRow(props: WorkflowsRowProps) {
         return <Ticker>{() => <DurationPanel phase={wf.status.phase} duration={wfDuration(wf.status)} estimatedDuration={wf.status.estimatedDuration} />}</Ticker>;
     }
 
-    function copyUrl() {
+    async function copyUrl() {
         const url = `${window.location.origin}${uiUrl(`workflows/${wf.metadata.namespace}/${wf.metadata.name}`)}?uid=${wf.metadata.uid}`;
-        navigator.clipboard?.writeText(url);
+        // The shared helper falls back to the legacy copy on plain-http servers,
+        // where navigator.clipboard does not exist.
+        setCopyState((await copyText(url)) ? 'copied' : 'failed');
+        window.clearTimeout(copyResetTimer.current);
+        copyResetTimer.current = window.setTimeout(() => setCopyState('idle'), 2000);
     }
 
     function stopRun() {
@@ -64,10 +75,18 @@ export function WorkflowsRow(props: WorkflowsRowProps) {
         });
     }
 
-    function deleteRun() {
-        services.workflows.delete(wf.metadata.name, wf.metadata.namespace).catch(() => {
-            // Delete failures surface on the run's detail page.
-        });
+    // Deleting cannot be undone, so the row asks first, the same way the run's
+    // details page does.
+    async function deleteRun() {
+        const name = wf.metadata.name;
+        if (!(await popup.confirm('Delete run', `Delete run ${name}? This cannot be undone.`))) {
+            return;
+        }
+        try {
+            await services.workflows.delete(name, wf.metadata.namespace);
+        } catch (err) {
+            notifications.show({content: `Could not delete run ${name}: ${err?.message || err}`, type: NotificationType.Error});
+        }
     }
 
     /** AWX/Rundeck-style row actions: share the run, stop it while running, delete it when done. */
@@ -85,8 +104,11 @@ export function WorkflowsRow(props: WorkflowsRowProps) {
                         e.stopPropagation();
                         copyUrl();
                     }}>
-                    <i className='fa fa-link' aria-hidden='true' />
+                    <i className={`fa ${copyState === 'copied' ? 'fa-check' : 'fa-link'}`} aria-hidden='true' />
                 </button>
+                <span role='status' className='modern-visually-hidden'>
+                    {copyState === 'copied' ? 'Link copied' : copyState === 'failed' ? 'Could not copy the link' : ''}
+                </span>
                 {running && (
                     <button
                         type='button'
@@ -133,7 +155,7 @@ export function WorkflowsRow(props: WorkflowsRowProps) {
     }
 
     return (
-        <div className='workflows-list__row-container' role='rowgroup'>
+        <div className='workflows-list__row-container' role='rowgroup' data-workflow-name={wf.metadata.name}>
             <div className='row argo-table-list__row workflows-row__desktop' role='row'>
                 <div className='columns small-1 workflows-list__status' data-testid='workflow-status' role='cell'>
                     <input
@@ -148,7 +170,7 @@ export function WorkflowsRow(props: WorkflowsRowProps) {
                 </div>
                 <div className='small-11 row'>
                     <Link to={workflowUrl} className='columns small-2' role='rowheader'>
-                        <div className={description.length ? 'wf-rows-name' : ''} aria-valuetext={markdown}>
+                        <div className={description.length ? 'wf-rows-name' : ''}>
                             <SuspenseReactMarkdownGfm markdown={markdown} />
                         </div>
                         <span className='workflows-row__phase'>{wf.status.phase || 'Unknown'}</span>

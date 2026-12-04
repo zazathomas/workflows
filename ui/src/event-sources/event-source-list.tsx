@@ -178,7 +178,7 @@ export function EventSourceList({match, location, history}: RouteComponentProps<
                             ))}
                         </div>
                         <Footnote>
-                            <a onClick={() => navigation.goto(uiUrl('event-flow/' + namespace))}>Show event-flow page</a>
+                            <Link to={uiUrl('event-flow/' + namespace)}>Show event-flow page</Link>
                         </Footnote>
                     </>
                 )}

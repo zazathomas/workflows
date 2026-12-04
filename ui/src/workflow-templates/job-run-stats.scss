@@ -16,12 +16,12 @@
 }
 
 .job-run-stats__value {
-    font-size: 1.4em;
+    font-size: var(--text-xl);
     font-weight: 600;
     line-height: 1.2;
 }
 
 .job-run-stats__label {
     color: var(--text-muted);
-    font-size: 0.82em;
+    font-size: var(--text-xs);
 }

@@ -18,7 +18,6 @@ Use `workflows.argoproj.io/on-conflict` to choose how the server handles an exis
 
 Neither dry-run option changes an existing run.
 Scheduled CronWorkflow runs and workflows created outside server submission need explicit `spec.synchronization`.
-Do not use a user-editable annotation as a tenant quota.
-The [protected namespace example](approvals.md#protect-a-release-gate) requires an operator-selected mutex at admission, including on direct and scheduled creates.
+Do not use a user-editable annotation as a tenant quota; enforce namespace-wide concurrency with Kubernetes admission policies or explicit `spec.synchronization` on operator-owned templates.
 
 See [the replacement example](../examples/job-concurrency-replace.yaml).

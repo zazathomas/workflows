@@ -49,7 +49,7 @@ export function SubmitWorkflowPanel(props: Props) {
     const [entrypoint, setEntrypoint] = useState(props.entrypoint || workflowEntrypoint);
     const [showAdvancedConfiguration, setShowAdvancedConfiguration] = useState(false);
     const [parameters, setParameters] = useState<Parameter[]>([]);
-    const [workflowParameters, setWorkflowParameters] = useState<Parameter[]>(JSON.parse(JSON.stringify(props.workflowParameters)));
+    const [workflowParameters, setWorkflowParameters] = useState<Parameter[]>(structuredClone(props.workflowParameters));
     const [labels, setLabels] = useState(['submit-from-ui=true']);
     const [error, setError] = useState<Error>();
     const [isSubmitting, setIsSubmitting] = useState(false);

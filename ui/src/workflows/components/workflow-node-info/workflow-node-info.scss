@@ -2,6 +2,7 @@
 
 .workflow-node-info {
     height: calc(100vh - 2 * #{$top-bar-height});
+    height: calc(100dvh - 2 * #{$top-bar-height});
     overflow-y: auto;
 
     .tabs {
@@ -44,19 +45,29 @@
         position: absolute;
         left: 16px;
         top: 8px;
-        font-size: 2em !important;
+        font-size: var(--text-2xl) !important;
         z-index: 10;
-        height: 16px;
-        width: 16px;
+        min-width: 24px;
+        min-height: 24px;
+        padding: 0;
+        border: 0;
+        background: none;
         cursor: pointer;
         color: $argo-color-teal-5;
     }
 
     &__sidecar {
+        display: block;
+        width: 100%;
+        padding: 1em 0;
+        border: 0;
+        background: none;
+        color: inherit;
+        text-align: left;
         text-transform: uppercase;
         border-top: 1px solid $argo-color-gray-5;
         cursor: pointer;
-        font-size: 0.8em;
+        font-size: var(--text-xs);
 
         span {
             color: $argo-color-teal-5;
@@ -64,12 +75,11 @@
 
         i {
             float: right;
-            font-size: 1.5em;
+            font-size: var(--text-xl);
         }
 
         &:last-child {
             border-bottom: 1px solid $argo-color-gray-5;
-            padding: 1em 0;
         }
     }
 

@@ -12,7 +12,6 @@ export const SHORTCUTS: Shortcut[] = [
     {key: 'g then o', description: 'Go to Overview'},
     {key: 'g then j', description: 'Go to Jobs'},
     {key: 'g then r', description: 'Go to Runs'},
-    {key: 'g then a', description: 'Go to Approvals'},
     {key: 'g then s', description: 'Go to Schedules'},
     {key: '/', description: 'Focus the Runs search'},
     {key: '?', description: 'Show this shortcut sheet'}
@@ -64,10 +63,6 @@ export function useKeyboardNavigation(onShowHelp: () => void, navigate?: (path: 
                     case 'r':
                         event.preventDefault();
                         go('workflows');
-                        return;
-                    case 'a':
-                        event.preventDefault();
-                        go('approvals');
                         return;
                     case 's':
                         event.preventDefault();

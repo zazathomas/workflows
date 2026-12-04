@@ -18,9 +18,14 @@ export class WorkflowListPage {
         await this.page.goto('workflows');
     }
 
-    /** The row's clickable name link, matched by its stable details-page href. */
+    /**
+     * The row's name link in the runs table, matched by its stable details-page
+     * href. A run also has a link in its mobile card and in its details drawer,
+     * so the table's row header is what identifies the row. The href carries a
+     * `?uid=` query, so `name?` cannot match a longer name with the same prefix.
+     */
     row(name: string): Locator {
-        return this.page.locator(`a[href*="/workflows/${NAMESPACE}/${name}"]`);
+        return this.page.locator(`a[role="rowheader"][href*="/workflows/${NAMESPACE}/${name}?"]`);
     }
 
     /** The phase icon within a given row's status cell. */
@@ -51,24 +56,28 @@ export class WorkflowListPage {
     }
 
     /**
-     * Creates a workflow through the submit panel, taking the pre-filled example
+     * Creates a workflow through the run job panel, taking the pre-filled example
      * manifest (ui/src/shared/examples.ts) exactly as offered: the editor is
      * Monaco, so tests must not type into it.
      */
     async submitExampleWorkflow(): Promise<void> {
         await this.submitButton.click();
-        // The panel opens on a workflow-template picker; this link switches it to
-        // the full editor, which seeds itself with the example manifest.
-        await this.page.getByText('Edit using full workflow options').click();
-        await this.page.getByRole('button', {name: 'Create'}).click();
+        const panel = this.page.getByRole('dialog', {name: 'run job panel'});
+        // The panel opens on a job picker; this button switches it to the full
+        // editor, which seeds itself with the example manifest.
+        await panel.getByRole('button', {name: /Use the full workflow editor/}).click();
+        await panel.getByRole('button', {name: 'Create'}).click();
     }
 
-    /** The selection checkbox in a given workflow's row, which arms the bulk toolbar. */
+    /**
+     * The selection checkbox in a given workflow's table row, which arms the bulk
+     * toolbar. The mobile card repeats it, so this is scoped to the desktop row.
+     */
     rowCheckbox(name: string): Locator {
         return this.page
             .locator('.workflows-list__row-container')
             .filter({has: this.row(name)})
-            .locator('input[type=checkbox]');
+            .locator('.workflows-row__desktop input[type=checkbox]');
     }
 
     /** A bulk action button, enabled only while at least one row is selected. */

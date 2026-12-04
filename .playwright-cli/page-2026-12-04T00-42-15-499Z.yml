@@ -1,0 +1,2073 @@
+- generic [ref=f2e2]:
+  - generic [ref=f2e3]:
+    - link "Skip to content" [ref=f2e4] [cursor=pointer]:
+      - /url: "#main-canvas"
+    - banner [ref=f2e5]:
+      - generic [ref=f2e6]:
+        - link "Curio" [ref=f2e7] [cursor=pointer]:
+          - /url: /
+        - generic [ref=f2e13]:
+          - button "Open command palette (Ctrl+K)" [ref=f2e14]: K
+          - 'button "Switch theme (current: Dark)" [ref=f2e17]':
+            - generic [ref=f2e20]: Dark
+          - button "Keyboard shortcuts (press question mark)" [ref=f2e21]
+          - generic "dev@localhost" [ref=f2e25]
+          - button "Sign out" [ref=f2e26]
+    - generic [ref=f2e30]:
+      - navigation "Primary" [ref=f2e31]:
+        - list [ref=f2e32]:
+          - listitem [ref=f2e33]:
+            - link "Gallery" [ref=f2e34] [cursor=pointer]:
+              - /url: /
+              - generic [aria-hidden] [ref=f2e35]: "[1]"
+          - listitem [ref=f2e37]:
+            - link "Settings" [ref=f2e38] [cursor=pointer]:
+              - /url: /settings
+              - generic [aria-hidden] [ref=f2e39]: "[2]"
+          - listitem [ref=f2e41]:
+            - link "Operator" [ref=f2e42] [cursor=pointer]:
+              - /url: /admin
+              - generic [aria-hidden] [ref=f2e43]: "[3]"
+          - listitem [ref=f2e45]:
+            - link "Confirmations 1" [ref=f2e59] [cursor=pointer]:
+              - /url: /confirmations
+              - generic [aria-hidden] [ref=f2e47]: "[4]"
+              - generic [ref=f2e48]: Confirmations
+              - generic [ref=f2e60]: "1"
+      - main [ref=f2e49]:
+        - generic [ref=f2e61]:
+          - generic [ref=f2e62]:
+            - heading "Operator panel" [level=1] [ref=f2e63]
+            - paragraph [ref=f2e64]: Runtime policy, reconciliation, offboarding, takedown, and the hash-chained audit log.
+          - region "Overview" [ref=f2e65]:
+            - generic [ref=f2e66]:
+              - paragraph [ref=f2e67]: Audit chain
+              - paragraph [ref=f2e68]: Failed
+              - paragraph [ref=f2e69]: 511 rows
+            - generic [ref=f2e70]:
+              - paragraph [ref=f2e71]: Asset storage
+              - paragraph [ref=f2e72]: 1 files · 0.01 MiB
+            - generic [ref=f2e73]:
+              - paragraph [ref=f2e74]: Active connectors
+              - paragraph [ref=f2e75]: 0 of 0 enabled
+            - generic [ref=f2e76]:
+              - paragraph [ref=f2e77]: Groups
+              - paragraph [ref=f2e78]: 0 groups
+          - region "Policy" [ref=f2e79]:
+            - heading "Policy" [level=2] [ref=f2e80]
+            - paragraph [ref=f2e81]: Tightening a policy reconciles existing state (public links disabled, disallowed invites expired) with audit entries.
+            - list [ref=f2e82]:
+              - listitem [ref=f2e83]:
+                - checkbox "Public links Allows owners to publish anonymous read-only links." [ref=f2e84]
+                - generic [ref=f2e85]:
+                  - text: Public links
+                  - generic [ref=f2e86]: Allows owners to publish anonymous read-only links.
+              - listitem [ref=f2e87]:
+                - checkbox "Editors can invite Editors may add or change grants." [checked] [ref=f2e88]
+                - generic [ref=f2e89]:
+                  - text: Editors can invite
+                  - generic [ref=f2e90]: Editors may add or change grants.
+              - listitem [ref=f2e91]:
+                - checkbox "Downloads capability Allows artifacts to declare window.curio.download." [checked] [ref=f2e92]
+                - generic [ref=f2e93]:
+                  - text: Downloads capability
+                  - generic [ref=f2e94]: Allows artifacts to declare window.curio.download.
+              - listitem [ref=f2e95]:
+                - checkbox "Storage capability Allows artifacts to use per-artifact KV storage (shared or personal) after viewer consent." [ref=f2e96]
+                - generic [ref=f2e97]:
+                  - text: Storage capability
+                  - generic [ref=f2e98]: Allows artifacts to use per-artifact KV storage (shared or personal) after viewer consent.
+              - listitem [ref=f2e99]:
+                - checkbox "AI completion (ai.complete) Proxies in-artifact completions to MODEL_BASE_URL (or viewer BYOK) within USER_DAILY_TOKENS." [ref=f2e100]
+                - generic [ref=f2e101]:
+                  - text: AI completion (ai.complete)
+                  - generic [ref=f2e102]: Proxies in-artifact completions to MODEL_BASE_URL (or viewer BYOK) within USER_DAILY_TOKENS.
+              - listitem [ref=f2e103]:
+                - checkbox "MCP connectors Allows artifacts to invoke operator-approved MCP connector tools after per-action viewer consent." [ref=f2e104]
+                - generic [ref=f2e105]:
+                  - text: MCP connectors
+                  - generic [ref=f2e106]: Allows artifacts to invoke operator-approved MCP connector tools after per-action viewer consent.
+              - listitem [ref=f2e107]:
+                - generic [ref=f2e108]: Agent share confirmation
+                - button "Agent share confirmation" [ref=f2e109]:
+                  - generic [ref=f2e110]: all agent shares
+              - listitem [ref=f2e113]:
+                - generic [ref=f2e114]: Max versions per artifact
+                - spinbutton "Max versions per artifact" [ref=f2e115]: "0"
+                - generic [ref=f2e116]: 0 = default (5 rolling versions per artifact; ceiling 20)
+              - listitem [ref=f2e117]:
+                - generic [ref=f2e118]: Soft-delete grace period (days)
+                - spinbutton "Soft-delete grace period (days)" [ref=f2e119]: "7"
+                - generic [ref=f2e120]: Default 7 days before permanent purge (owners can also delete immediately)
+              - listitem [ref=f2e121]:
+                - generic [ref=f2e122]: Allowed invite domains
+                - textbox "Allowed invite domains" [ref=f2e123]:
+                  - /placeholder: example.com, subsidiary.example
+            - generic [ref=f2e124]:
+              - paragraph [ref=f2e125]: Workspace branding
+              - paragraph [ref=f2e126]: The name and banner appear in the header and on the sign-in page for everyone.
+              - generic [ref=f2e127]:
+                - generic [ref=f2e128]:
+                  - text: Name
+                  - textbox "Name" [ref=f2e129]:
+                    - /placeholder: Curio
+                    - text: Curio
+                - generic [ref=f2e130]:
+                  - text: Banner text (empty hides it)
+                  - textbox "Banner text (empty hides it)" [ref=f2e131]:
+                    - /placeholder: INTERNAL — Engineering
+                - generic [ref=f2e132]:
+                  - generic [ref=f2e133]: Banner tone
+                  - button "Banner tone" [ref=f2e134]:
+                    - generic [ref=f2e135]: neutral
+                - generic [ref=f2e138]:
+                  - text: Custom logo URL (optional)
+                  - textbox "Custom logo URL (optional)" [ref=f2e139]:
+                    - /placeholder: /custom-logo.svg or https://…
+                - generic [ref=f2e140]:
+                  - text: Custom favicon URL (optional)
+                  - textbox "Custom favicon URL (optional)" [ref=f2e141]:
+                    - /placeholder: /favicon.svg or https://…
+              - button "Save branding" [ref=f2e142]
+          - region "User offboarding & artifact takedown" [ref=f2e143]:
+            - heading "User offboarding & artifact takedown" [level=2] [ref=f2e144]
+            - generic [ref=f2e145]:
+              - generic [ref=f2e146]:
+                - generic [ref=f2e147]: Offboard user id
+                - textbox "Offboard user id" [ref=f2e148]:
+                  - /placeholder: user uuid
+                - generic [ref=f2e149]: Transfer owned artifacts to (optional)
+                - textbox "Transfer owned artifacts to (optional)" [ref=f2e150]:
+                  - /placeholder: user uuid
+                - button "Offboard user" [ref=f2e151]
+              - generic [ref=f2e152]:
+                - generic [ref=f2e153]: Takedown artifact slug
+                - textbox "Takedown artifact slug" [ref=f2e154]:
+                  - /placeholder: quiet-harbor-4f2a
+                - generic [ref=f2e155]: Reason
+                - textbox "Reason" [ref=f2e156]:
+                  - /placeholder: policy violation
+                - button "Take down" [ref=f2e157]
+          - region "Retention & legal hold (CM-8)" [ref=f2e158]:
+            - heading "Retention & legal hold (CM-8)" [level=2] [ref=f2e159]
+            - paragraph [ref=f2e160]:
+              - text: Sweeps honour
+              - code [ref=f2e161]: RETENTION_DAYS
+              - text: ; an artifact under legal hold is never soft-deleted or purged, and its owner is notified before any automated deletion.
+            - generic [ref=f2e162]:
+              - generic [ref=f2e163]:
+                - text: Artifact slug
+                - textbox "Artifact slug" [ref=f2e164]:
+                  - /placeholder: quiet-harbor-4f2a
+              - generic [ref=f2e165]:
+                - text: Reason
+                - textbox "Reason" [ref=f2e166]:
+                  - /placeholder: "litigation hold #42"
+              - button "Place hold" [ref=f2e167]
+              - button "Release hold" [ref=f2e168]
+            - generic [ref=f2e169]:
+              - button "Dry-run sweep" [ref=f2e170]
+              - button "Run sweep now" [ref=f2e171]
+          - region "Groups & SCIM 2.0 (AC-7)" [ref=f2e172]:
+            - heading "Groups & SCIM 2.0 (AC-7)" [level=2] [ref=f2e173]
+            - paragraph [ref=f2e174]: "Groups are grant principals: effective role is the strongest of direct, folder, and group grants. Removing a member revokes inherited access on their next request and drops live streams within a second."
+            - list [ref=f2e175]:
+              - listitem [ref=f2e176]: No groups yet.
+            - generic [ref=f2e177]:
+              - generic [ref=f2e178]:
+                - text: New group
+                - textbox "New group" [ref=f2e179]:
+                  - /placeholder: engineering
+              - button "Create group" [ref=f2e180]
+            - generic [ref=f2e181]:
+              - paragraph [ref=f2e182]: SCIM 2.0 provisioning
+              - paragraph [ref=f2e183]:
+                - text: Point your IdP at
+                - code [ref=f2e184]: http://localhost:3000/scim/v2
+                - text: with a bearer token. Users and groups created there appear in Curio immediately; deactivating a user revokes sessions, tokens, and group memberships.
+              - button "Mint SCIM token" [ref=f2e185]
+          - region "MCP connectors (RT-7)" [ref=f2e186]:
+            - heading "MCP connectors (RT-7)" [level=2] [ref=f2e187]
+            - paragraph [ref=f2e188]: Artifacts may only call the tools listed here, and every call asks the viewer first. Bearer secrets are read from the named environment variable and never displayed.
+            - list [ref=f2e189]:
+              - listitem [ref=f2e190]: No connectors configured.
+            - generic [ref=f2e191]:
+              - generic [ref=f2e192]:
+                - text: Name
+                - textbox "Name" [ref=f2e193]:
+                  - /placeholder: github
+              - generic [ref=f2e194]:
+                - text: MCP endpoint
+                - textbox "MCP endpoint" [ref=f2e195]:
+                  - /placeholder: https://mcp.example.com/mcp
+              - generic [ref=f2e196]:
+                - generic [ref=f2e197]: Auth
+                - button "Auth" [ref=f2e198]:
+                  - generic [ref=f2e199]: none
+              - generic [ref=f2e202]:
+                - text: Secret env var (bearer only)
+                - textbox "Secret env var (bearer only)" [ref=f2e203]:
+                  - /placeholder: CONNECTOR_GITHUB_TOKEN
+              - generic [ref=f2e204]:
+                - text: Allowed tools (comma separated)
+                - textbox "Allowed tools (comma separated)" [ref=f2e205]:
+                  - /placeholder: search_issues, comment_on_issue
+              - button "Add connector" [ref=f2e206]
+          - region "Asset storage" [ref=f2e207]:
+            - heading "Asset storage" [level=2] [ref=f2e208]
+            - paragraph [ref=f2e209]: Uploaded images are content-addressed and re-encoded; anything not scanned clean blocks external sharing.
+            - generic [ref=f2e210]:
+              - paragraph [ref=f2e211]: 1 asset(s) · 0.01 MiB · 0 not clean
+              - list [ref=f2e212]:
+                - listitem [ref=f2e213]:
+                  - generic [ref=f2e214]: dev@localhost
+                  - generic [ref=f2e215]: 1 file(s)
+                  - generic [ref=f2e216]: 5.8 KiB
+          - region "Audit log" [ref=f2e217]:
+            - generic [ref=f2e218]:
+              - heading "Audit log" [level=2] [ref=f2e219]
+              - button "Verify chain" [active] [ref=f2e220]
+              - button "Export JSONL" [ref=f2e221]
+              - button "Refresh" [ref=f2e222]
+            - group "Audit action filters" [ref=f2e223]:
+              - button "All" [pressed] [ref=f2e224]
+              - button "Auth" [ref=f2e225]
+              - button "Artifacts" [ref=f2e226]
+              - button "Sharing" [ref=f2e227]
+              - button "Confirmations" [ref=f2e228]
+              - button "Policy" [ref=f2e229]
+              - button "Admin" [ref=f2e230]
+              - button "Secrets/Retention" [ref=f2e231]
+            - generic [ref=f2e232]:
+              - textbox "Filter audit by action" [ref=f2e233]:
+                - /placeholder: filter action text
+              - textbox "Filter audit by actor id" [ref=f2e234]:
+                - /placeholder: actor id
+              - generic [ref=f2e235]:
+                - text: From
+                - textbox "From" [ref=f2e236]
+              - generic [ref=f2e237]:
+                - text: To
+                - textbox "To" [ref=f2e238]
+              - generic [ref=f2e239]: 200 of 200 shown
+            - status [ref=f2e240]: Chain broken at row unknown.
+            - table [ref=f2e242]:
+              - rowgroup [ref=f2e243]:
+                - row [ref=f2e244]:
+                  - columnheader "id" [ref=f2e245]
+                  - columnheader "when" [ref=f2e246]
+                  - columnheader "actor" [ref=f2e247]
+                  - columnheader "action" [ref=f2e248]
+                  - columnheader "artifact" [ref=f2e249]
+                  - columnheader "target" [ref=f2e250]
+                  - columnheader "details" [ref=f2e251]
+              - rowgroup [ref=f2e252]:
+                - row [ref=f2e253] [cursor=pointer]:
+                  - cell [ref=f2e254]:
+                    - button "Toggle details for audit entry 525" [ref=f2e255]: "525"
+                  - cell "12/4/2026, 12:39:25 AM" [ref=f2e256]
+                  - cell "dev@localhost" [ref=f2e257]
+                  - cell "token.revoked" [ref=f2e259]
+                  - cell "—" [ref=f2e260]
+                  - cell "—" [ref=f2e261]
+                  - 'cell "{\"token_id\":\"5a293ff1-a1da-4e41-b337-1c1d1fd24187\",\"name\":\"agent token\"}" [ref=f2e262]'
+                - row [ref=f2e263] [cursor=pointer]:
+                  - cell [ref=f2e264]:
+                    - button "Toggle details for audit entry 524" [ref=f2e265]: "524"
+                  - cell "12/4/2026, 12:36:54 AM" [ref=f2e266]
+                  - cell "dev@localhost" [ref=f2e267]
+                  - cell "token.created" [ref=f2e269]
+                  - cell "—" [ref=f2e270]
+                  - cell "—" [ref=f2e271]
+                  - 'cell "{\"token_id\":\"5a293ff1-a1da-4e41-b337-1c1d1fd24187\",\"name\":\"agent token\",\"scopes\"" [ref=f2e272]'
+                - row [ref=f2e273] [cursor=pointer]:
+                  - cell [ref=f2e274]:
+                    - button "Toggle details for audit entry 523" [ref=f2e275]: "523"
+                  - cell "12/4/2026, 12:27:46 AM" [ref=f2e276]
+                  - cell "dev@localhost" [ref=f2e277]
+                  - cell "comment.deleted" [ref=f2e279]
+                  - cell "—" [ref=f2e280]
+                  - cell "—" [ref=f2e281]
+                  - 'cell "{\"slug\":\"hidden-ridge-9ce6c2\",\"comment_id\":\"0fdc924e-1cdd-4ef3-9445-159fd11c41f7" [ref=f2e282]'
+                - row [ref=f2e283] [cursor=pointer]:
+                  - cell [ref=f2e284]:
+                    - button "Toggle details for audit entry 522" [ref=f2e285]: "522"
+                  - cell "12/4/2026, 12:24:29 AM" [ref=f2e286]
+                  - cell "dev@localhost" [ref=f2e287]
+                  - cell "comment.created" [ref=f2e289]
+                  - cell "—" [ref=f2e290]
+                  - cell "—" [ref=f2e291]
+                  - 'cell "{\"slug\":\"hidden-ridge-9ce6c2\",\"version\":1,\"reply\":false,\"anchor_kind\":null,\"clie" [ref=f2e292]'
+                - row [ref=f2e293] [cursor=pointer]:
+                  - cell [ref=f2e294]:
+                    - button "Toggle details for audit entry 521" [ref=f2e295]: "521"
+                  - cell "12/4/2026, 12:18:16 AM" [ref=f2e296]
+                  - cell "dev@localhost" [ref=f2e297]
+                  - cell "oauth.token_refreshed" [ref=f2e299]
+                  - cell "—" [ref=f2e300]
+                  - cell "—" [ref=f2e301]
+                  - 'cell "{\"client_id\":\"4a2852c2-60b6-4a50-812b-ea6525a4c03b\",\"family_id\":\"c42b0166-8c9c-4" [ref=f2e302]'
+                - row [ref=f2e303] [cursor=pointer]:
+                  - cell [ref=f2e304]:
+                    - button "Toggle details for audit entry 520" [ref=f2e305]: "520"
+                  - cell "12/4/2026, 12:11:29 AM" [ref=f2e306]
+                  - cell "dev@localhost" [ref=f2e307]
+                  - cell "artifact.updated" [ref=f2e309]
+                  - cell "—" [ref=f2e310]
+                  - cell "—" [ref=f2e311]
+                  - 'cell "{\"slug\":\"amber-ember-70e180\",\"version\":16,\"bytes\":11403,\"parent_version\":15,\"cli" [ref=f2e312]'
+                - row [ref=f2e313] [cursor=pointer]:
+                  - cell [ref=f2e314]:
+                    - button "Toggle details for audit entry 519" [ref=f2e315]: "519"
+                  - cell "12/4/2026, 12:11:27 AM" [ref=f2e316]
+                  - cell "dev@localhost" [ref=f2e317]
+                  - cell "artifact.updated" [ref=f2e319]
+                  - cell "—" [ref=f2e320]
+                  - cell "—" [ref=f2e321]
+                  - 'cell "{\"slug\":\"amber-ember-70e180\",\"version\":15,\"bytes\":11402,\"parent_version\":14,\"cli" [ref=f2e322]'
+                - row [ref=f2e323] [cursor=pointer]:
+                  - cell [ref=f2e324]:
+                    - button "Toggle details for audit entry 518" [ref=f2e325]: "518"
+                  - cell "12/4/2026, 12:04:43 AM" [ref=f2e326]
+                  - cell "dev@localhost" [ref=f2e327]
+                  - cell "folder.deleted" [ref=f2e329]
+                  - cell "—" [ref=f2e330]
+                  - cell "—" [ref=f2e331]
+                  - 'cell "{\"folder_id\":\"706f41dc-597c-4f09-9155-c43f6ba74787\",\"name\":\"ui-test-folder\",\"unf" [ref=f2e332]'
+                - row [ref=f2e333] [cursor=pointer]:
+                  - cell [ref=f2e334]:
+                    - button "Toggle details for audit entry 517" [ref=f2e335]: "517"
+                  - cell "12/4/2026, 12:01:36 AM" [ref=f2e336]
+                  - cell "dev@localhost" [ref=f2e337]
+                  - cell "folder.created" [ref=f2e339]
+                  - cell "—" [ref=f2e340]
+                  - cell "—" [ref=f2e341]
+                  - 'cell "{\"folder_id\":\"706f41dc-597c-4f09-9155-c43f6ba74787\",\"name\":\"ui-test-folder\",\"par" [ref=f2e342]'
+                - row [ref=f2e343] [cursor=pointer]:
+                  - cell [ref=f2e344]:
+                    - button "Toggle details for audit entry 516" [ref=f2e345]: "516"
+                  - cell "12/3/2026, 11:44:20 PM" [ref=f2e346]
+                  - cell "dev@localhost" [ref=f2e347]
+                  - cell "oauth.token_refreshed" [ref=f2e349]
+                  - cell "—" [ref=f2e350]
+                  - cell "—" [ref=f2e351]
+                  - 'cell "{\"client_id\":\"4a2852c2-60b6-4a50-812b-ea6525a4c03b\",\"family_id\":\"c42b0166-8c9c-4" [ref=f2e352]'
+                - row [ref=f2e353] [cursor=pointer]:
+                  - cell [ref=f2e354]:
+                    - button "Toggle details for audit entry 515" [ref=f2e355]: "515"
+                  - cell "12/3/2026, 11:28:15 PM" [ref=f2e356]
+                  - cell "dev@localhost" [ref=f2e357]
+                  - cell "oauth.token_refreshed" [ref=f2e359]
+                  - cell "—" [ref=f2e360]
+                  - cell "—" [ref=f2e361]
+                  - 'cell "{\"client_id\":\"4a2852c2-60b6-4a50-812b-ea6525a4c03b\",\"family_id\":\"c42b0166-8c9c-4" [ref=f2e362]'
+                - row [ref=f2e363] [cursor=pointer]:
+                  - cell [ref=f2e364]:
+                    - button "Toggle details for audit entry 514" [ref=f2e365]: "514"
+                  - cell "12/3/2026, 10:46:07 PM" [ref=f2e366]
+                  - cell "dev@localhost" [ref=f2e367]
+                  - cell "artifact.updated" [ref=f2e369]
+                  - cell "—" [ref=f2e370]
+                  - cell "—" [ref=f2e371]
+                  - 'cell "{\"slug\":\"amber-ember-70e180\",\"version\":13,\"bytes\":11802,\"parent_version\":12,\"cli" [ref=f2e372]'
+                - row [ref=f2e373] [cursor=pointer]:
+                  - cell [ref=f2e374]:
+                    - button "Toggle details for audit entry 513" [ref=f2e375]: "513"
+                  - cell "12/3/2026, 10:45:41 PM" [ref=f2e376]
+                  - cell "dev@localhost" [ref=f2e377]
+                  - cell "artifact.updated" [ref=f2e379]
+                  - cell "—" [ref=f2e380]
+                  - cell "—" [ref=f2e381]
+                  - 'cell "{\"slug\":\"amber-ember-70e180\",\"version\":12,\"bytes\":11634,\"parent_version\":11,\"cli" [ref=f2e382]'
+                - row [ref=f2e383] [cursor=pointer]:
+                  - cell [ref=f2e384]:
+                    - button "Toggle details for audit entry 512" [ref=f2e385]: "512"
+                  - cell "12/3/2026, 10:45:14 PM" [ref=f2e386]
+                  - cell "dev@localhost" [ref=f2e387]
+                  - cell "artifact.updated" [ref=f2e389]
+                  - cell "—" [ref=f2e390]
+                  - cell "—" [ref=f2e391]
+                  - 'cell "{\"slug\":\"amber-ember-70e180\",\"version\":11,\"bytes\":11570,\"parent_version\":10,\"cli" [ref=f2e392]'
+                - row [ref=f2e393] [cursor=pointer]:
+                  - cell [ref=f2e394]:
+                    - button "Toggle details for audit entry 511" [ref=f2e395]: "511"
+                  - cell "12/3/2026, 10:44:42 PM" [ref=f2e396]
+                  - cell "dev@localhost" [ref=f2e397]
+                  - cell "comment.created" [ref=f2e399]
+                  - cell "—" [ref=f2e400]
+                  - cell "—" [ref=f2e401]
+                  - 'cell "{\"slug\":\"amber-ember-70e180\",\"version\":10,\"reply\":false,\"anchor_kind\":\"board_car" [ref=f2e402]'
+                - row [ref=f2e403] [cursor=pointer]:
+                  - cell [ref=f2e404]:
+                    - button "Toggle details for audit entry 510" [ref=f2e405]: "510"
+                  - cell "12/3/2026, 10:44:13 PM" [ref=f2e406]
+                  - cell "dev@localhost" [ref=f2e407]
+                  - cell "artifact.updated" [ref=f2e409]
+                  - cell "—" [ref=f2e410]
+                  - cell "—" [ref=f2e411]
+                  - 'cell "{\"slug\":\"amber-ember-70e180\",\"version\":10,\"bytes\":11554,\"parent_version\":9,\"clie" [ref=f2e412]'
+                - row [ref=f2e413] [cursor=pointer]:
+                  - cell [ref=f2e414]:
+                    - button "Toggle details for audit entry 509" [ref=f2e415]: "509"
+                  - cell "12/3/2026, 10:43:54 PM" [ref=f2e416]
+                  - cell "dev@localhost" [ref=f2e417]
+                  - cell "artifact.updated" [ref=f2e419]
+                  - cell "—" [ref=f2e420]
+                  - cell "—" [ref=f2e421]
+                  - 'cell "{\"slug\":\"amber-ember-70e180\",\"version\":9,\"bytes\":11510,\"parent_version\":8,\"clien" [ref=f2e422]'
+                - row [ref=f2e423] [cursor=pointer]:
+                  - cell [ref=f2e424]:
+                    - button "Toggle details for audit entry 508" [ref=f2e425]: "508"
+                  - cell "12/3/2026, 10:43:06 PM" [ref=f2e426]
+                  - cell "dev@localhost" [ref=f2e427]
+                  - cell "artifact.updated" [ref=f2e429]
+                  - cell "—" [ref=f2e430]
+                  - cell "—" [ref=f2e431]
+                  - 'cell "{\"slug\":\"amber-ember-70e180\",\"version\":8,\"bytes\":11469,\"parent_version\":7,\"clien" [ref=f2e432]'
+                - row [ref=f2e433] [cursor=pointer]:
+                  - cell [ref=f2e434]:
+                    - button "Toggle details for audit entry 507" [ref=f2e435]: "507"
+                  - cell "12/3/2026, 10:42:18 PM" [ref=f2e436]
+                  - cell "dev@localhost" [ref=f2e437]
+                  - cell "artifact.updated" [ref=f2e439]
+                  - cell "—" [ref=f2e440]
+                  - cell "—" [ref=f2e441]
+                  - 'cell "{\"slug\":\"amber-ember-70e180\",\"version\":7,\"bytes\":11394,\"parent_version\":6,\"clien" [ref=f2e442]'
+                - row [ref=f2e443] [cursor=pointer]:
+                  - cell [ref=f2e444]:
+                    - button "Toggle details for audit entry 506" [ref=f2e445]: "506"
+                  - cell "12/3/2026, 10:39:36 PM" [ref=f2e446]
+                  - cell "dev@localhost" [ref=f2e447]
+                  - cell "oauth.token_refreshed" [ref=f2e449]
+                  - cell "—" [ref=f2e450]
+                  - cell "—" [ref=f2e451]
+                  - 'cell "{\"client_id\":\"4a2852c2-60b6-4a50-812b-ea6525a4c03b\",\"family_id\":\"c42b0166-8c9c-4" [ref=f2e452]'
+                - row [ref=f2e453] [cursor=pointer]:
+                  - cell [ref=f2e454]:
+                    - button "Toggle details for audit entry 505" [ref=f2e455]: "505"
+                  - cell "12/3/2026, 10:39:22 PM" [ref=f2e456]
+                  - cell "dev@localhost" [ref=f2e457]
+                  - cell "artifact.created" [ref=f2e459]
+                  - cell "—" [ref=f2e460]
+                  - cell "—" [ref=f2e461]
+                  - 'cell "{\"slug\":\"hidden-ridge-9ce6c2\",\"type\":\"text/csv\",\"bytes\":38,\"capabilities\":[],\"co" [ref=f2e462]'
+                - row [ref=f2e463] [cursor=pointer]:
+                  - cell [ref=f2e464]:
+                    - button "Toggle details for audit entry 504" [ref=f2e465]: "504"
+                  - cell "12/3/2026, 10:25:21 PM" [ref=f2e466]
+                  - cell "dev@localhost" [ref=f2e467]
+                  - cell "artifact.purged" [ref=f2e469]
+                  - cell "—" [ref=f2e470]
+                  - cell "—" [ref=f2e471]
+                  - 'cell "{\"slug\":\"polar-forest-649c54\",\"permanent\":true,\"client\":\"web\"}" [ref=f2e472]'
+                - row [ref=f2e473] [cursor=pointer]:
+                  - cell [ref=f2e474]:
+                    - button "Toggle details for audit entry 503" [ref=f2e475]: "503"
+                  - cell "12/3/2026, 10:22:40 PM" [ref=f2e476]
+                  - cell "dev@localhost" [ref=f2e477]
+                  - cell "artifact.created" [ref=f2e479]
+                  - cell "—" [ref=f2e480]
+                  - cell "—" [ref=f2e481]
+                  - 'cell "{\"slug\":\"humble-beacon-3a8a89\",\"type\":\"text/markdown\",\"bytes\":29394,\"capabilitie" [ref=f2e482]'
+                - row [ref=f2e483] [cursor=pointer]:
+                  - cell [ref=f2e484]:
+                    - button "Toggle details for audit entry 502" [ref=f2e485]: "502"
+                  - cell "12/3/2026, 10:22:31 PM" [ref=f2e486]
+                  - cell "dev@localhost" [ref=f2e487]
+                  - cell "mcp.tool_error" [ref=f2e489]
+                  - cell "—" [ref=f2e490]
+                  - cell "—" [ref=f2e491]
+                  - 'cell "{\"tool\":\"curio_update\",\"client\":\"pi\",\"error\":\"version_limit_reached\"}" [ref=f2e492]'
+                - row [ref=f2e493] [cursor=pointer]:
+                  - cell [ref=f2e494]:
+                    - button "Toggle details for audit entry 501" [ref=f2e495]: "501"
+                  - cell "12/3/2026, 10:15:08 PM" [ref=f2e496]
+                  - cell "dev@localhost" [ref=f2e497]
+                  - cell "artifact.patched" [ref=f2e499]
+                  - cell "—" [ref=f2e500]
+                  - cell "—" [ref=f2e501]
+                  - 'cell "{\"slug\":\"polar-forest-649c54\",\"version\":5,\"parent_version\":4,\"applied_hunks\":1,\"" [ref=f2e502]'
+                - row [ref=f2e503] [cursor=pointer]:
+                  - cell [ref=f2e504]:
+                    - button "Toggle details for audit entry 500" [ref=f2e505]: "500"
+                  - cell "12/3/2026, 10:14:38 PM" [ref=f2e506]
+                  - cell "dev@localhost" [ref=f2e507]
+                  - cell "comment.created" [ref=f2e509]
+                  - cell "—" [ref=f2e510]
+                  - cell "—" [ref=f2e511]
+                  - 'cell "{\"slug\":\"rapid-harbor-0339e6\",\"version\":2,\"reply\":false,\"anchor_kind\":\"code_line" [ref=f2e512]'
+                - row [ref=f2e513] [cursor=pointer]:
+                  - cell [ref=f2e514]:
+                    - button "Toggle details for audit entry 499" [ref=f2e515]: "499"
+                  - cell "12/3/2026, 10:14:38 PM" [ref=f2e516]
+                  - cell "dev@localhost" [ref=f2e517]
+                  - cell "comment.created" [ref=f2e519]
+                  - cell "—" [ref=f2e520]
+                  - cell "—" [ref=f2e521]
+                  - 'cell "{\"slug\":\"rapid-harbor-0339e6\",\"version\":2,\"reply\":false,\"anchor_kind\":\"code_line" [ref=f2e522]'
+                - row [ref=f2e523] [cursor=pointer]:
+                  - cell [ref=f2e524]:
+                    - button "Toggle details for audit entry 498" [ref=f2e525]: "498"
+                  - cell "12/3/2026, 10:14:24 PM" [ref=f2e526]
+                  - cell "dev@localhost" [ref=f2e527]
+                  - cell "mcp.tool_error" [ref=f2e529]
+                  - cell "—" [ref=f2e530]
+                  - cell "—" [ref=f2e531]
+                  - 'cell "{\"tool\":\"curio_comment_add\",\"client\":\"pi\",\"error\":\"not_found\"}" [ref=f2e532]'
+                - row [ref=f2e533] [cursor=pointer]:
+                  - cell [ref=f2e534]:
+                    - button "Toggle details for audit entry 497" [ref=f2e535]: "497"
+                  - cell "12/3/2026, 10:14:24 PM" [ref=f2e536]
+                  - cell "dev@localhost" [ref=f2e537]
+                  - cell "comment.created" [ref=f2e539]
+                  - cell "—" [ref=f2e540]
+                  - cell "—" [ref=f2e541]
+                  - 'cell "{\"slug\":\"clever-valley-548f45\",\"version\":5,\"reply\":false,\"anchor_kind\":null,\"cli" [ref=f2e542]'
+                - row [ref=f2e543] [cursor=pointer]:
+                  - cell [ref=f2e544]:
+                    - button "Toggle details for audit entry 496" [ref=f2e545]: "496"
+                  - cell "12/3/2026, 10:14:24 PM" [ref=f2e546]
+                  - cell "dev@localhost" [ref=f2e547]
+                  - cell "artifact.restored" [ref=f2e549]
+                  - cell "—" [ref=f2e550]
+                  - cell "—" [ref=f2e551]
+                  - 'cell "{\"slug\":\"clever-valley-548f45\",\"from_version\":1,\"version\":5,\"client\":\"pi\"}" [ref=f2e552]'
+                - row [ref=f2e553] [cursor=pointer]:
+                  - cell [ref=f2e554]:
+                    - button "Toggle details for audit entry 495" [ref=f2e555]: "495"
+                  - cell "12/3/2026, 10:14:24 PM" [ref=f2e556]
+                  - cell "dev@localhost" [ref=f2e557]
+                  - cell "artifact.restored" [ref=f2e559]
+                  - cell "—" [ref=f2e560]
+                  - cell "—" [ref=f2e561]
+                  - 'cell "{\"slug\":\"clever-valley-548f45\",\"from_version\":3,\"version\":4,\"client\":\"pi\"}" [ref=f2e562]'
+                - row [ref=f2e563] [cursor=pointer]:
+                  - cell [ref=f2e564]:
+                    - button "Toggle details for audit entry 494" [ref=f2e565]: "494"
+                  - cell "12/3/2026, 10:14:13 PM" [ref=f2e566]
+                  - cell "dev@localhost" [ref=f2e567]
+                  - cell "artifact.exported" [ref=f2e569]
+                  - cell "—" [ref=f2e570]
+                  - cell "—" [ref=f2e571]
+                  - 'cell "{\"slug\":\"warm-ember-26cfba\",\"format\":\"docx\",\"version\":5,\"bytes\":9565,\"public_lin" [ref=f2e572]'
+                - row [ref=f2e573] [cursor=pointer]:
+                  - cell [ref=f2e574]:
+                    - button "Toggle details for audit entry 478" [ref=f2e575]: "478"
+                  - cell "12/3/2026, 10:07:33 PM" [ref=f2e576]
+                  - cell "dev@localhost" [ref=f2e577]
+                  - cell "mcp.tool_error" [ref=f2e579]
+                  - cell "—" [ref=f2e580]
+                  - cell "—" [ref=f2e581]
+                  - 'cell "{\"tool\":\"curio_comment_add\",\"client\":\"pi\",\"error\":\"internal_error\"}" [ref=f2e582]'
+                - row [ref=f2e583] [cursor=pointer]:
+                  - cell [ref=f2e584]:
+                    - button "Toggle details for audit entry 477" [ref=f2e585]: "477"
+                  - cell "12/3/2026, 10:07:33 PM" [ref=f2e586]
+                  - cell "dev@localhost" [ref=f2e587]
+                  - cell "mcp.tool_error" [ref=f2e589]
+                  - cell "—" [ref=f2e590]
+                  - cell "—" [ref=f2e591]
+                  - 'cell "{\"tool\":\"curio_diff\",\"client\":\"pi\",\"error\":\"not_found\"}" [ref=f2e592]'
+                - row [ref=f2e593] [cursor=pointer]:
+                  - cell [ref=f2e594]:
+                    - button "Toggle details for audit entry 476" [ref=f2e595]: "476"
+                  - cell "12/3/2026, 10:07:33 PM" [ref=f2e596]
+                  - cell "dev@localhost" [ref=f2e597]
+                  - cell "comment.created" [ref=f2e599]
+                  - cell "—" [ref=f2e600]
+                  - cell "—" [ref=f2e601]
+                  - 'cell "{\"slug\":\"warm-ember-26cfba\",\"version\":5,\"reply\":false,\"anchor_kind\":\"markdown_ra" [ref=f2e602]'
+                - row [ref=f2e603] [cursor=pointer]:
+                  - cell [ref=f2e604]:
+                    - button "Toggle details for audit entry 475" [ref=f2e605]: "475"
+                  - cell "12/3/2026, 10:07:33 PM" [ref=f2e606]
+                  - cell "dev@localhost" [ref=f2e607]
+                  - cell "mcp.tool_error" [ref=f2e609]
+                  - cell "—" [ref=f2e610]
+                  - cell "—" [ref=f2e611]
+                  - 'cell "{\"tool\":\"curio_comment_add\",\"client\":\"pi\",\"error\":\"internal_error\"}" [ref=f2e612]'
+                - row [ref=f2e613] [cursor=pointer]:
+                  - cell [ref=f2e614]:
+                    - button "Toggle details for audit entry 474" [ref=f2e615]: "474"
+                  - cell "12/3/2026, 10:07:33 PM" [ref=f2e616]
+                  - cell "dev@localhost" [ref=f2e617]
+                  - cell "artifact.updated" [ref=f2e619]
+                  - cell "—" [ref=f2e620]
+                  - cell "—" [ref=f2e621]
+                  - 'cell "{\"slug\":\"warm-cedar-96b9d9\",\"version\":5,\"bytes\":91,\"parent_version\":4,\"client\":\"" [ref=f2e622]'
+                - row [ref=f2e623] [cursor=pointer]:
+                  - cell [ref=f2e624]:
+                    - button "Toggle details for audit entry 473" [ref=f2e625]: "473"
+                  - cell "12/3/2026, 10:07:12 PM" [ref=f2e626]
+                  - cell "dev@localhost" [ref=f2e627]
+                  - cell "artifact.created" [ref=f2e629]
+                  - cell "—" [ref=f2e630]
+                  - cell "—" [ref=f2e631]
+                  - 'cell "{\"slug\":\"solar-nebula-2a6bf2\",\"type\":\"application/vnd.curio.code\",\"bytes\":5,\"cap" [ref=f2e632]'
+                - row [ref=f2e633] [cursor=pointer]:
+                  - cell [ref=f2e634]:
+                    - button "Toggle details for audit entry 472" [ref=f2e635]: "472"
+                  - cell "12/3/2026, 10:07:12 PM" [ref=f2e636]
+                  - cell "dev@localhost" [ref=f2e637]
+                  - cell "artifact.created" [ref=f2e639]
+                  - cell "—" [ref=f2e640]
+                  - cell "—" [ref=f2e641]
+                  - 'cell "{\"slug\":\"nimble-kettle-6965b4\",\"type\":\"application/vnd.curio.slides\",\"bytes\":28," [ref=f2e642]'
+                - row [ref=f2e643] [cursor=pointer]:
+                  - cell [ref=f2e644]:
+                    - button "Toggle details for audit entry 471" [ref=f2e645]: "471"
+                  - cell "12/3/2026, 10:07:12 PM" [ref=f2e646]
+                  - cell "dev@localhost" [ref=f2e647]
+                  - cell "mcp.tool_error" [ref=f2e649]
+                  - cell "—" [ref=f2e650]
+                  - cell "—" [ref=f2e651]
+                  - 'cell "{\"tool\":\"curio_create\",\"client\":\"pi\",\"error\":\"internal_error\"}" [ref=f2e652]'
+                - row [ref=f2e653] [cursor=pointer]:
+                  - cell [ref=f2e654]:
+                    - button "Toggle details for audit entry 470" [ref=f2e655]: "470"
+                  - cell "12/3/2026, 10:07:12 PM" [ref=f2e656]
+                  - cell "dev@localhost" [ref=f2e657]
+                  - cell "mcp.tool_error" [ref=f2e659]
+                  - cell "—" [ref=f2e660]
+                  - cell "—" [ref=f2e661]
+                  - 'cell "{\"tool\":\"curio_create\",\"client\":\"pi\",\"error\":\"bundle_invalid\"}" [ref=f2e662]'
+                - row [ref=f2e663] [cursor=pointer]:
+                  - cell [ref=f2e664]:
+                    - button "Toggle details for audit entry 469" [ref=f2e665]: "469"
+                  - cell "12/3/2026, 10:07:12 PM" [ref=f2e666]
+                  - cell "dev@localhost" [ref=f2e667]
+                  - cell "mcp.tool_error" [ref=f2e669]
+                  - cell "—" [ref=f2e670]
+                  - cell "—" [ref=f2e671]
+                  - 'cell "{\"tool\":\"curio_create\",\"client\":\"pi\",\"error\":\"invalid_request\"}" [ref=f2e672]'
+                - row [ref=f2e673] [cursor=pointer]:
+                  - cell [ref=f2e674]:
+                    - button "Toggle details for audit entry 468" [ref=f2e675]: "468"
+                  - cell "12/3/2026, 10:07:12 PM" [ref=f2e676]
+                  - cell "dev@localhost" [ref=f2e677]
+                  - cell "artifact.created" [ref=f2e679]
+                  - cell "—" [ref=f2e680]
+                  - cell "—" [ref=f2e681]
+                  - 'cell "{\"slug\":\"rapid-river-db7f67\",\"type\":\"image/svg+xml\",\"bytes\":11,\"capabilities\":[]" [ref=f2e682]'
+                - row [ref=f2e683] [cursor=pointer]:
+                  - cell [ref=f2e684]:
+                    - button "Toggle details for audit entry 467" [ref=f2e685]: "467"
+                  - cell "12/3/2026, 10:07:12 PM" [ref=f2e686]
+                  - cell "dev@localhost" [ref=f2e687]
+                  - cell "artifact.created" [ref=f2e689]
+                  - cell "—" [ref=f2e690]
+                  - cell "—" [ref=f2e691]
+                  - 'cell "{\"slug\":\"silent-quartz-a78aba\",\"type\":\"text/csv\",\"bytes\":24,\"capabilities\":[],\"c" [ref=f2e692]'
+                - row [ref=f2e693] [cursor=pointer]:
+                  - cell [ref=f2e694]:
+                    - button "Toggle details for audit entry 466" [ref=f2e695]: "466"
+                  - cell "12/3/2026, 10:07:12 PM" [ref=f2e696]
+                  - cell "dev@localhost" [ref=f2e697]
+                  - cell "artifact.created" [ref=f2e699]
+                  - cell "—" [ref=f2e700]
+                  - cell "—" [ref=f2e701]
+                  - 'cell "{\"slug\":\"swift-ember-87d631\",\"type\":\"application/vnd.curio.mermaid\",\"bytes\":42,\"" [ref=f2e702]'
+                - row [ref=f2e703] [cursor=pointer]:
+                  - cell [ref=f2e704]:
+                    - button "Toggle details for audit entry 465" [ref=f2e705]: "465"
+                  - cell "12/3/2026, 10:06:51 PM" [ref=f2e706]
+                  - cell "dev@localhost" [ref=f2e707]
+                  - cell "mcp.tool_error" [ref=f2e709]
+                  - cell "—" [ref=f2e710]
+                  - cell "—" [ref=f2e711]
+                  - 'cell "{\"tool\":\"curio_create\",\"client\":\"pi\",\"error\":\"board_invalid\"}" [ref=f2e712]'
+                - row [ref=f2e713] [cursor=pointer]:
+                  - cell [ref=f2e714]:
+                    - button "Toggle details for audit entry 464" [ref=f2e715]: "464"
+                  - cell "12/3/2026, 10:06:51 PM" [ref=f2e716]
+                  - cell "dev@localhost" [ref=f2e717]
+                  - cell "mcp.tool_error" [ref=f2e719]
+                  - cell "—" [ref=f2e720]
+                  - cell "—" [ref=f2e721]
+                  - 'cell "{\"tool\":\"curio_create\",\"client\":\"pi\",\"error\":\"bundle_invalid\"}" [ref=f2e722]'
+                - row [ref=f2e723] [cursor=pointer]:
+                  - cell [ref=f2e724]:
+                    - button "Toggle details for audit entry 463" [ref=f2e725]: "463"
+                  - cell "12/3/2026, 10:06:51 PM" [ref=f2e726]
+                  - cell "dev@localhost" [ref=f2e727]
+                  - cell "mcp.tool_error" [ref=f2e729]
+                  - cell "—" [ref=f2e730]
+                  - cell "—" [ref=f2e731]
+                  - 'cell "{\"tool\":\"curio_create\",\"client\":\"pi\",\"error\":\"board_invalid\"}" [ref=f2e732]'
+                - row [ref=f2e733] [cursor=pointer]:
+                  - cell [ref=f2e734]:
+                    - button "Toggle details for audit entry 462" [ref=f2e735]: "462"
+                  - cell "12/3/2026, 10:06:51 PM" [ref=f2e736]
+                  - cell "dev@localhost" [ref=f2e737]
+                  - cell "mcp.tool_error" [ref=f2e739]
+                  - cell "—" [ref=f2e740]
+                  - cell "—" [ref=f2e741]
+                  - 'cell "{\"tool\":\"curio_create\",\"client\":\"pi\",\"error\":\"board_invalid\"}" [ref=f2e742]'
+                - row [ref=f2e743] [cursor=pointer]:
+                  - cell [ref=f2e744]:
+                    - button "Toggle details for audit entry 461" [ref=f2e745]: "461"
+                  - cell "12/3/2026, 10:06:51 PM" [ref=f2e746]
+                  - cell "dev@localhost" [ref=f2e747]
+                  - cell "mcp.tool_error" [ref=f2e749]
+                  - cell "—" [ref=f2e750]
+                  - cell "—" [ref=f2e751]
+                  - 'cell "{\"tool\":\"curio_create\",\"client\":\"pi\",\"error\":\"excalidraw_invalid\"}" [ref=f2e752]'
+                - row [ref=f2e753] [cursor=pointer]:
+                  - cell [ref=f2e754]:
+                    - button "Toggle details for audit entry 460" [ref=f2e755]: "460"
+                  - cell "12/3/2026, 10:06:51 PM" [ref=f2e756]
+                  - cell "dev@localhost" [ref=f2e757]
+                  - cell "mcp.tool_error" [ref=f2e759]
+                  - cell "—" [ref=f2e760]
+                  - cell "—" [ref=f2e761]
+                  - 'cell "{\"tool\":\"curio_create\",\"client\":\"pi\",\"error\":\"invalid_request\"}" [ref=f2e762]'
+                - row [ref=f2e763] [cursor=pointer]:
+                  - cell [ref=f2e764]:
+                    - button "Toggle details for audit entry 459" [ref=f2e765]: "459"
+                  - cell "12/3/2026, 10:06:51 PM" [ref=f2e766]
+                  - cell "dev@localhost" [ref=f2e767]
+                  - cell "mcp.tool_error" [ref=f2e769]
+                  - cell "—" [ref=f2e770]
+                  - cell "—" [ref=f2e771]
+                  - 'cell "{\"tool\":\"curio_create\",\"client\":\"pi\",\"error\":\"bundle_invalid\"}" [ref=f2e772]'
+                - row [ref=f2e773] [cursor=pointer]:
+                  - cell [ref=f2e774]:
+                    - button "Toggle details for audit entry 458" [ref=f2e775]: "458"
+                  - cell "12/3/2026, 10:06:51 PM" [ref=f2e776]
+                  - cell "dev@localhost" [ref=f2e777]
+                  - cell "mcp.tool_error" [ref=f2e779]
+                  - cell "—" [ref=f2e780]
+                  - cell "—" [ref=f2e781]
+                  - 'cell "{\"tool\":\"curio_create\",\"client\":\"pi\",\"error\":\"secret_detected\"}" [ref=f2e782]'
+                - row [ref=f2e783] [cursor=pointer]:
+                  - cell [ref=f2e784]:
+                    - button "Toggle details for audit entry 457" [ref=f2e785]: "457"
+                  - cell "12/3/2026, 10:06:51 PM" [ref=f2e786]
+                  - cell "dev@localhost" [ref=f2e787]
+                  - cell "secret.blocked" [ref=f2e789]
+                  - cell "—" [ref=f2e790]
+                  - cell "—" [ref=f2e791]
+                  - 'cell "{\"mode\":\"block\",\"count\":1,\"findings\":[{\"rule\":\"aws_access_key_id\",\"file\":null,\"l" [ref=f2e792]'
+                - row [ref=f2e793] [cursor=pointer]:
+                  - cell [ref=f2e794]:
+                    - button "Toggle details for audit entry 456" [ref=f2e795]: "456"
+                  - cell "12/3/2026, 10:06:51 PM" [ref=f2e796]
+                  - cell "dev@localhost" [ref=f2e797]
+                  - cell "mcp.tool_error" [ref=f2e799]
+                  - cell "—" [ref=f2e800]
+                  - cell "—" [ref=f2e801]
+                  - 'cell "{\"tool\":\"curio_create\",\"client\":\"pi\",\"error\":\"invalid_request\"}" [ref=f2e802]'
+                - row [ref=f2e803] [cursor=pointer]:
+                  - cell [ref=f2e804]:
+                    - button "Toggle details for audit entry 455" [ref=f2e805]: "455"
+                  - cell "12/3/2026, 10:06:37 PM" [ref=f2e806]
+                  - cell "dev@localhost" [ref=f2e807]
+                  - cell "proposal.created" [ref=f2e809]
+                  - cell "—" [ref=f2e810]
+                  - cell "—" [ref=f2e811]
+                  - 'cell "{\"slug\":\"warm-ember-26cfba\",\"proposal_id\":\"79f10050-f143-4c75-9c3e-24f73e781bed\"" [ref=f2e812]'
+                - row [ref=f2e813] [cursor=pointer]:
+                  - cell [ref=f2e814]:
+                    - button "Toggle details for audit entry 454" [ref=f2e815]: "454"
+                  - cell "12/3/2026, 10:06:36 PM" [ref=f2e816]
+                  - cell "dev@localhost" [ref=f2e817]
+                  - cell "artifact.forked" [ref=f2e819]
+                  - cell "—" [ref=f2e820]
+                  - cell "—" [ref=f2e821]
+                  - 'cell "{\"slug\":\"gentle-glacier-791370\",\"from_slug\":\"warm-ember-26cfba\",\"from_artifact_i" [ref=f2e822]'
+                - row [ref=f2e823] [cursor=pointer]:
+                  - cell [ref=f2e824]:
+                    - button "Toggle details for audit entry 453" [ref=f2e825]: "453"
+                  - cell "12/3/2026, 10:06:36 PM" [ref=f2e826]
+                  - cell "dev@localhost" [ref=f2e827]
+                  - cell "confirmation.requested" [ref=f2e829]
+                  - cell "—" [ref=f2e830]
+                  - cell "—" [ref=f2e831]
+                  - 'cell "{\"kind\":\"share\",\"code\":\"QC7-MHP\",\"summary\":\"Share \\\"Probe: plain\\\" with nobody@e" [ref=f2e832]'
+                - row [ref=f2e833] [cursor=pointer]:
+                  - cell [ref=f2e834]:
+                    - button "Toggle details for audit entry 452" [ref=f2e835]: "452"
+                  - cell "12/3/2026, 10:06:24 PM" [ref=f2e836]
+                  - cell "dev@localhost" [ref=f2e837]
+                  - cell "mcp.tool_error" [ref=f2e839]
+                  - cell "—" [ref=f2e840]
+                  - cell "—" [ref=f2e841]
+                  - 'cell "{\"tool\":\"curio_storage_read\",\"client\":\"pi\",\"error\":\"capability_blocked\"}" [ref=f2e842]'
+                - row [ref=f2e843] [cursor=pointer]:
+                  - cell [ref=f2e844]:
+                    - button "Toggle details for audit entry 451" [ref=f2e845]: "451"
+                  - cell "12/3/2026, 10:03:48 PM" [ref=f2e846]
+                  - cell "dev@localhost" [ref=f2e847]
+                  - cell "artifact.patched" [ref=f2e849]
+                  - cell "—" [ref=f2e850]
+                  - cell "—" [ref=f2e851]
+                  - 'cell "{\"slug\":\"polar-forest-649c54\",\"version\":3,\"parent_version\":2,\"applied_hunks\":1,\"" [ref=f2e852]'
+                - row [ref=f2e853] [cursor=pointer]:
+                  - cell [ref=f2e854]:
+                    - button "Toggle details for audit entry 450" [ref=f2e855]: "450"
+                  - cell "12/3/2026, 10:02:45 PM" [ref=f2e856]
+                  - cell "dev@localhost" [ref=f2e857]
+                  - cell "mcp.tool_error" [ref=f2e859]
+                  - cell "—" [ref=f2e860]
+                  - cell "—" [ref=f2e861]
+                  - 'cell "{\"tool\":\"curio_patch\",\"client\":\"pi\",\"error\":\"board_invalid\"}" [ref=f2e862]'
+                - row [ref=f2e863] [cursor=pointer]:
+                  - cell [ref=f2e864]:
+                    - button "Toggle details for audit entry 449" [ref=f2e865]: "449"
+                  - cell "12/3/2026, 10:02:36 PM" [ref=f2e866]
+                  - cell "dev@localhost" [ref=f2e867]
+                  - cell "artifact.exported" [ref=f2e869]
+                  - cell "—" [ref=f2e870]
+                  - cell "—" [ref=f2e871]
+                  - 'cell "{\"slug\":\"warm-cedar-96b9d9\",\"format\":\"pdf\",\"version\":4,\"bytes\":13967,\"public_lin" [ref=f2e872]'
+                - row [ref=f2e873] [cursor=pointer]:
+                  - cell [ref=f2e874]:
+                    - button "Toggle details for audit entry 448" [ref=f2e875]: "448"
+                  - cell "12/3/2026, 9:59:55 PM" [ref=f2e876]
+                  - cell "dev@localhost" [ref=f2e877]
+                  - cell "artifact.exported" [ref=f2e879]
+                  - cell "—" [ref=f2e880]
+                  - cell "—" [ref=f2e881]
+                  - 'cell "{\"slug\":\"warm-cedar-96b9d9\",\"format\":\"xlsx\",\"version\":4,\"bytes\":6607,\"public_lin" [ref=f2e882]'
+                - row [ref=f2e883] [cursor=pointer]:
+                  - cell [ref=f2e884]:
+                    - button "Toggle details for audit entry 447" [ref=f2e885]: "447"
+                  - cell "12/3/2026, 9:59:41 PM" [ref=f2e886]
+                  - cell "dev@localhost" [ref=f2e887]
+                  - cell "artifact.exported" [ref=f2e889]
+                  - cell "—" [ref=f2e890]
+                  - cell "—" [ref=f2e891]
+                  - 'cell "{\"slug\":\"warm-cedar-96b9d9\",\"format\":\"xlsx\",\"version\":4,\"bytes\":6607,\"public_lin" [ref=f2e892]'
+                - row [ref=f2e893] [cursor=pointer]:
+                  - cell [ref=f2e894]:
+                    - button "Toggle details for audit entry 446" [ref=f2e895]: "446"
+                  - cell "12/3/2026, 9:59:31 PM" [ref=f2e896]
+                  - cell "dev@localhost" [ref=f2e897]
+                  - cell "artifact.exported" [ref=f2e899]
+                  - cell "—" [ref=f2e900]
+                  - cell "—" [ref=f2e901]
+                  - 'cell "{\"slug\":\"warm-ember-26cfba\",\"format\":\"pptx\",\"version\":5,\"bytes\":47109,\"public_li" [ref=f2e902]'
+                - row [ref=f2e903] [cursor=pointer]:
+                  - cell [ref=f2e904]:
+                    - button "Toggle details for audit entry 445" [ref=f2e905]: "445"
+                  - cell "12/3/2026, 9:59:18 PM" [ref=f2e906]
+                  - cell "dev@localhost" [ref=f2e907]
+                  - cell "artifact.exported" [ref=f2e909]
+                  - cell "—" [ref=f2e910]
+                  - cell "—" [ref=f2e911]
+                  - 'cell "{\"slug\":\"warm-ember-26cfba\",\"format\":\"pptx\",\"version\":5,\"bytes\":47109,\"public_li" [ref=f2e912]'
+                - row [ref=f2e913] [cursor=pointer]:
+                  - cell [ref=f2e914]:
+                    - button "Toggle details for audit entry 444" [ref=f2e915]: "444"
+                  - cell "12/3/2026, 9:59:09 PM" [ref=f2e916]
+                  - cell "dev@localhost" [ref=f2e917]
+                  - cell "artifact.exported" [ref=f2e919]
+                  - cell "—" [ref=f2e920]
+                  - cell "—" [ref=f2e921]
+                  - 'cell "{\"slug\":\"warm-cedar-96b9d9\",\"format\":\"xlsx\",\"version\":4,\"bytes\":6607,\"public_lin" [ref=f2e922]'
+                - row [ref=f2e923] [cursor=pointer]:
+                  - cell [ref=f2e924]:
+                    - button "Toggle details for audit entry 443" [ref=f2e925]: "443"
+                  - cell "12/3/2026, 9:59:09 PM" [ref=f2e926]
+                  - cell "dev@localhost" [ref=f2e927]
+                  - cell "artifact.exported" [ref=f2e929]
+                  - cell "—" [ref=f2e930]
+                  - cell "—" [ref=f2e931]
+                  - 'cell "{\"slug\":\"vivid-orbit-5bf964\",\"format\":\"pdf\",\"version\":2,\"bytes\":14705,\"public_li" [ref=f2e932]'
+                - row [ref=f2e933] [cursor=pointer]:
+                  - cell [ref=f2e934]:
+                    - button "Toggle details for audit entry 442" [ref=f2e935]: "442"
+                  - cell "12/3/2026, 9:59:09 PM" [ref=f2e936]
+                  - cell "dev@localhost" [ref=f2e937]
+                  - cell "mcp.tool_error" [ref=f2e939]
+                  - cell "—" [ref=f2e940]
+                  - cell "—" [ref=f2e941]
+                  - 'cell "{\"tool\":\"curio_export\",\"client\":\"pi\",\"error\":\"internal_error\"}" [ref=f2e942]'
+                - row [ref=f2e943] [cursor=pointer]:
+                  - cell [ref=f2e944]:
+                    - button "Toggle details for audit entry 441" [ref=f2e945]: "441"
+                  - cell "12/3/2026, 9:59:08 PM" [ref=f2e946]
+                  - cell "dev@localhost" [ref=f2e947]
+                  - cell "artifact.exported" [ref=f2e949]
+                  - cell "—" [ref=f2e950]
+                  - cell "—" [ref=f2e951]
+                  - 'cell "{\"slug\":\"amber-island-a06640\",\"format\":\"png\",\"version\":2,\"bytes\":1168,\"public_li" [ref=f2e952]'
+                - row [ref=f2e953] [cursor=pointer]:
+                  - cell [ref=f2e954]:
+                    - button "Toggle details for audit entry 440" [ref=f2e955]: "440"
+                  - cell "12/3/2026, 9:59:08 PM" [ref=f2e956]
+                  - cell "dev@localhost" [ref=f2e957]
+                  - cell "artifact.exported" [ref=f2e959]
+                  - cell "—" [ref=f2e960]
+                  - cell "—" [ref=f2e961]
+                  - 'cell "{\"slug\":\"warm-ember-26cfba\",\"format\":\"pptx\",\"version\":5,\"bytes\":47109,\"public_li" [ref=f2e962]'
+                - row [ref=f2e963] [cursor=pointer]:
+                  - cell [ref=f2e964]:
+                    - button "Toggle details for audit entry 439" [ref=f2e965]: "439"
+                  - cell "12/3/2026, 9:59:08 PM" [ref=f2e966]
+                  - cell "dev@localhost" [ref=f2e967]
+                  - cell "artifact.exported" [ref=f2e969]
+                  - cell "—" [ref=f2e970]
+                  - cell "—" [ref=f2e971]
+                  - 'cell "{\"slug\":\"faint-willow-1791f7\",\"format\":\"png\",\"version\":2,\"bytes\":470,\"public_lin" [ref=f2e972]'
+                - row [ref=f2e973] [cursor=pointer]:
+                  - cell [ref=f2e974]:
+                    - button "Toggle details for audit entry 438" [ref=f2e975]: "438"
+                  - cell "12/3/2026, 9:59:08 PM" [ref=f2e976]
+                  - cell "dev@localhost" [ref=f2e977]
+                  - cell "mcp.tool_error" [ref=f2e979]
+                  - cell "—" [ref=f2e980]
+                  - cell "—" [ref=f2e981]
+                  - 'cell "{\"tool\":\"curio_export\",\"client\":\"pi\",\"error\":\"internal_error\"}" [ref=f2e982]'
+                - row [ref=f2e983] [cursor=pointer]:
+                  - cell [ref=f2e984]:
+                    - button "Toggle details for audit entry 437" [ref=f2e985]: "437"
+                  - cell "12/3/2026, 9:58:58 PM" [ref=f2e986]
+                  - cell "dev@localhost" [ref=f2e987]
+                  - cell "mcp.tool_error" [ref=f2e989]
+                  - cell "—" [ref=f2e990]
+                  - cell "—" [ref=f2e991]
+                  - 'cell "{\"tool\":\"curio_patch\",\"client\":\"pi\",\"error\":\"version_conflict\"}" [ref=f2e992]'
+                - row [ref=f2e993] [cursor=pointer]:
+                  - cell [ref=f2e994]:
+                    - button "Toggle details for audit entry 436" [ref=f2e995]: "436"
+                  - cell "12/3/2026, 9:58:58 PM" [ref=f2e996]
+                  - cell "dev@localhost" [ref=f2e997]
+                  - cell "mcp.tool_error" [ref=f2e999]
+                  - cell "—" [ref=f2e1000]
+                  - cell "—" [ref=f2e1001]
+                  - 'cell "{\"tool\":\"curio_comment_add\",\"client\":\"pi\",\"error\":\"internal_error\"}" [ref=f2e1002]'
+                - row [ref=f2e1003] [cursor=pointer]:
+                  - cell [ref=f2e1004]:
+                    - button "Toggle details for audit entry 435" [ref=f2e1005]: "435"
+                  - cell "12/3/2026, 9:58:58 PM" [ref=f2e1006]
+                  - cell "dev@localhost" [ref=f2e1007]
+                  - cell "comment.created" [ref=f2e1009]
+                  - cell "—" [ref=f2e1010]
+                  - cell "—" [ref=f2e1011]
+                  - 'cell "{\"slug\":\"clever-valley-548f45\",\"version\":2,\"reply\":false,\"anchor_kind\":\"board_ca" [ref=f2e1012]'
+                - row [ref=f2e1013] [cursor=pointer]:
+                  - cell [ref=f2e1014]:
+                    - button "Toggle details for audit entry 434" [ref=f2e1015]: "434"
+                  - cell "12/3/2026, 9:58:43 PM" [ref=f2e1016]
+                  - cell "dev@localhost" [ref=f2e1017]
+                  - cell "artifact.updated" [ref=f2e1019]
+                  - cell "—" [ref=f2e1020]
+                  - cell "—" [ref=f2e1021]
+                  - 'cell "{\"slug\":\"warm-cedar-96b9d9\",\"version\":4,\"bytes\":91,\"parent_version\":null,\"client" [ref=f2e1022]'
+                - row [ref=f2e1023] [cursor=pointer]:
+                  - cell [ref=f2e1024]:
+                    - button "Toggle details for audit entry 433" [ref=f2e1025]: "433"
+                  - cell "12/3/2026, 9:58:43 PM" [ref=f2e1026]
+                  - cell "dev@localhost" [ref=f2e1027]
+                  - cell "artifact.updated" [ref=f2e1029]
+                  - cell "—" [ref=f2e1030]
+                  - cell "—" [ref=f2e1031]
+                  - 'cell "{\"slug\":\"warm-cedar-96b9d9\",\"version\":3,\"bytes\":91,\"parent_version\":2,\"client\":\"" [ref=f2e1032]'
+                - row [ref=f2e1033] [cursor=pointer]:
+                  - cell [ref=f2e1034]:
+                    - button "Toggle details for audit entry 432" [ref=f2e1035]: "432"
+                  - cell "12/3/2026, 9:58:42 PM" [ref=f2e1036]
+                  - cell "dev@localhost" [ref=f2e1037]
+                  - cell "mcp.tool_error" [ref=f2e1039]
+                  - cell "—" [ref=f2e1040]
+                  - cell "—" [ref=f2e1041]
+                  - 'cell "{\"tool\":\"curio_restore\",\"client\":\"pi\",\"error\":\"version_limit_reached\"}" [ref=f2e1042]'
+                - row [ref=f2e1043] [cursor=pointer]:
+                  - cell [ref=f2e1044]:
+                    - button "Toggle details for audit entry 431" [ref=f2e1045]: "431"
+                  - cell "12/3/2026, 9:58:35 PM" [ref=f2e1046]
+                  - cell "dev@localhost" [ref=f2e1047]
+                  - cell "mcp.tool_error" [ref=f2e1049]
+                  - cell "—" [ref=f2e1050]
+                  - cell "—" [ref=f2e1051]
+                  - 'cell "{\"tool\":\"curio_update\",\"client\":\"pi\",\"error\":\"version_limit_reached\"}" [ref=f2e1052]'
+                - row [ref=f2e1053] [cursor=pointer]:
+                  - cell [ref=f2e1054]:
+                    - button "Toggle details for audit entry 430" [ref=f2e1055]: "430"
+                  - cell "12/3/2026, 9:58:35 PM" [ref=f2e1056]
+                  - cell "dev@localhost" [ref=f2e1057]
+                  - cell "artifact.updated" [ref=f2e1059]
+                  - cell "—" [ref=f2e1060]
+                  - cell "—" [ref=f2e1061]
+                  - 'cell "{\"slug\":\"sunny-meadow-983b74\",\"version\":5,\"bytes\":49,\"parent_version\":4,\"client\"" [ref=f2e1062]'
+                - row [ref=f2e1063] [cursor=pointer]:
+                  - cell [ref=f2e1064]:
+                    - button "Toggle details for audit entry 429" [ref=f2e1065]: "429"
+                  - cell "12/3/2026, 9:58:35 PM" [ref=f2e1066]
+                  - cell "dev@localhost" [ref=f2e1067]
+                  - cell "artifact.updated" [ref=f2e1069]
+                  - cell "—" [ref=f2e1070]
+                  - cell "—" [ref=f2e1071]
+                  - 'cell "{\"slug\":\"sunny-meadow-983b74\",\"version\":4,\"bytes\":49,\"parent_version\":3,\"client\"" [ref=f2e1072]'
+                - row [ref=f2e1073] [cursor=pointer]:
+                  - cell [ref=f2e1074]:
+                    - button "Toggle details for audit entry 428" [ref=f2e1075]: "428"
+                  - cell "12/3/2026, 9:58:34 PM" [ref=f2e1076]
+                  - cell "dev@localhost" [ref=f2e1077]
+                  - cell "artifact.updated" [ref=f2e1079]
+                  - cell "—" [ref=f2e1080]
+                  - cell "—" [ref=f2e1081]
+                  - 'cell "{\"slug\":\"sunny-meadow-983b74\",\"version\":3,\"bytes\":49,\"parent_version\":2,\"client\"" [ref=f2e1082]'
+                - row [ref=f2e1083] [cursor=pointer]:
+                  - cell [ref=f2e1084]:
+                    - button "Toggle details for audit entry 427" [ref=f2e1085]: "427"
+                  - cell "12/3/2026, 9:56:30 PM" [ref=f2e1086]
+                  - cell "dev@localhost" [ref=f2e1087]
+                  - cell "oauth.token_refreshed" [ref=f2e1089]
+                  - cell "—" [ref=f2e1090]
+                  - cell "—" [ref=f2e1091]
+                  - 'cell "{\"client_id\":\"00509d02-782a-47d4-8d40-cec874cbf2e1\",\"family_id\":\"c4b53b38-7243-4" [ref=f2e1092]'
+                - row [ref=f2e1093] [cursor=pointer]:
+                  - cell [ref=f2e1094]:
+                    - button "Toggle details for audit entry 426" [ref=f2e1095]: "426"
+                  - cell "12/3/2026, 9:51:32 PM" [ref=f2e1096]
+                  - cell "dev@localhost" [ref=f2e1097]
+                  - cell "artifact.updated" [ref=f2e1099]
+                  - cell "—" [ref=f2e1100]
+                  - cell "—" [ref=f2e1101]
+                  - 'cell "{\"slug\":\"polar-forest-649c54\",\"version\":2,\"bytes\":18238,\"parent_version\":1,\"clie" [ref=f2e1102]'
+                - row [ref=f2e1103] [cursor=pointer]:
+                  - cell [ref=f2e1104]:
+                    - button "Toggle details for audit entry 425" [ref=f2e1105]: "425"
+                  - cell "12/3/2026, 9:50:20 PM" [ref=f2e1106]
+                  - cell "dev@localhost" [ref=f2e1107]
+                  - cell "comment.created" [ref=f2e1109]
+                  - cell "—" [ref=f2e1110]
+                  - cell "—" [ref=f2e1111]
+                  - 'cell "{\"slug\":\"amber-island-a06640\",\"version\":2,\"reply\":false,\"anchor_kind\":\"excalidra" [ref=f2e1112]'
+                - row [ref=f2e1113] [cursor=pointer]:
+                  - cell [ref=f2e1114]:
+                    - button "Toggle details for audit entry 424" [ref=f2e1115]: "424"
+                  - cell "12/3/2026, 9:50:19 PM" [ref=f2e1116]
+                  - cell "dev@localhost" [ref=f2e1117]
+                  - cell "comment.created" [ref=f2e1119]
+                  - cell "—" [ref=f2e1120]
+                  - cell "—" [ref=f2e1121]
+                  - 'cell "{\"slug\":\"clever-valley-548f45\",\"version\":2,\"reply\":false,\"anchor_kind\":\"csv_cell" [ref=f2e1122]'
+                - row [ref=f2e1123] [cursor=pointer]:
+                  - cell [ref=f2e1124]:
+                    - button "Toggle details for audit entry 423" [ref=f2e1125]: "423"
+                  - cell "12/3/2026, 9:50:19 PM" [ref=f2e1126]
+                  - cell "dev@localhost" [ref=f2e1127]
+                  - cell "comment.created" [ref=f2e1129]
+                  - cell "—" [ref=f2e1130]
+                  - cell "—" [ref=f2e1131]
+                  - 'cell "{\"slug\":\"sunny-beacon-bde97d\",\"version\":2,\"reply\":false,\"anchor_kind\":\"code_line" [ref=f2e1132]'
+                - row [ref=f2e1133] [cursor=pointer]:
+                  - cell [ref=f2e1134]:
+                    - button "Toggle details for audit entry 422" [ref=f2e1135]: "422"
+                  - cell "12/3/2026, 9:50:19 PM" [ref=f2e1136]
+                  - cell "dev@localhost" [ref=f2e1137]
+                  - cell "comment.created" [ref=f2e1139]
+                  - cell "—" [ref=f2e1140]
+                  - cell "—" [ref=f2e1141]
+                  - 'cell "{\"slug\":\"amber-ember-70e180\",\"version\":6,\"reply\":true,\"anchor_kind\":\"board_card\"" [ref=f2e1142]'
+                - row [ref=f2e1143] [cursor=pointer]:
+                  - cell [ref=f2e1144]:
+                    - button "Toggle details for audit entry 421" [ref=f2e1145]: "421"
+                  - cell "12/3/2026, 9:50:19 PM" [ref=f2e1146]
+                  - cell "dev@localhost" [ref=f2e1147]
+                  - cell "comment.created" [ref=f2e1149]
+                  - cell "—" [ref=f2e1150]
+                  - cell "—" [ref=f2e1151]
+                  - 'cell "{\"slug\":\"amber-ember-70e180\",\"version\":6,\"reply\":false,\"anchor_kind\":\"board_card" [ref=f2e1152]'
+                - row [ref=f2e1153] [cursor=pointer]:
+                  - cell [ref=f2e1154]:
+                    - button "Toggle details for audit entry 420" [ref=f2e1155]: "420"
+                  - cell "12/3/2026, 9:48:04 PM" [ref=f2e1156]
+                  - cell "dev@localhost" [ref=f2e1157]
+                  - cell "artifact.forked" [ref=f2e1159]
+                  - cell "—" [ref=f2e1160]
+                  - cell "—" [ref=f2e1161]
+                  - 'cell "{\"slug\":\"eager-harbor-2d8d55\",\"from_slug\":\"warm-ember-26cfba\",\"from_artifact_id\"" [ref=f2e1162]'
+                - row [ref=f2e1163] [cursor=pointer]:
+                  - cell [ref=f2e1164]:
+                    - button "Toggle details for audit entry 419" [ref=f2e1165]: "419"
+                  - cell "12/3/2026, 9:48:04 PM" [ref=f2e1166]
+                  - cell "dev@localhost" [ref=f2e1167]
+                  - cell "mcp.tool_error" [ref=f2e1169]
+                  - cell "—" [ref=f2e1170]
+                  - cell "—" [ref=f2e1171]
+                  - 'cell "{\"tool\":\"curio_restore\",\"client\":\"pi\",\"error\":\"version_limit_reached\"}" [ref=f2e1172]'
+                - row [ref=f2e1173] [cursor=pointer]:
+                  - cell [ref=f2e1174]:
+                    - button "Toggle details for audit entry 418" [ref=f2e1175]: "418"
+                  - cell "12/3/2026, 9:48:04 PM" [ref=f2e1176]
+                  - cell "dev@localhost" [ref=f2e1177]
+                  - cell "mcp.tool_error" [ref=f2e1179]
+                  - cell "—" [ref=f2e1180]
+                  - cell "—" [ref=f2e1181]
+                  - 'cell "{\"tool\":\"curio_restore\",\"client\":\"pi\",\"error\":\"version_limit_reached\"}" [ref=f2e1182]'
+                - row [ref=f2e1183] [cursor=pointer]:
+                  - cell [ref=f2e1184]:
+                    - button "Toggle details for audit entry 417" [ref=f2e1185]: "417"
+                  - cell "12/3/2026, 9:48:04 PM" [ref=f2e1186]
+                  - cell "dev@localhost" [ref=f2e1187]
+                  - cell "mcp.tool_error" [ref=f2e1189]
+                  - cell "—" [ref=f2e1190]
+                  - cell "—" [ref=f2e1191]
+                  - 'cell "{\"tool\":\"curio_update\",\"client\":\"pi\",\"error\":\"version_conflict\"}" [ref=f2e1192]'
+                - row [ref=f2e1193] [cursor=pointer]:
+                  - cell [ref=f2e1194]:
+                    - button "Toggle details for audit entry 416" [ref=f2e1195]: "416"
+                  - cell "12/3/2026, 9:48:03 PM" [ref=f2e1196]
+                  - cell "dev@localhost" [ref=f2e1197]
+                  - cell "mcp.tool_error" [ref=f2e1199]
+                  - cell "—" [ref=f2e1200]
+                  - cell "—" [ref=f2e1201]
+                  - 'cell "{\"tool\":\"curio_update\",\"client\":\"pi\",\"error\":\"version_conflict\"}" [ref=f2e1202]'
+                - row [ref=f2e1203] [cursor=pointer]:
+                  - cell [ref=f2e1204]:
+                    - button "Toggle details for audit entry 415" [ref=f2e1205]: "415"
+                  - cell "12/3/2026, 9:48:03 PM" [ref=f2e1206]
+                  - cell "dev@localhost" [ref=f2e1207]
+                  - cell "mcp.tool_error" [ref=f2e1209]
+                  - cell "—" [ref=f2e1210]
+                  - cell "—" [ref=f2e1211]
+                  - 'cell "{\"tool\":\"curio_update\",\"client\":\"pi\",\"error\":\"version_limit_reached\"}" [ref=f2e1212]'
+                - row [ref=f2e1213] [cursor=pointer]:
+                  - cell [ref=f2e1214]:
+                    - button "Toggle details for audit entry 414" [ref=f2e1215]: "414"
+                  - cell "12/3/2026, 9:48:03 PM" [ref=f2e1216]
+                  - cell "dev@localhost" [ref=f2e1217]
+                  - cell "artifact.updated" [ref=f2e1219]
+                  - cell "—" [ref=f2e1220]
+                  - cell "—" [ref=f2e1221]
+                  - 'cell "{\"slug\":\"warm-ember-26cfba\",\"version\":5,\"bytes\":101,\"parent_version\":4,\"client\":" [ref=f2e1222]'
+                - row [ref=f2e1223] [cursor=pointer]:
+                  - cell [ref=f2e1224]:
+                    - button "Toggle details for audit entry 413" [ref=f2e1225]: "413"
+                  - cell "12/3/2026, 9:48:03 PM" [ref=f2e1226]
+                  - cell "dev@localhost" [ref=f2e1227]
+                  - cell "mcp.tool_error" [ref=f2e1229]
+                  - cell "—" [ref=f2e1230]
+                  - cell "—" [ref=f2e1231]
+                  - 'cell "{\"tool\":\"curio_update\",\"client\":\"pi\",\"error\":\"version_conflict\"}" [ref=f2e1232]'
+                - row [ref=f2e1233] [cursor=pointer]:
+                  - cell [ref=f2e1234]:
+                    - button "Toggle details for audit entry 412" [ref=f2e1235]: "412"
+                  - cell "12/3/2026, 9:48:03 PM" [ref=f2e1236]
+                  - cell "dev@localhost" [ref=f2e1237]
+                  - cell "artifact.updated" [ref=f2e1239]
+                  - cell "—" [ref=f2e1240]
+                  - cell "—" [ref=f2e1241]
+                  - 'cell "{\"slug\":\"warm-ember-26cfba\",\"version\":4,\"bytes\":92,\"parent_version\":3,\"client\":\"" [ref=f2e1242]'
+                - row [ref=f2e1243] [cursor=pointer]:
+                  - cell [ref=f2e1244]:
+                    - button "Toggle details for audit entry 411" [ref=f2e1245]: "411"
+                  - cell "12/3/2026, 9:48:02 PM" [ref=f2e1246]
+                  - cell "dev@localhost" [ref=f2e1247]
+                  - cell "artifact.updated" [ref=f2e1249]
+                  - cell "—" [ref=f2e1250]
+                  - cell "—" [ref=f2e1251]
+                  - 'cell "{\"slug\":\"warm-ember-26cfba\",\"version\":3,\"bytes\":92,\"parent_version\":2,\"client\":\"" [ref=f2e1252]'
+                - row [ref=f2e1253] [cursor=pointer]:
+                  - cell [ref=f2e1254]:
+                    - button "Toggle details for audit entry 410" [ref=f2e1255]: "410"
+                  - cell "12/3/2026, 9:48:02 PM" [ref=f2e1256]
+                  - cell "dev@localhost" [ref=f2e1257]
+                  - cell "proposal.created" [ref=f2e1259]
+                  - cell "—" [ref=f2e1260]
+                  - cell "—" [ref=f2e1261]
+                  - 'cell "{\"slug\":\"warm-ember-26cfba\",\"proposal_id\":\"492e5997-5178-41d9-b04c-939cbaf947ea\"" [ref=f2e1262]'
+                - row [ref=f2e1263] [cursor=pointer]:
+                  - cell [ref=f2e1264]:
+                    - button "Toggle details for audit entry 409" [ref=f2e1265]: "409"
+                  - cell "12/3/2026, 9:48:01 PM" [ref=f2e1266]
+                  - cell "dev@localhost" [ref=f2e1267]
+                  - cell "mcp.tool_error" [ref=f2e1269]
+                  - cell "—" [ref=f2e1270]
+                  - cell "—" [ref=f2e1271]
+                  - 'cell "{\"tool\":\"curio_patch\",\"client\":\"pi\",\"error\":\"version_conflict\"}" [ref=f2e1272]'
+                - row [ref=f2e1273] [cursor=pointer]:
+                  - cell [ref=f2e1274]:
+                    - button "Toggle details for audit entry 408" [ref=f2e1275]: "408"
+                  - cell "12/3/2026, 9:48:01 PM" [ref=f2e1276]
+                  - cell "dev@localhost" [ref=f2e1277]
+                  - cell "mcp.tool_error" [ref=f2e1279]
+                  - cell "—" [ref=f2e1280]
+                  - cell "—" [ref=f2e1281]
+                  - 'cell "{\"tool\":\"curio_patch\",\"client\":\"pi\",\"error\":\"patch_failed\"}" [ref=f2e1282]'
+                - row [ref=f2e1283] [cursor=pointer]:
+                  - cell [ref=f2e1284]:
+                    - button "Toggle details for audit entry 407" [ref=f2e1285]: "407"
+                  - cell "12/3/2026, 9:48:01 PM" [ref=f2e1286]
+                  - cell "dev@localhost" [ref=f2e1287]
+                  - cell "mcp.tool_error" [ref=f2e1289]
+                  - cell "—" [ref=f2e1290]
+                  - cell "—" [ref=f2e1291]
+                  - 'cell "{\"tool\":\"curio_patch\",\"client\":\"pi\",\"error\":\"patch_failed\"}" [ref=f2e1292]'
+                - row [ref=f2e1293] [cursor=pointer]:
+                  - cell [ref=f2e1294]:
+                    - button "Toggle details for audit entry 406" [ref=f2e1295]: "406"
+                  - cell "12/3/2026, 9:47:45 PM" [ref=f2e1296]
+                  - cell "dev@localhost" [ref=f2e1297]
+                  - cell "mcp.tool_error" [ref=f2e1299]
+                  - cell "—" [ref=f2e1300]
+                  - cell "—" [ref=f2e1301]
+                  - 'cell "{\"tool\":\"curio_patch\",\"client\":\"pi\",\"error\":\"version_conflict\"}" [ref=f2e1302]'
+                - row [ref=f2e1303] [cursor=pointer]:
+                  - cell [ref=f2e1304]:
+                    - button "Toggle details for audit entry 405" [ref=f2e1305]: "405"
+                  - cell "12/3/2026, 9:47:45 PM" [ref=f2e1306]
+                  - cell "dev@localhost" [ref=f2e1307]
+                  - cell "mcp.tool_error" [ref=f2e1309]
+                  - cell "—" [ref=f2e1310]
+                  - cell "—" [ref=f2e1311]
+                  - 'cell "{\"tool\":\"curio_patch\",\"client\":\"pi\",\"error\":\"version_conflict\"}" [ref=f2e1312]'
+                - row [ref=f2e1313] [cursor=pointer]:
+                  - cell [ref=f2e1314]:
+                    - button "Toggle details for audit entry 404" [ref=f2e1315]: "404"
+                  - cell "12/3/2026, 9:47:45 PM" [ref=f2e1316]
+                  - cell "dev@localhost" [ref=f2e1317]
+                  - cell "mcp.tool_error" [ref=f2e1319]
+                  - cell "—" [ref=f2e1320]
+                  - cell "—" [ref=f2e1321]
+                  - 'cell "{\"tool\":\"curio_patch\",\"client\":\"pi\",\"error\":\"version_conflict\"}" [ref=f2e1322]'
+                - row [ref=f2e1323] [cursor=pointer]:
+                  - cell [ref=f2e1324]:
+                    - button "Toggle details for audit entry 403" [ref=f2e1325]: "403"
+                  - cell "12/3/2026, 9:47:45 PM" [ref=f2e1326]
+                  - cell "dev@localhost" [ref=f2e1327]
+                  - cell "artifact.patched" [ref=f2e1329]
+                  - cell "—" [ref=f2e1330]
+                  - cell "—" [ref=f2e1331]
+                  - 'cell "{\"slug\":\"amber-ember-70e180\",\"version\":6,\"parent_version\":1,\"applied_hunks\":1,\"b" [ref=f2e1332]'
+                - row [ref=f2e1333] [cursor=pointer]:
+                  - cell [ref=f2e1334]:
+                    - button "Toggle details for audit entry 402" [ref=f2e1335]: "402"
+                  - cell "12/3/2026, 9:47:44 PM" [ref=f2e1336]
+                  - cell "dev@localhost" [ref=f2e1337]
+                  - cell "artifact.patched" [ref=f2e1339]
+                  - cell "—" [ref=f2e1340]
+                  - cell "—" [ref=f2e1341]
+                  - 'cell "{\"slug\":\"amber-ember-70e180\",\"version\":5,\"parent_version\":1,\"applied_hunks\":1,\"b" [ref=f2e1342]'
+                - row [ref=f2e1343] [cursor=pointer]:
+                  - cell [ref=f2e1344]:
+                    - button "Toggle details for audit entry 401" [ref=f2e1345]: "401"
+                  - cell "12/3/2026, 9:47:44 PM" [ref=f2e1346]
+                  - cell "dev@localhost" [ref=f2e1347]
+                  - cell "mcp.tool_error" [ref=f2e1349]
+                  - cell "—" [ref=f2e1350]
+                  - cell "—" [ref=f2e1351]
+                  - 'cell "{\"tool\":\"curio_patch\",\"client\":\"pi\",\"error\":\"patch_failed\"}" [ref=f2e1352]'
+                - row [ref=f2e1353] [cursor=pointer]:
+                  - cell [ref=f2e1354]:
+                    - button "Toggle details for audit entry 400" [ref=f2e1355]: "400"
+                  - cell "12/3/2026, 9:47:44 PM" [ref=f2e1356]
+                  - cell "dev@localhost" [ref=f2e1357]
+                  - cell "mcp.tool_error" [ref=f2e1359]
+                  - cell "—" [ref=f2e1360]
+                  - cell "—" [ref=f2e1361]
+                  - 'cell "{\"tool\":\"curio_patch\",\"client\":\"pi\",\"error\":\"patch_failed\"}" [ref=f2e1362]'
+                - row [ref=f2e1363] [cursor=pointer]:
+                  - cell [ref=f2e1364]:
+                    - button "Toggle details for audit entry 399" [ref=f2e1365]: "399"
+                  - cell "12/3/2026, 9:47:44 PM" [ref=f2e1366]
+                  - cell "dev@localhost" [ref=f2e1367]
+                  - cell "artifact.patched" [ref=f2e1369]
+                  - cell "—" [ref=f2e1370]
+                  - cell "—" [ref=f2e1371]
+                  - 'cell "{\"slug\":\"rapid-harbor-0339e6\",\"version\":2,\"parent_version\":1,\"applied_hunks\":1,\"" [ref=f2e1372]'
+                - row [ref=f2e1373] [cursor=pointer]:
+                  - cell [ref=f2e1374]:
+                    - button "Toggle details for audit entry 398" [ref=f2e1375]: "398"
+                  - cell "12/3/2026, 9:47:43 PM" [ref=f2e1376]
+                  - cell "dev@localhost" [ref=f2e1377]
+                  - cell "mcp.tool_error" [ref=f2e1379]
+                  - cell "—" [ref=f2e1380]
+                  - cell "—" [ref=f2e1381]
+                  - 'cell "{\"tool\":\"curio_patch\",\"client\":\"pi\",\"error\":\"version_conflict\"}" [ref=f2e1382]'
+                - row [ref=f2e1383] [cursor=pointer]:
+                  - cell [ref=f2e1384]:
+                    - button "Toggle details for audit entry 397" [ref=f2e1385]: "397"
+                  - cell "12/3/2026, 9:47:43 PM" [ref=f2e1386]
+                  - cell "dev@localhost" [ref=f2e1387]
+                  - cell "mcp.tool_error" [ref=f2e1389]
+                  - cell "—" [ref=f2e1390]
+                  - cell "—" [ref=f2e1391]
+                  - 'cell "{\"tool\":\"curio_patch\",\"client\":\"pi\",\"error\":\"version_conflict\"}" [ref=f2e1392]'
+                - row [ref=f2e1393] [cursor=pointer]:
+                  - cell [ref=f2e1394]:
+                    - button "Toggle details for audit entry 396" [ref=f2e1395]: "396"
+                  - cell "12/3/2026, 9:47:43 PM" [ref=f2e1396]
+                  - cell "dev@localhost" [ref=f2e1397]
+                  - cell "mcp.tool_error" [ref=f2e1399]
+                  - cell "—" [ref=f2e1400]
+                  - cell "—" [ref=f2e1401]
+                  - 'cell "{\"tool\":\"curio_patch\",\"client\":\"pi\",\"error\":\"version_conflict\"}" [ref=f2e1402]'
+                - row [ref=f2e1403] [cursor=pointer]:
+                  - cell [ref=f2e1404]:
+                    - button "Toggle details for audit entry 395" [ref=f2e1405]: "395"
+                  - cell "12/3/2026, 9:47:43 PM" [ref=f2e1406]
+                  - cell "dev@localhost" [ref=f2e1407]
+                  - cell "mcp.tool_error" [ref=f2e1409]
+                  - cell "—" [ref=f2e1410]
+                  - cell "—" [ref=f2e1411]
+                  - 'cell "{\"tool\":\"curio_patch\",\"client\":\"pi\",\"error\":\"version_conflict\"}" [ref=f2e1412]'
+                - row [ref=f2e1413] [cursor=pointer]:
+                  - cell [ref=f2e1414]:
+                    - button "Toggle details for audit entry 394" [ref=f2e1415]: "394"
+                  - cell "12/3/2026, 9:47:43 PM" [ref=f2e1416]
+                  - cell "dev@localhost" [ref=f2e1417]
+                  - cell "mcp.tool_error" [ref=f2e1419]
+                  - cell "—" [ref=f2e1420]
+                  - cell "—" [ref=f2e1421]
+                  - 'cell "{\"tool\":\"curio_patch\",\"client\":\"pi\",\"error\":\"version_conflict\"}" [ref=f2e1422]'
+                - row [ref=f2e1423] [cursor=pointer]:
+                  - cell [ref=f2e1424]:
+                    - button "Toggle details for audit entry 393" [ref=f2e1425]: "393"
+                  - cell "12/3/2026, 9:47:43 PM" [ref=f2e1426]
+                  - cell "dev@localhost" [ref=f2e1427]
+                  - cell "mcp.tool_error" [ref=f2e1429]
+                  - cell "—" [ref=f2e1430]
+                  - cell "—" [ref=f2e1431]
+                  - 'cell "{\"tool\":\"curio_patch\",\"client\":\"pi\",\"error\":\"version_conflict\"}" [ref=f2e1432]'
+                - row [ref=f2e1433] [cursor=pointer]:
+                  - cell [ref=f2e1434]:
+                    - button "Toggle details for audit entry 392" [ref=f2e1435]: "392"
+                  - cell "12/3/2026, 9:47:43 PM" [ref=f2e1436]
+                  - cell "dev@localhost" [ref=f2e1437]
+                  - cell "mcp.tool_error" [ref=f2e1439]
+                  - cell "—" [ref=f2e1440]
+                  - cell "—" [ref=f2e1441]
+                  - 'cell "{\"tool\":\"curio_patch\",\"client\":\"pi\",\"error\":\"version_conflict\"}" [ref=f2e1442]'
+                - row [ref=f2e1443] [cursor=pointer]:
+                  - cell [ref=f2e1444]:
+                    - button "Toggle details for audit entry 391" [ref=f2e1445]: "391"
+                  - cell "12/3/2026, 9:47:43 PM" [ref=f2e1446]
+                  - cell "dev@localhost" [ref=f2e1447]
+                  - cell "mcp.tool_error" [ref=f2e1449]
+                  - cell "—" [ref=f2e1450]
+                  - cell "—" [ref=f2e1451]
+                  - 'cell "{\"tool\":\"curio_patch\",\"client\":\"pi\",\"error\":\"version_conflict\"}" [ref=f2e1452]'
+                - row [ref=f2e1453] [cursor=pointer]:
+                  - cell [ref=f2e1454]:
+                    - button "Toggle details for audit entry 390" [ref=f2e1455]: "390"
+                  - cell "12/3/2026, 9:47:43 PM" [ref=f2e1456]
+                  - cell "dev@localhost" [ref=f2e1457]
+                  - cell "mcp.tool_error" [ref=f2e1459]
+                  - cell "—" [ref=f2e1460]
+                  - cell "—" [ref=f2e1461]
+                  - 'cell "{\"tool\":\"curio_patch\",\"client\":\"pi\",\"error\":\"version_conflict\"}" [ref=f2e1462]'
+                - row [ref=f2e1463] [cursor=pointer]:
+                  - cell [ref=f2e1464]:
+                    - button "Toggle details for audit entry 389" [ref=f2e1465]: "389"
+                  - cell "12/3/2026, 9:47:43 PM" [ref=f2e1466]
+                  - cell "dev@localhost" [ref=f2e1467]
+                  - cell "mcp.tool_error" [ref=f2e1469]
+                  - cell "—" [ref=f2e1470]
+                  - cell "—" [ref=f2e1471]
+                  - 'cell "{\"tool\":\"curio_patch\",\"client\":\"pi\",\"error\":\"version_conflict\"}" [ref=f2e1472]'
+                - row [ref=f2e1473] [cursor=pointer]:
+                  - cell [ref=f2e1474]:
+                    - button "Toggle details for audit entry 388" [ref=f2e1475]: "388"
+                  - cell "12/3/2026, 9:47:43 PM" [ref=f2e1476]
+                  - cell "dev@localhost" [ref=f2e1477]
+                  - cell "mcp.tool_error" [ref=f2e1479]
+                  - cell "—" [ref=f2e1480]
+                  - cell "—" [ref=f2e1481]
+                  - 'cell "{\"tool\":\"curio_patch\",\"client\":\"pi\",\"error\":\"version_conflict\"}" [ref=f2e1482]'
+                - row [ref=f2e1483] [cursor=pointer]:
+                  - cell [ref=f2e1484]:
+                    - button "Toggle details for audit entry 387" [ref=f2e1485]: "387"
+                  - cell "12/3/2026, 9:47:43 PM" [ref=f2e1486]
+                  - cell "dev@localhost" [ref=f2e1487]
+                  - cell "artifact.patched" [ref=f2e1489]
+                  - cell "—" [ref=f2e1490]
+                  - cell "—" [ref=f2e1491]
+                  - 'cell "{\"slug\":\"keen-cedar-25a03c\",\"version\":2,\"parent_version\":1,\"applied_hunks\":1,\"by" [ref=f2e1492]'
+                - row [ref=f2e1493] [cursor=pointer]:
+                  - cell [ref=f2e1494]:
+                    - button "Toggle details for audit entry 386" [ref=f2e1495]: "386"
+                  - cell "12/3/2026, 9:47:43 PM" [ref=f2e1496]
+                  - cell "dev@localhost" [ref=f2e1497]
+                  - cell "artifact.patched" [ref=f2e1499]
+                  - cell "—" [ref=f2e1500]
+                  - cell "—" [ref=f2e1501]
+                  - 'cell "{\"slug\":\"sunny-meadow-983b74\",\"version\":2,\"parent_version\":1,\"applied_hunks\":1,\"" [ref=f2e1502]'
+                - row [ref=f2e1503] [cursor=pointer]:
+                  - cell [ref=f2e1504]:
+                    - button "Toggle details for audit entry 385" [ref=f2e1505]: "385"
+                  - cell "12/3/2026, 9:47:43 PM" [ref=f2e1506]
+                  - cell "dev@localhost" [ref=f2e1507]
+                  - cell "artifact.patched" [ref=f2e1509]
+                  - cell "—" [ref=f2e1510]
+                  - cell "—" [ref=f2e1511]
+                  - 'cell "{\"slug\":\"vivid-orbit-5bf964\",\"version\":2,\"parent_version\":1,\"applied_hunks\":1,\"b" [ref=f2e1512]'
+                - row [ref=f2e1513] [cursor=pointer]:
+                  - cell [ref=f2e1514]:
+                    - button "Toggle details for audit entry 384" [ref=f2e1515]: "384"
+                  - cell "12/3/2026, 9:47:43 PM" [ref=f2e1516]
+                  - cell "dev@localhost" [ref=f2e1517]
+                  - cell "artifact.patched" [ref=f2e1519]
+                  - cell "—" [ref=f2e1520]
+                  - cell "—" [ref=f2e1521]
+                  - 'cell "{\"slug\":\"polar-ridge-bbc923\",\"version\":2,\"parent_version\":1,\"applied_hunks\":1,\"b" [ref=f2e1522]'
+                - row [ref=f2e1523] [cursor=pointer]:
+                  - cell [ref=f2e1524]:
+                    - button "Toggle details for audit entry 383" [ref=f2e1525]: "383"
+                  - cell "12/3/2026, 9:47:43 PM" [ref=f2e1526]
+                  - cell "dev@localhost" [ref=f2e1527]
+                  - cell "artifact.patched" [ref=f2e1529]
+                  - cell "—" [ref=f2e1530]
+                  - cell "—" [ref=f2e1531]
+                  - 'cell "{\"slug\":\"amber-island-a06640\",\"version\":2,\"parent_version\":1,\"applied_hunks\":1,\"" [ref=f2e1532]'
+                - row [ref=f2e1533] [cursor=pointer]:
+                  - cell [ref=f2e1534]:
+                    - button "Toggle details for audit entry 382" [ref=f2e1535]: "382"
+                  - cell "12/3/2026, 9:47:43 PM" [ref=f2e1536]
+                  - cell "dev@localhost" [ref=f2e1537]
+                  - cell "artifact.patched" [ref=f2e1539]
+                  - cell "—" [ref=f2e1540]
+                  - cell "—" [ref=f2e1541]
+                  - 'cell "{\"slug\":\"sunny-beacon-bde97d\",\"version\":2,\"parent_version\":1,\"applied_hunks\":1,\"" [ref=f2e1542]'
+                - row [ref=f2e1543] [cursor=pointer]:
+                  - cell [ref=f2e1544]:
+                    - button "Toggle details for audit entry 381" [ref=f2e1545]: "381"
+                  - cell "12/3/2026, 9:47:43 PM" [ref=f2e1546]
+                  - cell "dev@localhost" [ref=f2e1547]
+                  - cell "artifact.patched" [ref=f2e1549]
+                  - cell "—" [ref=f2e1550]
+                  - cell "—" [ref=f2e1551]
+                  - 'cell "{\"slug\":\"crisp-forest-95b625\",\"version\":2,\"parent_version\":1,\"applied_hunks\":1,\"" [ref=f2e1552]'
+                - row [ref=f2e1553] [cursor=pointer]:
+                  - cell [ref=f2e1554]:
+                    - button "Toggle details for audit entry 380" [ref=f2e1555]: "380"
+                  - cell "12/3/2026, 9:47:43 PM" [ref=f2e1556]
+                  - cell "dev@localhost" [ref=f2e1557]
+                  - cell "artifact.patched" [ref=f2e1559]
+                  - cell "—" [ref=f2e1560]
+                  - cell "—" [ref=f2e1561]
+                  - 'cell "{\"slug\":\"faint-willow-1791f7\",\"version\":2,\"parent_version\":1,\"applied_hunks\":1,\"" [ref=f2e1562]'
+                - row [ref=f2e1563] [cursor=pointer]:
+                  - cell [ref=f2e1564]:
+                    - button "Toggle details for audit entry 379" [ref=f2e1565]: "379"
+                  - cell "12/3/2026, 9:47:43 PM" [ref=f2e1566]
+                  - cell "dev@localhost" [ref=f2e1567]
+                  - cell "artifact.patched" [ref=f2e1569]
+                  - cell "—" [ref=f2e1570]
+                  - cell "—" [ref=f2e1571]
+                  - 'cell "{\"slug\":\"warm-cedar-96b9d9\",\"version\":2,\"parent_version\":1,\"applied_hunks\":1,\"by" [ref=f2e1572]'
+                - row [ref=f2e1573] [cursor=pointer]:
+                  - cell [ref=f2e1574]:
+                    - button "Toggle details for audit entry 378" [ref=f2e1575]: "378"
+                  - cell "12/3/2026, 9:47:43 PM" [ref=f2e1576]
+                  - cell "dev@localhost" [ref=f2e1577]
+                  - cell "artifact.patched" [ref=f2e1579]
+                  - cell "—" [ref=f2e1580]
+                  - cell "—" [ref=f2e1581]
+                  - 'cell "{\"slug\":\"warm-ember-26cfba\",\"version\":2,\"parent_version\":1,\"applied_hunks\":1,\"by" [ref=f2e1582]'
+                - row [ref=f2e1583] [cursor=pointer]:
+                  - cell [ref=f2e1584]:
+                    - button "Toggle details for audit entry 377" [ref=f2e1585]: "377"
+                  - cell "12/3/2026, 9:47:43 PM" [ref=f2e1586]
+                  - cell "dev@localhost" [ref=f2e1587]
+                  - cell "artifact.patched" [ref=f2e1589]
+                  - cell "—" [ref=f2e1590]
+                  - cell "—" [ref=f2e1591]
+                  - 'cell "{\"slug\":\"clever-valley-548f45\",\"version\":2,\"parent_version\":1,\"applied_hunks\":1," [ref=f2e1592]'
+                - row [ref=f2e1593] [cursor=pointer]:
+                  - cell [ref=f2e1594]:
+                    - button "Toggle details for audit entry 376" [ref=f2e1595]: "376"
+                  - cell "12/3/2026, 9:47:14 PM" [ref=f2e1596]
+                  - cell "dev@localhost" [ref=f2e1597]
+                  - cell "artifact.exported" [ref=f2e1599]
+                  - cell "—" [ref=f2e1600]
+                  - cell "—" [ref=f2e1601]
+                  - 'cell "{\"slug\":\"warm-cedar-96b9d9\",\"format\":\"xlsx\",\"version\":1,\"bytes\":6606,\"public_lin" [ref=f2e1602]'
+                - row [ref=f2e1603] [cursor=pointer]:
+                  - cell [ref=f2e1604]:
+                    - button "Toggle details for audit entry 375" [ref=f2e1605]: "375"
+                  - cell "12/3/2026, 9:47:14 PM" [ref=f2e1606]
+                  - cell "dev@localhost" [ref=f2e1607]
+                  - cell "artifact.exported" [ref=f2e1609]
+                  - cell "—" [ref=f2e1610]
+                  - cell "—" [ref=f2e1611]
+                  - 'cell "{\"slug\":\"clever-valley-548f45\",\"format\":\"xlsx\",\"version\":1,\"bytes\":6516,\"public_" [ref=f2e1612]'
+                - row [ref=f2e1613] [cursor=pointer]:
+                  - cell [ref=f2e1614]:
+                    - button "Toggle details for audit entry 374" [ref=f2e1615]: "374"
+                  - cell "12/3/2026, 9:47:14 PM" [ref=f2e1616]
+                  - cell "dev@localhost" [ref=f2e1617]
+                  - cell "artifact.exported" [ref=f2e1619]
+                  - cell "—" [ref=f2e1620]
+                  - cell "—" [ref=f2e1621]
+                  - 'cell "{\"slug\":\"warm-ember-26cfba\",\"format\":\"docx\",\"version\":1,\"bytes\":9548,\"public_lin" [ref=f2e1622]'
+                - row [ref=f2e1623] [cursor=pointer]:
+                  - cell [ref=f2e1624]:
+                    - button "Toggle details for audit entry 373" [ref=f2e1625]: "373"
+                  - cell "12/3/2026, 9:47:13 PM" [ref=f2e1626]
+                  - cell "dev@localhost" [ref=f2e1627]
+                  - cell "artifact.exported" [ref=f2e1629]
+                  - cell "—" [ref=f2e1630]
+                  - cell "—" [ref=f2e1631]
+                  - 'cell "{\"slug\":\"warm-ember-26cfba\",\"format\":\"pptx\",\"version\":1,\"bytes\":46765,\"public_li" [ref=f2e1632]'
+                - row [ref=f2e1633] [cursor=pointer]:
+                  - cell [ref=f2e1634]:
+                    - button "Toggle details for audit entry 372" [ref=f2e1635]: "372"
+                  - cell "12/3/2026, 9:47:13 PM" [ref=f2e1636]
+                  - cell "dev@localhost" [ref=f2e1637]
+                  - cell "artifact.exported" [ref=f2e1639]
+                  - cell "—" [ref=f2e1640]
+                  - cell "—" [ref=f2e1641]
+                  - 'cell "{\"slug\":\"crisp-forest-95b625\",\"format\":\"pptx\",\"version\":1,\"bytes\":56549,\"public_" [ref=f2e1642]'
+                - row [ref=f2e1643] [cursor=pointer]:
+                  - cell [ref=f2e1644]:
+                    - button "Toggle details for audit entry 371" [ref=f2e1645]: "371"
+                  - cell "12/3/2026, 9:47:13 PM" [ref=f2e1646]
+                  - cell "dev@localhost" [ref=f2e1647]
+                  - cell "artifact.exported" [ref=f2e1649]
+                  - cell "—" [ref=f2e1650]
+                  - cell "—" [ref=f2e1651]
+                  - 'cell "{\"slug\":\"vivid-orbit-5bf964\",\"format\":\"pdf\",\"version\":1,\"bytes\":14468,\"public_li" [ref=f2e1652]'
+                - row [ref=f2e1653] [cursor=pointer]:
+                  - cell [ref=f2e1654]:
+                    - button "Toggle details for audit entry 370" [ref=f2e1655]: "370"
+                  - cell "12/3/2026, 9:47:12 PM" [ref=f2e1656]
+                  - cell "dev@localhost" [ref=f2e1657]
+                  - cell "artifact.exported" [ref=f2e1659]
+                  - cell "—" [ref=f2e1660]
+                  - cell "—" [ref=f2e1661]
+                  - 'cell "{\"slug\":\"vivid-orbit-5bf964\",\"format\":\"pdf\",\"version\":1,\"bytes\":14468,\"public_li" [ref=f2e1662]'
+                - row [ref=f2e1663] [cursor=pointer]:
+                  - cell [ref=f2e1664]:
+                    - button "Toggle details for audit entry 369" [ref=f2e1665]: "369"
+                  - cell "12/3/2026, 9:47:12 PM" [ref=f2e1666]
+                  - cell "dev@localhost" [ref=f2e1667]
+                  - cell "artifact.exported" [ref=f2e1669]
+                  - cell "—" [ref=f2e1670]
+                  - cell "—" [ref=f2e1671]
+                  - 'cell "{\"slug\":\"polar-ridge-bbc923\",\"format\":\"pdf\",\"version\":1,\"bytes\":10590,\"public_li" [ref=f2e1672]'
+                - row [ref=f2e1673] [cursor=pointer]:
+                  - cell [ref=f2e1674]:
+                    - button "Toggle details for audit entry 368" [ref=f2e1675]: "368"
+                  - cell "12/3/2026, 9:47:11 PM" [ref=f2e1676]
+                  - cell "dev@localhost" [ref=f2e1677]
+                  - cell "artifact.exported" [ref=f2e1679]
+                  - cell "—" [ref=f2e1680]
+                  - cell "—" [ref=f2e1681]
+                  - 'cell "{\"slug\":\"polar-ridge-bbc923\",\"format\":\"pdf\",\"version\":1,\"bytes\":10590,\"public_li" [ref=f2e1682]'
+                - row [ref=f2e1683] [cursor=pointer]:
+                  - cell [ref=f2e1684]:
+                    - button "Toggle details for audit entry 367" [ref=f2e1685]: "367"
+                  - cell "12/3/2026, 9:47:10 PM" [ref=f2e1686]
+                  - cell "dev@localhost" [ref=f2e1687]
+                  - cell "artifact.exported" [ref=f2e1689]
+                  - cell "—" [ref=f2e1690]
+                  - cell "—" [ref=f2e1691]
+                  - 'cell "{\"slug\":\"keen-cedar-25a03c\",\"format\":\"pdf\",\"version\":1,\"bytes\":16279,\"public_lin" [ref=f2e1692]'
+                - row [ref=f2e1693] [cursor=pointer]:
+                  - cell [ref=f2e1694]:
+                    - button "Toggle details for audit entry 366" [ref=f2e1695]: "366"
+                  - cell "12/3/2026, 9:47:10 PM" [ref=f2e1696]
+                  - cell "dev@localhost" [ref=f2e1697]
+                  - cell "artifact.exported" [ref=f2e1699]
+                  - cell "—" [ref=f2e1700]
+                  - cell "—" [ref=f2e1701]
+                  - 'cell "{\"slug\":\"keen-cedar-25a03c\",\"format\":\"pdf\",\"version\":1,\"bytes\":16279,\"public_lin" [ref=f2e1702]'
+                - row [ref=f2e1703] [cursor=pointer]:
+                  - cell [ref=f2e1704]:
+                    - button "Toggle details for audit entry 365" [ref=f2e1705]: "365"
+                  - cell "12/3/2026, 9:47:09 PM" [ref=f2e1706]
+                  - cell "dev@localhost" [ref=f2e1707]
+                  - cell "artifact.exported" [ref=f2e1709]
+                  - cell "—" [ref=f2e1710]
+                  - cell "—" [ref=f2e1711]
+                  - 'cell "{\"slug\":\"crisp-forest-95b625\",\"format\":\"pdf\",\"version\":1,\"bytes\":13401,\"public_l" [ref=f2e1712]'
+                - row [ref=f2e1713] [cursor=pointer]:
+                  - cell [ref=f2e1714]:
+                    - button "Toggle details for audit entry 364" [ref=f2e1715]: "364"
+                  - cell "12/3/2026, 9:46:57 PM" [ref=f2e1716]
+                  - cell "dev@localhost" [ref=f2e1717]
+                  - cell "artifact.exported" [ref=f2e1719]
+                  - cell "—" [ref=f2e1720]
+                  - cell "—" [ref=f2e1721]
+                  - 'cell "{\"slug\":\"crisp-forest-95b625\",\"format\":\"pdf\",\"version\":1,\"bytes\":13401,\"public_l" [ref=f2e1722]'
+                - row [ref=f2e1723] [cursor=pointer]:
+                  - cell [ref=f2e1724]:
+                    - button "Toggle details for audit entry 363" [ref=f2e1725]: "363"
+                  - cell "12/3/2026, 9:46:57 PM" [ref=f2e1726]
+                  - cell "dev@localhost" [ref=f2e1727]
+                  - cell "artifact.exported" [ref=f2e1729]
+                  - cell "—" [ref=f2e1730]
+                  - cell "—" [ref=f2e1731]
+                  - 'cell "{\"slug\":\"polar-ridge-bbc923\",\"format\":\"pdf\",\"version\":1,\"bytes\":10590,\"public_li" [ref=f2e1732]'
+                - row [ref=f2e1733] [cursor=pointer]:
+                  - cell [ref=f2e1734]:
+                    - button "Toggle details for audit entry 362" [ref=f2e1735]: "362"
+                  - cell "12/3/2026, 9:46:56 PM" [ref=f2e1736]
+                  - cell "dev@localhost" [ref=f2e1737]
+                  - cell "artifact.exported" [ref=f2e1739]
+                  - cell "—" [ref=f2e1740]
+                  - cell "—" [ref=f2e1741]
+                  - 'cell "{\"slug\":\"vivid-orbit-5bf964\",\"format\":\"pdf\",\"version\":1,\"bytes\":14468,\"public_li" [ref=f2e1742]'
+                - row [ref=f2e1743] [cursor=pointer]:
+                  - cell [ref=f2e1744]:
+                    - button "Toggle details for audit entry 361" [ref=f2e1745]: "361"
+                  - cell "12/3/2026, 9:46:55 PM" [ref=f2e1746]
+                  - cell "dev@localhost" [ref=f2e1747]
+                  - cell "artifact.exported" [ref=f2e1749]
+                  - cell "—" [ref=f2e1750]
+                  - cell "—" [ref=f2e1751]
+                  - 'cell "{\"slug\":\"keen-cedar-25a03c\",\"format\":\"pdf\",\"version\":1,\"bytes\":16279,\"public_lin" [ref=f2e1752]'
+                - row [ref=f2e1753] [cursor=pointer]:
+                  - cell [ref=f2e1754]:
+                    - button "Toggle details for audit entry 360" [ref=f2e1755]: "360"
+                  - cell "12/3/2026, 9:46:55 PM" [ref=f2e1756]
+                  - cell "dev@localhost" [ref=f2e1757]
+                  - cell "artifact.exported" [ref=f2e1759]
+                  - cell "—" [ref=f2e1760]
+                  - cell "—" [ref=f2e1761]
+                  - 'cell "{\"slug\":\"warm-cedar-96b9d9\",\"format\":\"xlsx\",\"version\":1,\"bytes\":6606,\"public_lin" [ref=f2e1762]'
+                - row [ref=f2e1763] [cursor=pointer]:
+                  - cell [ref=f2e1764]:
+                    - button "Toggle details for audit entry 359" [ref=f2e1765]: "359"
+                  - cell "12/3/2026, 9:46:54 PM" [ref=f2e1766]
+                  - cell "dev@localhost" [ref=f2e1767]
+                  - cell "artifact.exported" [ref=f2e1769]
+                  - cell "—" [ref=f2e1770]
+                  - cell "—" [ref=f2e1771]
+                  - 'cell "{\"slug\":\"clever-valley-548f45\",\"format\":\"xlsx\",\"version\":1,\"bytes\":6516,\"public_" [ref=f2e1772]'
+                - row [ref=f2e1773] [cursor=pointer]:
+                  - cell [ref=f2e1774]:
+                    - button "Toggle details for audit entry 358" [ref=f2e1775]: "358"
+                  - cell "12/3/2026, 9:46:54 PM" [ref=f2e1776]
+                  - cell "dev@localhost" [ref=f2e1777]
+                  - cell "artifact.exported" [ref=f2e1779]
+                  - cell "—" [ref=f2e1780]
+                  - cell "—" [ref=f2e1781]
+                  - 'cell "{\"slug\":\"warm-ember-26cfba\",\"format\":\"pptx\",\"version\":1,\"bytes\":46765,\"public_li" [ref=f2e1782]'
+                - row [ref=f2e1783] [cursor=pointer]:
+                  - cell [ref=f2e1784]:
+                    - button "Toggle details for audit entry 357" [ref=f2e1785]: "357"
+                  - cell "12/3/2026, 9:46:54 PM" [ref=f2e1786]
+                  - cell "dev@localhost" [ref=f2e1787]
+                  - cell "artifact.exported" [ref=f2e1789]
+                  - cell "—" [ref=f2e1790]
+                  - cell "—" [ref=f2e1791]
+                  - 'cell "{\"slug\":\"warm-ember-26cfba\",\"format\":\"docx\",\"version\":1,\"bytes\":9548,\"public_lin" [ref=f2e1792]'
+                - row [ref=f2e1793] [cursor=pointer]:
+                  - cell [ref=f2e1794]:
+                    - button "Toggle details for audit entry 356" [ref=f2e1795]: "356"
+                  - cell "12/3/2026, 9:46:54 PM" [ref=f2e1796]
+                  - cell "dev@localhost" [ref=f2e1797]
+                  - cell "artifact.exported" [ref=f2e1799]
+                  - cell "—" [ref=f2e1800]
+                  - cell "—" [ref=f2e1801]
+                  - 'cell "{\"slug\":\"crisp-forest-95b625\",\"format\":\"pptx\",\"version\":1,\"bytes\":56549,\"public_" [ref=f2e1802]'
+                - row [ref=f2e1803] [cursor=pointer]:
+                  - cell [ref=f2e1804]:
+                    - button "Toggle details for audit entry 355" [ref=f2e1805]: "355"
+                  - cell "12/3/2026, 9:46:34 PM" [ref=f2e1806]
+                  - cell "dev@localhost" [ref=f2e1807]
+                  - cell "artifact.exported" [ref=f2e1809]
+                  - cell "—" [ref=f2e1810]
+                  - cell "—" [ref=f2e1811]
+                  - 'cell "{\"slug\":\"polar-ridge-bbc923\",\"format\":\"pdf\",\"version\":1,\"bytes\":10590,\"public_li" [ref=f2e1812]'
+                - row [ref=f2e1813] [cursor=pointer]:
+                  - cell [ref=f2e1814]:
+                    - button "Toggle details for audit entry 354" [ref=f2e1815]: "354"
+                  - cell "12/3/2026, 9:46:32 PM" [ref=f2e1816]
+                  - cell "dev@localhost" [ref=f2e1817]
+                  - cell "artifact.exported" [ref=f2e1819]
+                  - cell "—" [ref=f2e1820]
+                  - cell "—" [ref=f2e1821]
+                  - 'cell "{\"slug\":\"vivid-orbit-5bf964\",\"format\":\"pdf\",\"version\":1,\"bytes\":14468,\"public_li" [ref=f2e1822]'
+                - row [ref=f2e1823] [cursor=pointer]:
+                  - cell [ref=f2e1824]:
+                    - button "Toggle details for audit entry 353" [ref=f2e1825]: "353"
+                  - cell "12/3/2026, 9:46:30 PM" [ref=f2e1826]
+                  - cell "dev@localhost" [ref=f2e1827]
+                  - cell "artifact.exported" [ref=f2e1829]
+                  - cell "—" [ref=f2e1830]
+                  - cell "—" [ref=f2e1831]
+                  - 'cell "{\"slug\":\"keen-cedar-25a03c\",\"format\":\"pdf\",\"version\":1,\"bytes\":16279,\"public_lin" [ref=f2e1832]'
+                - row [ref=f2e1833] [cursor=pointer]:
+                  - cell [ref=f2e1834]:
+                    - button "Toggle details for audit entry 352" [ref=f2e1835]: "352"
+                  - cell "12/3/2026, 9:46:29 PM" [ref=f2e1836]
+                  - cell "dev@localhost" [ref=f2e1837]
+                  - cell "artifact.exported" [ref=f2e1839]
+                  - cell "—" [ref=f2e1840]
+                  - cell "—" [ref=f2e1841]
+                  - 'cell "{\"slug\":\"warm-cedar-96b9d9\",\"format\":\"xlsx\",\"version\":1,\"bytes\":6606,\"public_lin" [ref=f2e1842]'
+                - row [ref=f2e1843] [cursor=pointer]:
+                  - cell [ref=f2e1844]:
+                    - button "Toggle details for audit entry 351" [ref=f2e1845]: "351"
+                  - cell "12/3/2026, 9:46:27 PM" [ref=f2e1846]
+                  - cell "dev@localhost" [ref=f2e1847]
+                  - cell "artifact.exported" [ref=f2e1849]
+                  - cell "—" [ref=f2e1850]
+                  - cell "—" [ref=f2e1851]
+                  - 'cell "{\"slug\":\"clever-valley-548f45\",\"format\":\"xlsx\",\"version\":1,\"bytes\":6516,\"public_" [ref=f2e1852]'
+                - row [ref=f2e1853] [cursor=pointer]:
+                  - cell [ref=f2e1854]:
+                    - button "Toggle details for audit entry 350" [ref=f2e1855]: "350"
+                  - cell "12/3/2026, 9:46:26 PM" [ref=f2e1856]
+                  - cell "dev@localhost" [ref=f2e1857]
+                  - cell "artifact.exported" [ref=f2e1859]
+                  - cell "—" [ref=f2e1860]
+                  - cell "—" [ref=f2e1861]
+                  - 'cell "{\"slug\":\"warm-ember-26cfba\",\"format\":\"pptx\",\"version\":1,\"bytes\":46765,\"public_li" [ref=f2e1862]'
+                - row [ref=f2e1863] [cursor=pointer]:
+                  - cell [ref=f2e1864]:
+                    - button "Toggle details for audit entry 349" [ref=f2e1865]: "349"
+                  - cell "12/3/2026, 9:46:25 PM" [ref=f2e1866]
+                  - cell "dev@localhost" [ref=f2e1867]
+                  - cell "artifact.exported" [ref=f2e1869]
+                  - cell "—" [ref=f2e1870]
+                  - cell "—" [ref=f2e1871]
+                  - 'cell "{\"slug\":\"warm-ember-26cfba\",\"format\":\"docx\",\"version\":1,\"bytes\":9549,\"public_lin" [ref=f2e1872]'
+                - row [ref=f2e1873] [cursor=pointer]:
+                  - cell [ref=f2e1874]:
+                    - button "Toggle details for audit entry 348" [ref=f2e1875]: "348"
+                  - cell "12/3/2026, 9:46:24 PM" [ref=f2e1876]
+                  - cell "dev@localhost" [ref=f2e1877]
+                  - cell "artifact.exported" [ref=f2e1879]
+                  - cell "—" [ref=f2e1880]
+                  - cell "—" [ref=f2e1881]
+                  - 'cell "{\"slug\":\"crisp-forest-95b625\",\"format\":\"pptx\",\"version\":1,\"bytes\":56549,\"public_" [ref=f2e1882]'
+                - row [ref=f2e1883] [cursor=pointer]:
+                  - cell [ref=f2e1884]:
+                    - button "Toggle details for audit entry 347" [ref=f2e1885]: "347"
+                  - cell "12/3/2026, 9:46:18 PM" [ref=f2e1886]
+                  - cell "dev@localhost" [ref=f2e1887]
+                  - cell "artifact.exported" [ref=f2e1889]
+                  - cell "—" [ref=f2e1890]
+                  - cell "—" [ref=f2e1891]
+                  - 'cell "{\"slug\":\"polar-ridge-bbc923\",\"format\":\"pdf\",\"version\":1,\"bytes\":10590,\"public_li" [ref=f2e1892]'
+                - row [ref=f2e1893] [cursor=pointer]:
+                  - cell [ref=f2e1894]:
+                    - button "Toggle details for audit entry 346" [ref=f2e1895]: "346"
+                  - cell "12/3/2026, 9:46:17 PM" [ref=f2e1896]
+                  - cell "dev@localhost" [ref=f2e1897]
+                  - cell "artifact.exported" [ref=f2e1899]
+                  - cell "—" [ref=f2e1900]
+                  - cell "—" [ref=f2e1901]
+                  - 'cell "{\"slug\":\"vivid-orbit-5bf964\",\"format\":\"pdf\",\"version\":1,\"bytes\":14468,\"public_li" [ref=f2e1902]'
+                - row [ref=f2e1903] [cursor=pointer]:
+                  - cell [ref=f2e1904]:
+                    - button "Toggle details for audit entry 345" [ref=f2e1905]: "345"
+                  - cell "12/3/2026, 9:46:16 PM" [ref=f2e1906]
+                  - cell "dev@localhost" [ref=f2e1907]
+                  - cell "artifact.exported" [ref=f2e1909]
+                  - cell "—" [ref=f2e1910]
+                  - cell "—" [ref=f2e1911]
+                  - 'cell "{\"slug\":\"keen-cedar-25a03c\",\"format\":\"pdf\",\"version\":1,\"bytes\":16279,\"public_lin" [ref=f2e1912]'
+                - row [ref=f2e1913] [cursor=pointer]:
+                  - cell [ref=f2e1914]:
+                    - button "Toggle details for audit entry 344" [ref=f2e1915]: "344"
+                  - cell "12/3/2026, 9:46:16 PM" [ref=f2e1916]
+                  - cell "dev@localhost" [ref=f2e1917]
+                  - cell "artifact.exported" [ref=f2e1919]
+                  - cell "—" [ref=f2e1920]
+                  - cell "—" [ref=f2e1921]
+                  - 'cell "{\"slug\":\"warm-cedar-96b9d9\",\"format\":\"xlsx\",\"version\":1,\"bytes\":6605,\"public_lin" [ref=f2e1922]'
+                - row [ref=f2e1923] [cursor=pointer]:
+                  - cell [ref=f2e1924]:
+                    - button "Toggle details for audit entry 343" [ref=f2e1925]: "343"
+                  - cell "12/3/2026, 9:46:15 PM" [ref=f2e1926]
+                  - cell "dev@localhost" [ref=f2e1927]
+                  - cell "artifact.exported" [ref=f2e1929]
+                  - cell "—" [ref=f2e1930]
+                  - cell "—" [ref=f2e1931]
+                  - 'cell "{\"slug\":\"clever-valley-548f45\",\"format\":\"xlsx\",\"version\":1,\"bytes\":6516,\"public_" [ref=f2e1932]'
+                - row [ref=f2e1933] [cursor=pointer]:
+                  - cell [ref=f2e1934]:
+                    - button "Toggle details for audit entry 342" [ref=f2e1935]: "342"
+                  - cell "12/3/2026, 9:46:15 PM" [ref=f2e1936]
+                  - cell "dev@localhost" [ref=f2e1937]
+                  - cell "artifact.exported" [ref=f2e1939]
+                  - cell "—" [ref=f2e1940]
+                  - cell "—" [ref=f2e1941]
+                  - 'cell "{\"slug\":\"warm-ember-26cfba\",\"format\":\"pptx\",\"version\":1,\"bytes\":46765,\"public_li" [ref=f2e1942]'
+                - row [ref=f2e1943] [cursor=pointer]:
+                  - cell [ref=f2e1944]:
+                    - button "Toggle details for audit entry 341" [ref=f2e1945]: "341"
+                  - cell "12/3/2026, 9:46:15 PM" [ref=f2e1946]
+                  - cell "dev@localhost" [ref=f2e1947]
+                  - cell "artifact.exported" [ref=f2e1949]
+                  - cell "—" [ref=f2e1950]
+                  - cell "—" [ref=f2e1951]
+                  - 'cell "{\"slug\":\"warm-ember-26cfba\",\"format\":\"docx\",\"version\":1,\"bytes\":9548,\"public_lin" [ref=f2e1952]'
+                - row [ref=f2e1953] [cursor=pointer]:
+                  - cell [ref=f2e1954]:
+                    - button "Toggle details for audit entry 340" [ref=f2e1955]: "340"
+                  - cell "12/3/2026, 9:46:15 PM" [ref=f2e1956]
+                  - cell "dev@localhost" [ref=f2e1957]
+                  - cell "artifact.exported" [ref=f2e1959]
+                  - cell "—" [ref=f2e1960]
+                  - cell "—" [ref=f2e1961]
+                  - 'cell "{\"slug\":\"crisp-forest-95b625\",\"format\":\"pptx\",\"version\":1,\"bytes\":56549,\"public_" [ref=f2e1962]'
+                - row [ref=f2e1963] [cursor=pointer]:
+                  - cell [ref=f2e1964]:
+                    - button "Toggle details for audit entry 339" [ref=f2e1965]: "339"
+                  - cell "12/3/2026, 9:46:14 PM" [ref=f2e1966]
+                  - cell "dev@localhost" [ref=f2e1967]
+                  - cell "artifact.exported" [ref=f2e1969]
+                  - cell "—" [ref=f2e1970]
+                  - cell "—" [ref=f2e1971]
+                  - 'cell "{\"slug\":\"crisp-forest-95b625\",\"format\":\"pdf\",\"version\":1,\"bytes\":13401,\"public_l" [ref=f2e1972]'
+                - row [ref=f2e1973] [cursor=pointer]:
+                  - cell [ref=f2e1974]:
+                    - button "Toggle details for audit entry 338" [ref=f2e1975]: "338"
+                  - cell "12/3/2026, 9:46:04 PM" [ref=f2e1976]
+                  - cell "dev@localhost" [ref=f2e1977]
+                  - cell "artifact.exported" [ref=f2e1979]
+                  - cell "—" [ref=f2e1980]
+                  - cell "—" [ref=f2e1981]
+                  - 'cell "{\"slug\":\"crisp-forest-95b625\",\"format\":\"pdf\",\"version\":1,\"bytes\":13401,\"public_l" [ref=f2e1982]'
+                - row [ref=f2e1983] [cursor=pointer]:
+                  - cell [ref=f2e1984]:
+                    - button "Toggle details for audit entry 337" [ref=f2e1985]: "337"
+                  - cell "12/3/2026, 9:45:45 PM" [ref=f2e1986]
+                  - cell "dev@localhost" [ref=f2e1987]
+                  - cell "artifact.exported" [ref=f2e1989]
+                  - cell "—" [ref=f2e1990]
+                  - cell "—" [ref=f2e1991]
+                  - 'cell "{\"slug\":\"faint-willow-1791f7\",\"format\":\"png\",\"version\":1,\"bytes\":476,\"public_lin" [ref=f2e1992]'
+                - row [ref=f2e1993] [cursor=pointer]:
+                  - cell [ref=f2e1994]:
+                    - button "Toggle details for audit entry 336" [ref=f2e1995]: "336"
+                  - cell "12/3/2026, 9:45:45 PM" [ref=f2e1996]
+                  - cell "dev@localhost" [ref=f2e1997]
+                  - cell "artifact.exported" [ref=f2e1999]
+                  - cell "—" [ref=f2e2000]
+                  - cell "—" [ref=f2e2001]
+                  - 'cell "{\"slug\":\"amber-island-a06640\",\"format\":\"png\",\"version\":1,\"bytes\":1176,\"public_li" [ref=f2e2002]'
+                - row [ref=f2e2003] [cursor=pointer]:
+                  - cell [ref=f2e2004]:
+                    - button "Toggle details for audit entry 335" [ref=f2e2005]: "335"
+                  - cell "12/3/2026, 9:45:44 PM" [ref=f2e2006]
+                  - cell "dev@localhost" [ref=f2e2007]
+                  - cell "artifact.exported" [ref=f2e2009]
+                  - cell "—" [ref=f2e2010]
+                  - cell "—" [ref=f2e2011]
+                  - 'cell "{\"slug\":\"keen-cedar-25a03c\",\"format\":\"zip\",\"version\":1,\"bytes\":822,\"public_link\"" [ref=f2e2012]'
+                - row [ref=f2e2013] [cursor=pointer]:
+                  - cell [ref=f2e2014]:
+                    - button "Toggle details for audit entry 334" [ref=f2e2015]: "334"
+                  - cell "12/3/2026, 9:45:44 PM" [ref=f2e2016]
+                  - cell "dev@localhost" [ref=f2e2017]
+                  - cell "artifact.downloaded" [ref=f2e2019]
+                  - cell "—" [ref=f2e2020]
+                  - cell "—" [ref=f2e2021]
+                  - 'cell "{\"slug\":\"rapid-harbor-0339e6\",\"version\":1,\"bundle\":true,\"public_link\":false}" [ref=f2e2022]'
+                - row [ref=f2e2023] [cursor=pointer]:
+                  - cell [ref=f2e2024]:
+                    - button "Toggle details for audit entry 333" [ref=f2e2025]: "333"
+                  - cell "12/3/2026, 9:45:43 PM" [ref=f2e2026]
+                  - cell "dev@localhost" [ref=f2e2027]
+                  - cell "artifact.exported" [ref=f2e2029]
+                  - cell "—" [ref=f2e2030]
+                  - cell "—" [ref=f2e2031]
+                  - 'cell "{\"slug\":\"rapid-harbor-0339e6\",\"format\":\"zip\",\"version\":1,\"bytes\":1126,\"public_li" [ref=f2e2032]'
+                - row [ref=f2e2033] [cursor=pointer]:
+                  - cell [ref=f2e2034]:
+                    - button "Toggle details for audit entry 332" [ref=f2e2035]: "332"
+                  - cell "12/3/2026, 9:45:43 PM" [ref=f2e2036]
+                  - cell "dev@localhost" [ref=f2e2037]
+                  - cell "artifact.exported" [ref=f2e2039]
+                  - cell "—" [ref=f2e2040]
+                  - cell "—" [ref=f2e2041]
+                  - 'cell "{\"slug\":\"vivid-orbit-5bf964\",\"format\":\"pdf\",\"version\":1,\"bytes\":14468,\"public_li" [ref=f2e2042]'
+                - row [ref=f2e2043] [cursor=pointer]:
+                  - cell [ref=f2e2044]:
+                    - button "Toggle details for audit entry 331" [ref=f2e2045]: "331"
+                  - cell "12/3/2026, 9:45:42 PM" [ref=f2e2046]
+                  - cell "dev@localhost" [ref=f2e2047]
+                  - cell "artifact.exported" [ref=f2e2049]
+                  - cell "—" [ref=f2e2050]
+                  - cell "—" [ref=f2e2051]
+                  - 'cell "{\"slug\":\"keen-cedar-25a03c\",\"format\":\"pdf\",\"version\":1,\"bytes\":16279,\"public_lin" [ref=f2e2052]'
+                - row [ref=f2e2053] [cursor=pointer]:
+                  - cell [ref=f2e2054]:
+                    - button "Toggle details for audit entry 330" [ref=f2e2055]: "330"
+                  - cell "12/3/2026, 9:45:41 PM" [ref=f2e2056]
+                  - cell "dev@localhost" [ref=f2e2057]
+                  - cell "artifact.exported" [ref=f2e2059]
+                  - cell "—" [ref=f2e2060]
+                  - cell "—" [ref=f2e2061]
+                  - 'cell "{\"slug\":\"polar-ridge-bbc923\",\"format\":\"pdf\",\"version\":1,\"bytes\":10590,\"public_li" [ref=f2e2062]'
+                - row [ref=f2e2063] [cursor=pointer]:
+                  - cell [ref=f2e2064]:
+                    - button "Toggle details for audit entry 329" [ref=f2e2065]: "329"
+                  - cell "12/3/2026, 9:45:40 PM" [ref=f2e2066]
+                  - cell "dev@localhost" [ref=f2e2067]
+                  - cell "artifact.exported" [ref=f2e2069]
+                  - cell "—" [ref=f2e2070]
+                  - cell "—" [ref=f2e2071]
+                  - 'cell "{\"slug\":\"warm-ember-26cfba\",\"format\":\"pptx\",\"version\":1,\"bytes\":46765,\"public_li" [ref=f2e2072]'
+                - row [ref=f2e2073] [cursor=pointer]:
+                  - cell [ref=f2e2074]:
+                    - button "Toggle details for audit entry 328" [ref=f2e2075]: "328"
+                  - cell "12/3/2026, 9:45:40 PM" [ref=f2e2076]
+                  - cell "dev@localhost" [ref=f2e2077]
+                  - cell "artifact.exported" [ref=f2e2079]
+                  - cell "—" [ref=f2e2080]
+                  - cell "—" [ref=f2e2081]
+                  - 'cell "{\"slug\":\"sunny-beacon-bde97d\",\"format\":\"xlsx\",\"version\":1,\"bytes\":6464,\"public_l" [ref=f2e2082]'
+                - row [ref=f2e2083] [cursor=pointer]:
+                  - cell [ref=f2e2084]:
+                    - button "Toggle details for audit entry 327" [ref=f2e2085]: "327"
+                  - cell "12/3/2026, 9:45:40 PM" [ref=f2e2086]
+                  - cell "dev@localhost" [ref=f2e2087]
+                  - cell "artifact.exported" [ref=f2e2089]
+                  - cell "—" [ref=f2e2090]
+                  - cell "—" [ref=f2e2091]
+                  - 'cell "{\"slug\":\"warm-cedar-96b9d9\",\"format\":\"xlsx\",\"version\":1,\"bytes\":6606,\"public_lin" [ref=f2e2092]'
+                - row [ref=f2e2093] [cursor=pointer]:
+                  - cell [ref=f2e2094]:
+                    - button "Toggle details for audit entry 326" [ref=f2e2095]: "326"
+                  - cell "12/3/2026, 9:45:40 PM" [ref=f2e2096]
+                  - cell "dev@localhost" [ref=f2e2097]
+                  - cell "artifact.exported" [ref=f2e2099]
+                  - cell "—" [ref=f2e2100]
+                  - cell "—" [ref=f2e2101]
+                  - 'cell "{\"slug\":\"clever-valley-548f45\",\"format\":\"xlsx\",\"version\":1,\"bytes\":6516,\"public_" [ref=f2e2102]'
+                - row [ref=f2e2103] [cursor=pointer]:
+                  - cell [ref=f2e2104]:
+                    - button "Toggle details for audit entry 325" [ref=f2e2105]: "325"
+                  - cell "12/3/2026, 9:45:39 PM" [ref=f2e2106]
+                  - cell "dev@localhost" [ref=f2e2107]
+                  - cell "artifact.exported" [ref=f2e2109]
+                  - cell "—" [ref=f2e2110]
+                  - cell "—" [ref=f2e2111]
+                  - 'cell "{\"slug\":\"crisp-forest-95b625\",\"format\":\"pdf\",\"version\":1,\"bytes\":13401,\"public_l" [ref=f2e2112]'
+                - row [ref=f2e2113] [cursor=pointer]:
+                  - cell [ref=f2e2114]:
+                    - button "Toggle details for audit entry 324" [ref=f2e2115]: "324"
+                  - cell "12/3/2026, 9:45:38 PM" [ref=f2e2116]
+                  - cell "dev@localhost" [ref=f2e2117]
+                  - cell "artifact.exported" [ref=f2e2119]
+                  - cell "—" [ref=f2e2120]
+                  - cell "—" [ref=f2e2121]
+                  - 'cell "{\"slug\":\"crisp-forest-95b625\",\"format\":\"pptx\",\"version\":1,\"bytes\":56549,\"public_" [ref=f2e2122]'
+                - row [ref=f2e2123] [cursor=pointer]:
+                  - cell [ref=f2e2124]:
+                    - button "Toggle details for audit entry 323" [ref=f2e2125]: "323"
+                  - cell "12/3/2026, 9:45:38 PM" [ref=f2e2126]
+                  - cell "dev@localhost" [ref=f2e2127]
+                  - cell "artifact.exported" [ref=f2e2129]
+                  - cell "—" [ref=f2e2130]
+                  - cell "—" [ref=f2e2131]
+                  - 'cell "{\"slug\":\"warm-ember-26cfba\",\"format\":\"docx\",\"version\":1,\"bytes\":9548,\"public_lin" [ref=f2e2132]'
+                - row [ref=f2e2133] [cursor=pointer]:
+                  - cell [ref=f2e2134]:
+                    - button "Toggle details for audit entry 322" [ref=f2e2135]: "322"
+                  - cell "12/3/2026, 9:45:31 PM" [ref=f2e2136]
+                  - cell "dev@localhost" [ref=f2e2137]
+                  - cell "artifact.exported" [ref=f2e2139]
+                  - cell "—" [ref=f2e2140]
+                  - cell "—" [ref=f2e2141]
+                  - 'cell "{\"slug\":\"keen-cedar-25a03c\",\"format\":\"zip\",\"version\":1,\"bytes\":822,\"public_link\"" [ref=f2e2142]'
+                - row [ref=f2e2143] [cursor=pointer]:
+                  - cell [ref=f2e2144]:
+                    - button "Toggle details for audit entry 321" [ref=f2e2145]: "321"
+                  - cell "12/3/2026, 9:45:31 PM" [ref=f2e2146]
+                  - cell "dev@localhost" [ref=f2e2147]
+                  - cell "artifact.downloaded" [ref=f2e2149]
+                  - cell "—" [ref=f2e2150]
+                  - cell "—" [ref=f2e2151]
+                  - 'cell "{\"slug\":\"rapid-harbor-0339e6\",\"version\":1,\"bundle\":true,\"public_link\":false}" [ref=f2e2152]'
+                - row [ref=f2e2153] [cursor=pointer]:
+                  - cell [ref=f2e2154]:
+                    - button "Toggle details for audit entry 320" [ref=f2e2155]: "320"
+                  - cell "12/3/2026, 9:45:31 PM" [ref=f2e2156]
+                  - cell "dev@localhost" [ref=f2e2157]
+                  - cell "artifact.exported" [ref=f2e2159]
+                  - cell "—" [ref=f2e2160]
+                  - cell "—" [ref=f2e2161]
+                  - 'cell "{\"slug\":\"rapid-harbor-0339e6\",\"format\":\"zip\",\"version\":1,\"bytes\":1126,\"public_li" [ref=f2e2162]'
+                - row [ref=f2e2163] [cursor=pointer]:
+                  - cell [ref=f2e2164]:
+                    - button "Toggle details for audit entry 319" [ref=f2e2165]: "319"
+                  - cell "12/3/2026, 9:45:31 PM" [ref=f2e2166]
+                  - cell "dev@localhost" [ref=f2e2167]
+                  - cell "artifact.exported" [ref=f2e2169]
+                  - cell "—" [ref=f2e2170]
+                  - cell "—" [ref=f2e2171]
+                  - 'cell "{\"slug\":\"vivid-orbit-5bf964\",\"format\":\"pdf\",\"version\":1,\"bytes\":14468,\"public_li" [ref=f2e2172]'
+                - row [ref=f2e2173] [cursor=pointer]:
+                  - cell [ref=f2e2174]:
+                    - button "Toggle details for audit entry 318" [ref=f2e2175]: "318"
+                  - cell "12/3/2026, 9:45:30 PM" [ref=f2e2176]
+                  - cell "dev@localhost" [ref=f2e2177]
+                  - cell "artifact.exported" [ref=f2e2179]
+                  - cell "—" [ref=f2e2180]
+                  - cell "—" [ref=f2e2181]
+                  - 'cell "{\"slug\":\"keen-cedar-25a03c\",\"format\":\"pdf\",\"version\":1,\"bytes\":16279,\"public_lin" [ref=f2e2182]'
+                - row [ref=f2e2183] [cursor=pointer]:
+                  - cell [ref=f2e2184]:
+                    - button "Toggle details for audit entry 317" [ref=f2e2185]: "317"
+                  - cell "12/3/2026, 9:45:29 PM" [ref=f2e2186]
+                  - cell "dev@localhost" [ref=f2e2187]
+                  - cell "artifact.exported" [ref=f2e2189]
+                  - cell "—" [ref=f2e2190]
+                  - cell "—" [ref=f2e2191]
+                  - 'cell "{\"slug\":\"polar-ridge-bbc923\",\"format\":\"pdf\",\"version\":1,\"bytes\":10590,\"public_li" [ref=f2e2192]'
+                - row [ref=f2e2193] [cursor=pointer]:
+                  - cell [ref=f2e2194]:
+                    - button "Toggle details for audit entry 316" [ref=f2e2195]: "316"
+                  - cell "12/3/2026, 9:45:28 PM" [ref=f2e2196]
+                  - cell "dev@localhost" [ref=f2e2197]
+                  - cell "artifact.exported" [ref=f2e2199]
+                  - cell "—" [ref=f2e2200]
+                  - cell "—" [ref=f2e2201]
+                  - 'cell "{\"slug\":\"warm-ember-26cfba\",\"format\":\"pptx\",\"version\":1,\"bytes\":46765,\"public_li" [ref=f2e2202]'
+                - row [ref=f2e2203] [cursor=pointer]:
+                  - cell [ref=f2e2204]:
+                    - button "Toggle details for audit entry 315" [ref=f2e2205]: "315"
+                  - cell "12/3/2026, 9:45:28 PM" [ref=f2e2206]
+                  - cell "dev@localhost" [ref=f2e2207]
+                  - cell "artifact.exported" [ref=f2e2209]
+                  - cell "—" [ref=f2e2210]
+                  - cell "—" [ref=f2e2211]
+                  - 'cell "{\"slug\":\"sunny-beacon-bde97d\",\"format\":\"xlsx\",\"version\":1,\"bytes\":6464,\"public_l" [ref=f2e2212]'
+                - row [ref=f2e2213] [cursor=pointer]:
+                  - cell [ref=f2e2214]:
+                    - button "Toggle details for audit entry 314" [ref=f2e2215]: "314"
+                  - cell "12/3/2026, 9:45:27 PM" [ref=f2e2216]
+                  - cell "dev@localhost" [ref=f2e2217]
+                  - cell "artifact.exported" [ref=f2e2219]
+                  - cell "—" [ref=f2e2220]
+                  - cell "—" [ref=f2e2221]
+                  - 'cell "{\"slug\":\"warm-cedar-96b9d9\",\"format\":\"xlsx\",\"version\":1,\"bytes\":6606,\"public_lin" [ref=f2e2222]'
+                - row [ref=f2e2223] [cursor=pointer]:
+                  - cell [ref=f2e2224]:
+                    - button "Toggle details for audit entry 313" [ref=f2e2225]: "313"
+                  - cell "12/3/2026, 9:45:27 PM" [ref=f2e2226]
+                  - cell "dev@localhost" [ref=f2e2227]
+                  - cell "artifact.exported" [ref=f2e2229]
+                  - cell "—" [ref=f2e2230]
+                  - cell "—" [ref=f2e2231]
+                  - 'cell "{\"slug\":\"clever-valley-548f45\",\"format\":\"xlsx\",\"version\":1,\"bytes\":6516,\"public_" [ref=f2e2232]'
+                - row [ref=f2e2233] [cursor=pointer]:
+                  - cell [ref=f2e2234]:
+                    - button "Toggle details for audit entry 312" [ref=f2e2235]: "312"
+                  - cell "12/3/2026, 9:45:26 PM" [ref=f2e2236]
+                  - cell "dev@localhost" [ref=f2e2237]
+                  - cell "artifact.exported" [ref=f2e2239]
+                  - cell "—" [ref=f2e2240]
+                  - cell "—" [ref=f2e2241]
+                  - 'cell "{\"slug\":\"crisp-forest-95b625\",\"format\":\"pdf\",\"version\":1,\"bytes\":13401,\"public_l" [ref=f2e2242]'
+                - row [ref=f2e2243] [cursor=pointer]:
+                  - cell [ref=f2e2244]:
+                    - button "Toggle details for audit entry 311" [ref=f2e2245]: "311"
+                  - cell "12/3/2026, 9:45:26 PM" [ref=f2e2246]
+                  - cell "dev@localhost" [ref=f2e2247]
+                  - cell "artifact.exported" [ref=f2e2249]
+                  - cell "—" [ref=f2e2250]
+                  - cell "—" [ref=f2e2251]
+                  - 'cell "{\"slug\":\"crisp-forest-95b625\",\"format\":\"pptx\",\"version\":1,\"bytes\":56549,\"public_" [ref=f2e2252]'
+    - contentinfo [ref=f2e51]:
+      - generic [ref=f2e52]:
+        - generic [ref=f2e53]: Curio — agent artifacts platform
+        - generic [aria-hidden] [ref=f2e54]: ·
+        - generic [ref=f2e55]: Local-first, self-hosted, no third-party requests.
+        - generic [ref=f2e56]: F6
+        - generic [ref=f2e57]: cycles regions
+  - region "Notifications"
+  - generic [ref=f2e58]: 1 confirmation waiting for review

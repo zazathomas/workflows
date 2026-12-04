@@ -1,0 +1,495 @@
+- generic:
+  - generic:
+    - generic [aria-hidden]:
+      - link:
+        - /url: "#main-canvas"
+        - text: Skip to content
+      - banner:
+        - generic:
+          - link:
+            - /url: /
+            - generic: Curio
+          - generic:
+            - button: K
+            - button:
+              - generic: Dark
+            - button
+            - generic: dev@localhost
+            - button: Sign out
+      - generic:
+        - navigation:
+          - list:
+            - listitem:
+              - link:
+                - /url: /
+                - generic [aria-hidden]: "[1]"
+                - generic: Gallery
+            - listitem:
+              - link:
+                - /url: /settings
+                - generic [aria-hidden]: "[2]"
+                - generic: Settings
+            - listitem:
+              - link:
+                - /url: /admin
+                - generic [aria-hidden]: "[3]"
+                - generic: Operator
+            - listitem:
+              - link:
+                - /url: /confirmations
+                - generic [aria-hidden]: "[4]"
+                - generic: Confirmations
+                - generic: "1"
+        - main:
+          - generic:
+            - generic:
+              - generic:
+                - heading [level=1]: Artifacts
+                - paragraph: Everything agents and teammates publish, versioned at a stable URL.
+              - button: New artifact
+            - generic:
+              - complementary:
+                - generic:
+                  - heading [level=2]: Directories
+                  - generic: "3"
+                - tree:
+                  - treeitem [selected]:
+                    - generic:
+                      - button [pressed]:
+                        - generic: All my artifacts
+                  - treeitem:
+                    - generic:
+                      - button:
+                        - generic: zaza
+                      - generic: "0"
+                      - button
+                      - button
+                  - treeitem [expanded]:
+                    - generic:
+                      - button
+                      - button:
+                        - generic: zazzaa
+                      - generic: "0"
+                      - button
+                      - button
+                    - group:
+                      - treeitem:
+                        - generic:
+                          - button:
+                            - generic: test
+                          - generic: "1"
+                          - button
+                          - button
+                - paragraph: Drag artifacts or folders to organize.
+                - generic:
+                  - generic: New folder name
+                  - textbox:
+                    - /placeholder: New folder name
+                  - button: Create folder
+              - generic:
+                - generic:
+                  - tablist:
+                    - tab [selected]: Owned
+                    - tab: Shared with me
+                    - tab: Templates
+                    - tab: This session
+                  - group:
+                    - button: Grid view
+                    - button [pressed]: Table view
+                - generic:
+                  - generic: Search artifacts
+                  - textbox:
+                    - /placeholder: Search title or content
+                  - generic: Filter by type
+                  - button [expanded]:
+                    - generic: All types
+                  - generic: Filter by tag
+                  - combobox
+                  - button: ★ Starred
+                - generic:
+                  - table:
+                    - rowgroup:
+                      - row:
+                        - columnheader:
+                          - checkbox
+                        - columnheader:
+                          - button:
+                            - text: Title
+                            - generic [aria-hidden]: ↕
+                        - columnheader:
+                          - button:
+                            - text: Type
+                            - generic [aria-hidden]: ↕
+                        - columnheader:
+                          - button:
+                            - text: Role
+                            - generic [aria-hidden]: ↕
+                        - columnheader:
+                          - button:
+                            - text: Version
+                            - generic [aria-hidden]: ↕
+                        - columnheader:
+                          - button:
+                            - text: Updated
+                            - generic [aria-hidden]: ▼
+                        - columnheader:
+                          - generic: Status
+                        - columnheader:
+                          - generic: Actions
+                    - rowgroup:
+                      - row:
+                        - cell:
+                          - checkbox
+                        - cell:
+                          - generic:
+                            - button: ☆
+                            - link:
+                              - /url: /a/amber-ember-70e180
+                              - text: "Example Board: Release 4.2 — Epics, Tasks & Subtasks"
+                        - cell: Board
+                        - cell: owner
+                        - cell: v14
+                        - cell: 1h ago
+                        - cell
+                        - cell:
+                          - button:
+                            - generic [aria-hidden]: ⋯
+                      - row:
+                        - cell:
+                          - checkbox
+                        - cell:
+                          - generic:
+                            - button: ☆
+                            - link:
+                              - /url: /a/hidden-ridge-9ce6c2
+                              - text: Untitled
+                        - cell: CSV
+                        - cell: owner
+                        - cell: v1
+                        - cell: 1h ago
+                        - cell
+                        - cell:
+                          - button:
+                            - generic [aria-hidden]: ⋯
+                      - row:
+                        - cell:
+                          - checkbox
+                        - cell:
+                          - generic:
+                            - button: ☆
+                            - link:
+                              - /url: /a/humble-beacon-3a8a89
+                              - text: Curio MCP/API — Developer Fix Checklist
+                        - cell: Markdown
+                        - cell: owner
+                        - cell: v1
+                        - cell: 1h ago
+                        - cell
+                        - cell:
+                          - button:
+                            - generic [aria-hidden]: ⋯
+                      - row:
+                        - cell:
+                          - checkbox
+                        - cell:
+                          - generic:
+                            - button: ☆
+                            - link:
+                              - /url: /a/solar-nebula-2a6bf2
+                              - text: probe code weird lang
+                        - cell: Code
+                        - cell: owner
+                        - cell: v1
+                        - cell: 1h ago
+                        - cell
+                        - cell:
+                          - button:
+                            - generic [aria-hidden]: ⋯
+                      - row:
+                        - cell:
+                          - checkbox
+                        - cell:
+                          - generic:
+                            - button: ☆
+                            - link:
+                              - /url: /a/nimble-kettle-6965b4
+                              - text: probe slides malformed
+                        - cell: Slides
+                        - cell: owner
+                        - cell: v1
+                        - cell: 1h ago
+                        - cell
+                        - cell:
+                          - button:
+                            - generic [aria-hidden]: ⋯
+                      - row:
+                        - cell:
+                          - checkbox
+                        - cell:
+                          - generic:
+                            - button: ☆
+                            - link:
+                              - /url: /a/rapid-river-db7f67
+                              - text: probe svg bad xml
+                        - cell: SVG
+                        - cell: owner
+                        - cell: v1
+                        - cell: 1h ago
+                        - cell
+                        - cell:
+                          - button:
+                            - generic [aria-hidden]: ⋯
+                      - row:
+                        - cell:
+                          - checkbox
+                        - cell:
+                          - generic:
+                            - button: ☆
+                            - link:
+                              - /url: /a/silent-quartz-a78aba
+                              - text: probe csv bad quotes
+                        - cell: CSV
+                        - cell: owner
+                        - cell: v1
+                        - cell: 1h ago
+                        - cell
+                        - cell:
+                          - button:
+                            - generic [aria-hidden]: ⋯
+                      - row:
+                        - cell:
+                          - checkbox
+                        - cell:
+                          - generic:
+                            - button: ☆
+                            - link:
+                              - /url: /a/swift-ember-87d631
+                              - text: probe mermaid garbage
+                        - cell: Mermaid
+                        - cell: owner
+                        - cell: v1
+                        - cell: 1h ago
+                        - cell
+                        - cell:
+                          - button:
+                            - generic [aria-hidden]: ⋯
+                      - row:
+                        - cell:
+                          - checkbox
+                        - cell:
+                          - generic:
+                            - button: ☆
+                            - link:
+                              - /url: /a/gentle-glacier-791370
+                              - text: Fork probe of markdown
+                        - cell: Markdown
+                        - cell: owner
+                        - cell: v1
+                        - cell: 1h ago
+                        - cell
+                        - cell:
+                          - button:
+                            - generic [aria-hidden]: ⋯
+                      - row:
+                        - cell:
+                          - checkbox
+                        - cell:
+                          - generic:
+                            - button: ☆
+                            - link:
+                              - /url: /a/amber-ridge-fe6bce
+                              - text: Curio Error Page Options — 404 & 403/401
+                        - cell: HTML
+                        - cell: owner
+                        - cell: v3
+                        - cell: 10h ago
+                        - cell
+                        - cell:
+                          - button:
+                            - generic [aria-hidden]: ⋯
+                      - row:
+                        - cell:
+                          - checkbox
+                        - cell:
+                          - generic:
+                            - button: ☆
+                            - link:
+                              - /url: /a/vivid-comet-c1ca33
+                              - text: Argo Workflows UI — 5 Curio-Feel Design Concepts
+                        - cell: React
+                        - cell: owner
+                        - cell: v2
+                        - cell: 1d ago
+                        - cell
+                        - cell:
+                          - button:
+                            - generic [aria-hidden]: ⋯
+                      - row:
+                        - cell:
+                          - checkbox
+                        - cell:
+                          - generic:
+                            - button: ☆
+                            - link:
+                              - /url: /a/hidden-beacon-860609
+                              - text: Argo Workflows UI — Curio-feel proposal
+                        - cell: React
+                        - cell: owner
+                        - cell: v4
+                        - cell: 1d ago
+                        - cell
+                        - cell:
+                          - button:
+                            - generic [aria-hidden]: ⋯
+                      - row:
+                        - cell:
+                          - checkbox
+                        - cell:
+                          - generic:
+                            - button: ☆
+                            - link:
+                              - /url: /a/faint-harbor-59537b
+                              - text: Getting Started with Curio
+                        - cell: React
+                        - cell: owner
+                        - cell: v1
+                        - cell: 1d ago
+                        - cell
+                        - cell:
+                          - button:
+                            - generic [aria-hidden]: ⋯
+                      - row:
+                        - cell:
+                          - checkbox
+                        - cell:
+                          - generic:
+                            - button: ☆
+                            - link:
+                              - /url: /a/quiet-yacht-1a4250
+                              - text: test
+                        - cell: Markdown
+                        - cell: owner
+                        - cell: v5
+                        - cell: 1d ago
+                        - cell:
+                          - generic:
+                            - button:
+                              - generic: zazzaa / test
+                        - cell:
+                          - button:
+                            - generic [aria-hidden]: ⋯
+                      - row:
+                        - cell:
+                          - checkbox
+                        - cell:
+                          - generic:
+                            - button: ☆
+                            - link:
+                              - /url: /a/vivid-orbit-336b07
+                              - text: Curio Comment & Reply Design Systems (5 Options)
+                        - cell: HTML
+                        - cell: owner
+                        - cell: v1
+                        - cell: 2d ago
+                        - cell
+                        - cell:
+                          - button:
+                            - generic [aria-hidden]: ⋯
+                      - row:
+                        - cell:
+                          - checkbox
+                        - cell:
+                          - generic:
+                            - button: ☆
+                            - link:
+                              - /url: /a/steady-meadow-c7845d
+                              - text: Curio Logo & Favicon Concepts (5 Options)
+                        - cell: HTML
+                        - cell: owner
+                        - cell: v1
+                        - cell: 2d ago
+                        - cell
+                        - cell:
+                          - button:
+                            - generic [aria-hidden]: ⋯
+                      - row:
+                        - cell:
+                          - checkbox
+                        - cell:
+                          - generic:
+                            - button: ☆
+                            - link:
+                              - /url: /a/nimble-jungle-3f7edc
+                              - text: Crusoe Inference v2 — Product Launch
+                        - cell: React
+                        - cell: owner
+                        - cell: v2
+                        - cell: 2d ago
+                        - cell:
+                          - generic:
+                            - generic: "#crusoe"
+                            - generic: "#dashboard"
+                        - cell:
+                          - button:
+                            - generic [aria-hidden]: ⋯
+                      - row:
+                        - cell:
+                          - checkbox
+                        - cell:
+                          - generic:
+                            - button: ☆
+                            - link:
+                              - /url: /a/faint-meadow-877eb0
+                              - text: Crusoe Cloud — AI Factory Architecture
+                        - cell: Excalidraw
+                        - cell: owner
+                        - cell: v2
+                        - cell: 2d ago
+                        - cell:
+                          - generic:
+                            - generic: "#architecture"
+                            - generic: "#crusoe"
+                        - cell:
+                          - button:
+                            - generic [aria-hidden]: ⋯
+                      - row:
+                        - cell:
+                          - checkbox
+                        - cell:
+                          - generic:
+                            - button: ☆
+                            - link:
+                              - /url: /a/quiet-anchor-8209f2
+                              - text: test
+                        - cell: Markdown
+                        - cell: owner
+                        - cell: v8
+                        - cell: 2d ago
+                        - cell
+                        - cell:
+                          - button:
+                            - generic [aria-hidden]: ⋯
+                - generic: 19 shown
+      - contentinfo:
+        - generic:
+          - generic: Curio — agent artifacts platform
+          - generic [aria-hidden]: ·
+          - generic: Local-first, self-hosted, no third-party requests.
+          - generic: F6
+          - generic: cycles regions
+    - region [aria-hidden]
+    - generic: 1 confirmation waiting for review
+  - menu [active] [ref=e1043]:
+    - menuitem "All types" [ref=e1044] [cursor=pointer]
+    - menuitem "HTML" [ref=e1048] [cursor=pointer]
+    - menuitem "React" [ref=e1050] [cursor=pointer]
+    - menuitem "Markdown" [ref=e1052] [cursor=pointer]
+    - menuitem "SVG" [ref=e1054] [cursor=pointer]
+    - menuitem "Mermaid" [ref=e1056] [cursor=pointer]
+    - menuitem "Code" [ref=e1058] [cursor=pointer]
+    - menuitem "CSV" [ref=e1060] [cursor=pointer]
+    - menuitem "JSON" [ref=e1062] [cursor=pointer]
+    - menuitem "Text" [ref=e1064] [cursor=pointer]
+    - menuitem "Slides" [ref=e1066] [cursor=pointer]
+    - menuitem "Excalidraw" [ref=e1068] [cursor=pointer]
+    - menuitem "Board" [ref=e1070] [cursor=pointer]

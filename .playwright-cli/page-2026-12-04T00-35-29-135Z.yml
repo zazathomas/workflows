@@ -1,0 +1,44 @@
+- generic [ref=f1e2]:
+  - generic [ref=f1e3]:
+    - link "Skip to content" [ref=f1e4] [cursor=pointer]:
+      - /url: "#main-canvas"
+    - banner [ref=f1e5]:
+      - generic [ref=f1e6]:
+        - link "Curio" [ref=f1e7] [cursor=pointer]:
+          - /url: /
+        - generic [ref=f1e13]:
+          - button "Open command palette (Ctrl+K)" [ref=f1e14]: K
+          - 'button "Switch theme (current: Dark)" [ref=f1e17]':
+            - generic [ref=f1e20]: Dark
+          - button "Keyboard shortcuts (press question mark)" [ref=f1e21]
+          - generic "dev@localhost" [ref=f1e25]
+          - button "Sign out" [ref=f1e26]
+    - generic [ref=f1e30]:
+      - navigation "Primary" [ref=f1e31]:
+        - list [ref=f1e32]:
+          - listitem [ref=f1e33]:
+            - link "Gallery" [ref=f1e34] [cursor=pointer]:
+              - /url: /
+              - generic [aria-hidden] [ref=f1e35]: "[1]"
+          - listitem [ref=f1e37]:
+            - link "Settings" [ref=f1e38] [cursor=pointer]:
+              - /url: /settings
+              - generic [aria-hidden] [ref=f1e39]: "[2]"
+          - listitem [ref=f1e41]:
+            - link "Operator" [ref=f1e42] [cursor=pointer]:
+              - /url: /admin
+              - generic [aria-hidden] [ref=f1e43]: "[3]"
+          - listitem [ref=f1e45]:
+            - link "Confirmations" [ref=f1e46] [cursor=pointer]:
+              - /url: /confirmations
+              - generic [aria-hidden] [ref=f1e47]: "[4]"
+      - main [ref=f1e49]:
+        - status [ref=f1e50]: Loading…
+    - contentinfo [ref=f1e51]:
+      - generic [ref=f1e52]:
+        - generic [ref=f1e53]: Curio — agent artifacts platform
+        - generic [aria-hidden] [ref=f1e54]: ·
+        - generic [ref=f1e55]: Local-first, self-hosted, no third-party requests.
+        - generic [ref=f1e56]: F6
+        - generic [ref=f1e57]: cycles regions
+  - region "Notifications"

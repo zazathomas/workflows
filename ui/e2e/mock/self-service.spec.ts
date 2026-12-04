@@ -213,7 +213,7 @@ test('a marked run action appears across pages and opens its link without leavin
     await page.getByRole('button', {name: 'Run job', exact: true}).last().click();
     await expect(page).toHaveURL(/\/workflows\/argo\/sample-run/);
     expect(submitOptions.annotations).toContain('workflows-ui-action-marker=NEEDS_USER_ACTION:');
-    await page.getByRole('button', {name: 'Reports', exact: true}).click();
+    await page.getByRole('link', {name: 'Reports', exact: true}).click();
     await expect(page).toHaveURL(/\/reports/);
     const dialog = page.getByRole('dialog', {name: 'Sign in to continue'});
     await expect(dialog).toBeVisible();
@@ -1089,13 +1089,18 @@ test('theme switch remains accessible inside mobile navigation', async ({page}) 
     await page.goto('/workflows/argo');
     await expect(page.getByRole('button', {name: 'Switch to dark mode'})).toHaveCount(0);
     await page.getByRole('button', {name: 'Open navigation'}).click();
-    const toggle = page.getByRole('navigation', {name: 'Primary navigation'}).getByRole('button', {name: 'Switch to dark mode'});
+    // While open on a phone, the navigation is a modal drawer: a dialog, with the page behind it inert.
+    const drawer = page.getByRole('dialog', {name: 'Primary navigation'});
+    await expect(drawer).toHaveAttribute('aria-modal', 'true');
+    await expect(page.locator('main')).toHaveJSProperty('inert', true);
+    const toggle = drawer.getByRole('button', {name: 'Switch to dark mode'});
     await expect(toggle).toBeVisible();
     await toggle.focus();
     await page.keyboard.press('Enter');
     await expect(page.getByRole('button', {name: 'Switch to light mode'})).toHaveAttribute('aria-pressed', 'true');
     await page.keyboard.press('Escape');
     await expect(page.getByRole('button', {name: 'Open navigation'})).toBeFocused();
+    await expect(page.locator('main')).toHaveJSProperty('inert', false);
 });
 
 test('collapsed navigation centers icons within each item', async ({page}) => {
@@ -1114,7 +1119,7 @@ test('collapsed navigation centers icons within each item', async ({page}) => {
     );
     expect(offsets.every(offset => offset < 1)).toBe(true);
     await page.getByRole('button', {name: 'Expand navigation'}).click();
-    await expect(page.getByRole('button', {name: 'Jobs', exact: true}).locator('span')).toBeVisible();
+    await expect(page.getByRole('link', {name: 'Jobs', exact: true}).locator('span')).toBeVisible();
 });
 
 test('job launch remains usable at a narrow viewport', async ({page}) => {

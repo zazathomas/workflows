@@ -6,6 +6,8 @@ test('renders every DAG node and opens the node-info panel', async ({api, workfl
     await api.waitForPhase(name, 'Succeeded');
 
     await workflowDetailsPage.goto(name);
+    // The details page opens on its Overview; the DAG lives on the Graph tab.
+    await workflowDetailsPage.openTab('Graph');
 
     for (const task of DAG_TASKS) {
         await expect(workflowDetailsPage.node(task)).toBeVisible();

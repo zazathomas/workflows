@@ -8,18 +8,17 @@ function quote(value: string): string {
 }
 
 // Page object for the workflow details page (ui/src/workflows/components/workflow-details):
-// its operation toolbar, the DAG graph and the node-info side panel.
+// its command bar, view tabs, the DAG graph and the node-info side panel.
 export class WorkflowDetailsPage {
-    readonly toolbar: Locator;
+    readonly actions: Locator;
     readonly graph: Locator;
     readonly nodeInfo: Locator;
     readonly panel: Locator;
 
     constructor(private readonly page: Page) {
-        // argo-ui's TopBar renders the breadcrumb bar as `top-bar` and the action
-        // menu below it as `top-bar row`, so both classes are needed to pick out
-        // the operation buttons.
-        this.toolbar = page.locator('.top-bar.row');
+        // The command bar shows the primary operations (Retry, Resubmit, Resume)
+        // and Logs as buttons; every other operation sits in the More actions menu.
+        this.actions = page.locator('.workflow-details__actions');
         this.graph = page.locator('.graph');
         this.nodeInfo = page.locator('.workflow-node-info');
         this.panel = page.locator('.sliding-panel--opened .sliding-panel__body');
@@ -50,19 +49,38 @@ export class WorkflowDetailsPage {
     }
 
     /**
-     * A toolbar operation button (Retry, Resubmit, Terminate, Delete, ...).
-     * WorkflowOperationsMap only offers the operations that are legal for the
-     * current phase, so these appear and disappear as a workflow progresses.
+     * A command-bar button: a primary operation (Retry, Resubmit, Resume) or
+     * Logs. WorkflowOperationsMap only offers the operations that are legal for
+     * the current phase, so these appear and disappear as a workflow progresses.
      */
     operation(title: string): Locator {
-        return this.toolbar.getByRole('button', {name: title});
+        return this.actions.getByRole('button', {name: title, exact: true});
     }
 
-    async openTab(title: 'Summary' | 'Events' | 'Timeline' | 'Workflow'): Promise<void> {
-        await this.page.locator(`.workflow-details__topbar-buttons a[title="${title}"]`).click();
+    /**
+     * Runs an operation wherever the command bar puts it: as a button, or as an
+     * item in the More actions menu (Stop, Terminate, Delete, ...). Waiting for
+     * the item is itself an assertion that the page reflects the live phase.
+     */
+    async runOperation(title: string): Promise<void> {
+        const button = this.operation(title);
+        const more = this.actions.getByRole('button', {name: /More actions/});
+        // Both render together once the workflow has loaded; wait for that before
+        // deciding where the operation lives.
+        await expect(button.or(more).first()).toBeVisible();
+        if (await button.isVisible()) {
+            await button.click();
+            return;
+        }
+        await this.actions.getByRole('button', {name: /More actions/}).click();
+        await this.page.getByRole('menuitem', {name: title, exact: true}).click();
     }
 
-    /** The value cell of a row in the Summary tab's attribute table, e.g. `Status`. */
+    async openTab(title: 'Overview' | 'Graph' | 'Events' | 'Timeline'): Promise<void> {
+        await this.page.getByRole('tablist', {name: 'Workflow views'}).getByRole('tab', {name: title}).click();
+    }
+
+    /** The value cell of a row in the Overview tab's attribute table, e.g. `Status`. */
     summaryAttribute(title: string): Locator {
         return this.page
             .locator('.white-box__details-row')

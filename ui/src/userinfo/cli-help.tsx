@@ -1,6 +1,7 @@
 import * as React from 'react';
-import {createRef, useState} from 'react';
+import {useState} from 'react';
 
+import {copyText} from '../shared/clipboard';
 import {Notice} from '../shared/components/notice';
 
 export function CliHelp() {
@@ -9,14 +10,9 @@ export function CliHelp() {
         .getElementsByTagName('base')[0]
         .href.toString()
         .replace(document.location.protocol + '//' + document.location.host + '/', '');
-    const argoToken = (
-        decodeURIComponent(document.cookie)
-            .split(';')
-            .map(x => x.trim())
-            .find(x => x.startsWith('authorization=')) || ''
-    ).replace(/^authorization="?(.*?)"?$/, '$1');
-
-    const exportToken = argoToken || '<your-token>';
+    // The session cookie is HttpOnly, so scripts cannot read the token, which
+    // is the point. Users paste their own token into the snippet.
+    const exportToken = '<your-token>';
     const text = `export ARGO_SERVER='${document.location.hostname}:${document.location.port || (argoSecure ? 443 : 80)}'
 export ARGO_HTTP1=true
 export ARGO_SECURE=${argoSecure ? 'true' : 'false'}
@@ -29,7 +25,6 @@ export KUBECONFIG=/dev/null ;# recommended
 argo list`;
 
     const [copied, setCopied] = useState(false);
-    const hiddenText = createRef<HTMLTextAreaElement>();
     return (
         <>
             <Notice>
@@ -41,18 +36,15 @@ argo list`;
                     </a>{' '}
                     before you start.
                 </p>
-                <div style={{fontFamily: 'monospace', whiteSpace: 'pre', margin: 20}}>{argoToken ? text.replace(argoToken, '[REDACTED]') : text}</div>
+                <div style={{fontFamily: 'monospace', whiteSpace: 'pre', margin: 20}}>{text}</div>
                 <p>For help with options such as ARGO_INSECURE_SKIP_VERIFY, ARGO_NAMESPACE and ARGO_INSTANCEID, run: `argo --help`.</p>
                 <div>
                     <button
+                        type='button'
                         className='argo-button argo-button--base-o'
                         disabled={copied}
-                        onClick={() => {
-                            const x = hiddenText.current;
-                            x.select();
-                            x.setSelectionRange(0, 99999);
-                            document.execCommand('copy');
-                            setCopied(true);
+                        onClick={async () => {
+                            setCopied(await copyText(text));
                         }}>
                         {copied ? (
                             <>
@@ -66,7 +58,6 @@ argo list`;
                     </button>
                 </div>
             </Notice>
-            <textarea ref={hiddenText} style={{width: 0, height: 0, opacity: 0}} defaultValue={text} />
         </>
     );
 }

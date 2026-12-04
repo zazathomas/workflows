@@ -17,7 +17,6 @@ import (
 	"github.com/argoproj/argo-workflows/v4/server/workflow/store"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
-	"github.com/argoproj/argo-workflows/v4/workflow/hydrator"
 )
 
 var runViewLatency = promauto.NewHistogramVec(prometheus.HistogramOpts{
@@ -25,20 +24,15 @@ var runViewLatency = promauto.NewHistogramVec(prometheus.HistogramOpts{
 	Help: "Latency of authorized fork run-view requests.",
 }, []string{"view"})
 
-// RunView returns a compact projection from the server's existing reflected
-// Workflow store. The projections do not include Workflow specs, parameters,
-// or non-gate node data, and never query the archive's offloaded nodes in bulk.
+// RunView returns a compact summary projection from the server's reflected
+// Workflow store. Projections omit Workflow specs, parameters, and node status.
 type RunView struct {
-	store interface {
-		store.WorkflowLister
-		CountApprovalGates(context.Context, string) (int64, error)
-	}
-	hydrator hydrator.Interface
-	slots    chan struct{}
+	store store.WorkflowLister
+	slots chan struct{}
 }
 
-func NewRunView(lister *store.SQLiteStore, hydrate hydrator.Interface) *RunView {
-	return &RunView{store: lister, hydrator: hydrate, slots: make(chan struct{}, 8)}
+func NewRunView(lister store.WorkflowLister) *RunView {
+	return &RunView{store: lister, slots: make(chan struct{}, 8)}
 }
 
 func (h *RunView) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -57,15 +51,11 @@ func (h *RunView) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view := q.Get("view")
-	gates := view == "gates"
-	if !gates && view != "summary" && view != "gate-count" {
+	if view != "summary" {
 		http.Error(w, "invalid view", http.StatusBadRequest)
 		return
 	}
-	limit := 160
-	if gates {
-		limit = 32
-	}
+	const limit = 160
 	offset := 0
 	if raw := q.Get("continue"); raw != "" {
 		var err error
@@ -95,24 +85,7 @@ func (h *RunView) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	started := time.Now()
 	defer func() { runViewLatency.WithLabelValues(view).Observe(time.Since(started).Seconds()) }()
-	if view == "gate-count" {
-		count, err := h.store.CountApprovalGates(ctx, namespace)
-		if err != nil {
-			w.Header().Set("Retry-After", "5")
-			http.Error(w, "approval count is not ready", http.StatusServiceUnavailable)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Cache-Control", "no-store")
-		_ = json.NewEncoder(w).Encode(struct {
-			Count int64 `json:"count"`
-		}{count})
-		return
-	}
 	opts := metav1.ListOptions{Limit: int64(limit + 1), Continue: strconv.Itoa(offset)}
-	if gates {
-		opts.LabelSelector = common.LabelKeyPhase + "=" + string(wfv1.WorkflowRunning)
-	}
 	list, err := h.store.ListWorkflows(ctx, namespace, "", "", "", opts)
 	if err != nil {
 		logging.RequireLoggerFromContext(ctx).WithError(err).Warn(ctx, "run view failed")
@@ -125,24 +98,14 @@ func (h *RunView) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		list.Items = list.Items[:limit]
 	}
 	for i := range list.Items {
-		wf := &list.Items[i]
-		if gates {
-			if err := h.hydrator.Hydrate(ctx, wf); err != nil {
-				logging.RequireLoggerFromContext(ctx).WithError(err).Warn(ctx, "gate view could not load workflow nodes")
-				http.Error(w, "gate view unavailable", http.StatusServiceUnavailable)
-				return
-			}
-		}
-		if summary, ok := projectWorkflow(wf, gates); ok {
-			out.Items = append(out.Items, summary)
-		}
+		out.Items = append(out.Items, projectWorkflow(&list.Items[i]))
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(out)
 }
 
-func projectWorkflow(wf *wfv1.Workflow, gates bool) (wfv1.Workflow, bool) {
+func projectWorkflow(wf *wfv1.Workflow) wfv1.Workflow {
 	out := wfv1.Workflow{
 		ObjectMeta: metav1.ObjectMeta{Name: wf.Name, Namespace: wf.Namespace, UID: wf.UID, CreationTimestamp: wf.CreationTimestamp},
 		Status:     wfv1.WorkflowStatus{Phase: wf.Status.Phase, StartedAt: wf.Status.StartedAt, FinishedAt: wf.Status.FinishedAt},
@@ -155,18 +118,5 @@ func projectWorkflow(wf *wfv1.Workflow, gates bool) (wfv1.Workflow, bool) {
 			out.Labels[key] = value
 		}
 	}
-	if gates {
-		if wf.Status.Phase != wfv1.WorkflowRunning {
-			return out, false
-		}
-		for nodeID, node := range wf.Status.Nodes {
-			if node.IsActiveSuspendNode() && !node.StartedAt.IsZero() {
-				if out.Status.Nodes == nil {
-					out.Status.Nodes = make(wfv1.Nodes)
-				}
-				out.Status.Nodes[nodeID] = wfv1.NodeStatus{ID: nodeID, Name: node.Name, DisplayName: node.DisplayName, StartedAt: node.StartedAt, Type: node.Type, Phase: node.Phase}
-			}
-		}
-	}
-	return out, !gates || len(out.Status.Nodes) != 0
+	return out
 }

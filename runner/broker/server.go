@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/lib/pq"
+	"golang.org/x/time/rate"
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/argoproj/argo-workflows/v4/pkg/runner/api"
@@ -30,22 +31,37 @@ type Config struct {
 	Namespace   string
 	Pool        string
 	PluginToken string
+	AdminToken  string
 	Concurrency int
 }
 
 type Server struct {
-	db                                  *sql.DB
-	scope, namespace, pool, pluginToken string
-	concurrency                         int
-	slots                               chan struct{}
-	claimSlots                          chan struct{}
+	db                                              *sql.DB
+	scope, namespace, pool, pluginToken, adminToken string
+	concurrency                                     int
+	slots                                           chan struct{}
+	claimSlots                                      chan struct{}
+	enrolSlots                                      chan struct{}
+	enrolLimit                                      *rate.Limiter
 }
 
 func NewServer(db *sql.DB, cfg Config) (*Server, error) {
-	if db == nil || len(validation.IsDNS1123Label(cfg.Namespace)) != 0 || len(validation.IsDNS1123Label(cfg.Pool)) != 0 || !validCredential(cfg.PluginToken) || cfg.Concurrency < 1 || cfg.Concurrency > 256 {
+	if db == nil || len(validation.IsDNS1123Label(cfg.Namespace)) != 0 || len(validation.IsDNS1123Label(cfg.Pool)) != 0 || !validCredential(cfg.PluginToken) || (cfg.AdminToken != "" && !validCredential(cfg.AdminToken)) || cfg.Concurrency < 1 || cfg.Concurrency > 256 {
 		return nil, errors.New("broker requires a database, DNS-label namespace and pool, random plugin token and concurrency between 1 and 256")
 	}
-	return &Server{db: db, scope: cfg.Namespace + "/" + cfg.Pool, namespace: cfg.Namespace, pool: cfg.Pool, pluginToken: cfg.PluginToken, concurrency: cfg.Concurrency, slots: make(chan struct{}, 128), claimSlots: make(chan struct{}, 80)}, nil
+	return &Server{
+		db:          db,
+		scope:       cfg.Namespace + "/" + cfg.Pool,
+		namespace:   cfg.Namespace,
+		pool:        cfg.Pool,
+		pluginToken: cfg.PluginToken,
+		adminToken:  cfg.AdminToken,
+		concurrency: cfg.Concurrency,
+		slots:       make(chan struct{}, 128),
+		claimSlots:  make(chan struct{}, 80),
+		enrolSlots:  make(chan struct{}, 8),
+		enrolLimit:  rate.NewLimiter(rate.Limit(4), 16),
+	}, nil
 }
 
 func validCredential(token string) bool {
@@ -83,12 +99,40 @@ func (s *Server) Mint(ctx context.Context, ttl time.Duration) (string, error) {
 }
 
 func (s *Server) Revoke(ctx context.Context, id string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE runner_broker_workers SET active=false WHERE id=$1 AND scope=$2`, id, s.scope)
+	_, err := s.db.ExecContext(ctx, `UPDATE runner_broker_workers SET active=false, draining=false WHERE id=$1 AND scope=$2`, id, s.scope)
+	return err
+}
+
+// Drain marks an active worker as draining (or resumes it when draining is false).
+// Draining workers cannot claim new jobs but may finish their current attempt.
+func (s *Server) Drain(ctx context.Context, id string, draining bool) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE runner_broker_workers SET draining=$3 WHERE id=$1 AND scope=$2 AND active`, id, s.scope, draining)
 	return err
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	if r.URL.Path == api.APIPathPrefix+"/enrol" {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", 405)
+			return
+		}
+		if !s.enrolLimit.Allow() {
+			http.Error(w, "enrollment rate limit exceeded", 429)
+			return
+		}
+		select {
+		case s.enrolSlots <- struct{}{}:
+			defer func() { <-s.enrolSlots }()
+		default:
+			http.Error(w, "broker busy", 429)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+		defer cancel()
+		s.enrol(w, r.WithContext(ctx))
+		return
+	}
 	select {
 	case s.slots <- struct{}{}:
 		defer func() { <-s.slots }()
@@ -121,6 +165,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(w, 200, out)
 		return
 	}
+	if strings.HasPrefix(r.URL.Path, AdminPathPrefix) {
+		s.serveAdmin(w, r)
+		return
+	}
 	endpoint, ok := strings.CutPrefix(r.URL.Path, api.APIPathPrefix)
 	if !ok {
 		http.NotFound(w, r)
@@ -149,6 +197,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeError(w, errCapacity)
 			return
 		}
+		if err := s.touchWorker(ctx, worker); err != nil {
+			writeError(w, err)
+			return
+		}
 		// Poll briefly so idle hosts don't generate database traffic every second.
 		for i := 0; i < 4; i++ {
 			job, err := s.claim(ctx, worker)
@@ -171,6 +223,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var in api.HeartbeatRequest
 		if json.Unmarshal(raw, &in) != nil || !validJobCredential(in.JobID, in.Token) {
 			http.Error(w, "invalid heartbeat", 400)
+			return
+		}
+		if err := s.touchWorker(ctx, worker); err != nil {
+			writeError(w, err)
 			return
 		}
 		active, err := s.heartbeat(ctx, worker, in)
@@ -204,8 +260,21 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "invalid key", 400)
 			return
 		}
-		if _, err = s.db.ExecContext(ctx, `UPDATE runner_broker_workers SET key=$3 WHERE id=$1 AND scope=$2 AND active`, worker, s.scope, []byte(key)); err != nil {
+		res, err := s.db.ExecContext(ctx, `UPDATE runner_broker_workers SET key=$3 WHERE id=$1 AND scope=$2 AND active`, worker, s.scope, []byte(key))
+		if err != nil {
+			var pqErr *pq.Error
+			if errors.As(err, &pqErr) && pqErr.Code == "23505" {
+				writeError(w, errConflict)
+				return
+			}
 			writeError(w, err)
+			return
+		}
+		if n, err := res.RowsAffected(); err != nil {
+			writeError(w, err)
+			return
+		} else if n != 1 {
+			writeError(w, errProof)
 			return
 		}
 		w.WriteHeader(204)
@@ -295,7 +364,7 @@ func (s *Server) enrol(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := "r-" + api.RandomHex(16)
-	if _, err = tx.ExecContext(r.Context(), `INSERT INTO runner_broker_workers(id,scope,key,labels) VALUES($1,$2,$3,$4)`, id, s.scope, []byte(key), textArray(in.Labels)); err != nil {
+	if _, err = tx.ExecContext(r.Context(), `INSERT INTO runner_broker_workers(id,scope,key,labels,hostname,version,flavour,last_seen) VALUES($1,$2,$3,$4,$5,$6,$7,clock_timestamp())`, id, s.scope, []byte(key), textArray(in.Labels), trimMeta(in.Hostname), trimMeta(in.Version), trimMeta(in.Flavour)); err != nil {
 		writeError(w, err)
 		return
 	}

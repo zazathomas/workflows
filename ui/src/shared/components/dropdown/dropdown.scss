@@ -11,15 +11,39 @@
         position: absolute;
         z-index: $notifications-z-index;
         padding: 1rem;
-        background-color: $white-color;
+        background-color: var(--surface);
         box-shadow: var(--shadow-raised);
-        transition: opacity .2s, transform .2s, visibility .2s;
+        transition:
+            opacity 0.2s,
+            transform 0.2s,
+            visibility 0.2s;
+
+        // The panel is a `popover`, so it lives in the top layer and cannot be
+        // clipped by an ancestor's overflow. The UA's default `inset: 0;
+        // margin: auto` is replaced either by the measured offsets the
+        // component sets when anchor positioning is unavailable, or by the
+        // rules below.
+        &[popover] {
+            position: fixed;
+            inset: auto;
+            margin: 0;
+        }
+
+        // Anchor positioning places and flips the panel relative to the trigger
+        // in CSS, replacing the measured offsets the component otherwise sets.
+        @supports (anchor-name: --a) {
+            position-area: block-end span-inline-end;
+            position-try-fallbacks: flip-block, flip-inline;
+        }
 
         &:not(.opened) {
             transform: translateY(-30%);
             opacity: 0;
             visibility: hidden;
-            transition: opacity .2s, transform .2s .2s, visibility .2s;
+            transition:
+                opacity 0.2s,
+                transform 0.2s 0.2s,
+                visibility 0.2s;
         }
 
         &.is-menu {

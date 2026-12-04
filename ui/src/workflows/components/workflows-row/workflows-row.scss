@@ -43,7 +43,9 @@
     display: none;
 }
 
-@media (max-width: 640px) {
+// Stacked card layout when the table's own inline size is small, not the
+// viewport: the same table also renders inside the details page and the drawer.
+@container (width < 640px) {
     .workflows-row__desktop {
         display: none;
     }

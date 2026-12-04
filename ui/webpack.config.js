@@ -1,8 +1,10 @@
-'use strict;' /* eslint-env node */
+'use strict;'; /* eslint-env node */
 
 const MonacoWebpackPlugin = require('monaco-editor-webpack-plugin');
 const CopyWebpackPlugin = require('copy-webpack-plugin');
 const HtmlWebpackPlugin = require('html-webpack-plugin');
+// eslint-disable-next-line @typescript-eslint/no-var-requires -- CommonJS webpack config, like the requires around it
+const MiniCssExtractPlugin = require('mini-css-extract-plugin');
 // const BundleAnalyzerPlugin = require('webpack-bundle-analyzer').BundleAnalyzerPlugin;
 const webpack = require('webpack');
 
@@ -16,6 +18,8 @@ if (!isProd) {
 
 console.log(`Bundling for ${isProd ? 'production' : 'development'}...`);
 
+const cssLoader = isProd ? MiniCssExtractPlugin.loader : 'style-loader';
+
 const config = {
     mode: isProd ? 'production' : 'development',
     entry: {
@@ -23,12 +27,20 @@ const config = {
     },
     output: {
         filename: '[name].[contenthash].js',
-        path: __dirname + '/dist/app',
+        path: __dirname + '/dist/app'
     },
 
     // Enable source maps in production for easier debugging, but use faster eval-source-map in development for better performance
     // Docs: https://webpack.js.org/configuration/devtool/
     devtool: isProd ? 'source-map' : 'eval-source-map',
+
+    optimization: {
+        // webpack's default minimizer also rewrites emitted HTML and strips
+        // attribute quotes, which breaks the server's `<base href="...">` rewrite
+        // for a non-root base href. html-webpack-plugin already minifies
+        // index.html with quote-preserving options (below).
+        minimizeOptions: {html: false}
+    },
 
     resolve: {
         extensions: ['.ts', '.tsx', '.js', '.json', '.ttf'],
@@ -47,13 +59,18 @@ const config = {
                 test: /\.js$/,
                 use: ['esbuild-loader']
             },
+            // Production extracts CSS into files the browser downloads in parallel
+            // with the scripts; injecting it from JavaScript at runtime delayed
+            // styling and needed `style-src 'unsafe-inline'`. `url: false` leaves
+            // url() references as written: they resolve against <base href>,
+            // which is where CopyWebpackPlugin puts the assets.
             {
                 test: /\.scss$/,
-                use: ['style-loader', 'raw-loader', 'sass-loader']
+                use: [cssLoader, {loader: 'css-loader', options: {url: false, import: false}}, 'sass-loader']
             },
             {
                 test: /\.css$/,
-                use: ['style-loader', 'raw-loader']
+                use: [cssLoader, {loader: 'css-loader', options: {url: false, import: false}}]
             },
             {
                 test: /\.(png|svg|jpg|jpeg|gif)$/i,
@@ -75,9 +92,21 @@ const config = {
         }),
         new HtmlWebpackPlugin({
             template: 'src/index.html',
-            // Inject <base href="..."> tag into <head> to support non-root base using "--base-href" or "ARGO_BASE_HREF"
-            base,
+            // src/index.html writes <base href="..."> itself, ahead of the assets
+            // it loads, to support a non-root base ("--base-href" or "ARGO_BASE_HREF").
+            baseHref: base,
+            // Quote-preserving, slash-dropping minification: the server rewrites
+            // the exact `<base href="...">` form for a non-root base href.
+            minify: isProd && {
+                collapseWhitespace: true,
+                removeComments: true,
+                removeRedundantAttributes: true,
+                removeScriptTypeAttributes: true,
+                removeStyleLinkTypeAttributes: true,
+                useShortDoctype: true
+            }
         }),
+        ...(isProd ? [new MiniCssExtractPlugin({filename: '[name].[contenthash].css', chunkFilename: '[name].[contenthash].css'})] : []),
         new CopyWebpackPlugin({
             patterns: [
                 {
@@ -89,8 +118,11 @@ const config = {
                     to: 'assets'
                 },
                 {
-                    from: 'node_modules/@fortawesome/fontawesome-free/webfonts',
-                    to: 'assets/fonts'
+                    // Only the woff2 faces the stylesheets load: every supported browser
+                    // takes the woff2 source first, so the TTFs were dead weight in the
+                    // server binary, and the v4 compatibility face is never referenced.
+                    from: 'node_modules/@fortawesome/fontawesome-free/webfonts/fa-{solid-900,regular-400,brands-400}.woff2',
+                    to: 'assets/fonts/[name][ext]'
                 },
                 {
                     from: '../api/openapi-spec/swagger.json',
@@ -126,7 +158,7 @@ const config = {
             index: base
         },
         devMiddleware: {
-            publicPath: base,
+            publicPath: base
         },
         headers: {
             'X-Frame-Options': 'SAMEORIGIN'
@@ -134,13 +166,14 @@ const config = {
         proxy: [
             {
                 // Proxy paths handled by the API server defined at https://github.com/argoproj/argo-workflows/blob/cb7ebd9393f3322abf455d906e39a3a976421b30/server/apiserver/argoserver.go#L413-L428
-                context: ['api/v1', 'artifact-files', 'artifacts', 'input-artifacts', 'artifacts-by-uid', 'input-artifacts-by-uid', 'upload-artifacts', 'oauth2', 'auth']
-                    .map(path => `${base}${path}`),
+                context: ['api/v1', 'artifact-files', 'artifacts', 'input-artifacts', 'artifacts-by-uid', 'input-artifacts-by-uid', 'upload-artifacts', 'oauth2', 'auth'].map(
+                    path => `${base}${path}`
+                ),
                 target: proxyTarget,
                 secure: false,
                 // Rewrite the base href for non-root paths
                 // Docs: https://github.com/chimurai/http-proxy-middleware?tab=readme-ov-file#pathrewrite-objectfunction
-                pathRewrite: { [`^${base}`]: '' },
+                pathRewrite: {[`^${base}`]: ''},
                 xfwd: true // add x-forwarded-* headers to simulate real-world reverse proxy servers
             }
         ]

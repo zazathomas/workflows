@@ -1,0 +1,82 @@
+- generic [ref=e2]:
+  - generic [ref=e3]:
+    - link "Skip to content" [ref=e4] [cursor=pointer]:
+      - /url: "#main-canvas"
+    - banner [ref=e5]:
+      - generic [ref=e6]:
+        - link "Curio" [ref=e7] [cursor=pointer]:
+          - /url: /
+        - generic [ref=e13]:
+          - button "Open command palette (Ctrl+K)" [ref=e14]: K
+          - 'button "Switch theme (current: Dark)" [ref=e17]'
+          - button "Keyboard shortcuts (press question mark)" [ref=e20]
+          - generic "dev@localhost" [ref=e24]
+          - button "Sign out" [ref=e25]
+    - generic [ref=e29]:
+      - navigation "Primary" [ref=e30]:
+        - list [ref=e31]:
+          - listitem [ref=e32]:
+            - link "Gallery" [ref=e33] [cursor=pointer]:
+              - /url: /
+              - generic [aria-hidden] [ref=e34]: "[1]"
+          - listitem [ref=e36]:
+            - link "Settings" [ref=e37] [cursor=pointer]:
+              - /url: /settings
+              - generic [aria-hidden] [ref=e38]: "[2]"
+          - listitem [ref=e40]:
+            - link "Operator" [ref=e41] [cursor=pointer]:
+              - /url: /admin
+              - generic [aria-hidden] [ref=e42]: "[3]"
+          - listitem [ref=e44]:
+            - link "Confirmations" [ref=e45] [cursor=pointer]:
+              - /url: /confirmations
+              - generic [aria-hidden] [ref=e46]: "[4]"
+      - main [ref=e48]:
+        - generic [ref=e49]:
+          - generic [ref=e50]:
+            - generic [ref=e51]:
+              - heading "Artifacts" [level=1] [ref=e52]
+              - paragraph [ref=e53]: Everything agents and teammates publish, versioned at a stable URL.
+            - button "New artifact" [ref=e54]
+          - generic [ref=e55]:
+            - complementary "Folders" [ref=e56]:
+              - generic [ref=e57]:
+                - heading "Directories" [level=2] [ref=e58]
+                - generic [ref=e59]: "0"
+              - tree "Folder directory" [ref=e60]:
+                - treeitem [selected] [ref=e61]:
+                  - button "All my artifacts" [pressed] [ref=e63]
+              - paragraph [ref=e67]: Drag artifacts or folders to organize.
+              - generic [ref=e68]:
+                - generic [ref=e69]: New folder name
+                - textbox "New folder name" [ref=e70]
+                - button "Create folder" [ref=e71]
+            - generic [ref=e72]:
+              - generic [ref=e73]:
+                - tablist "Artifact scopes" [ref=e74]:
+                  - tab "Owned" [selected] [ref=e75]
+                  - tab "Shared with me" [ref=e76]
+                  - tab "Templates" [ref=e77]
+                  - tab "This session" [ref=e78]
+                - group "Gallery view" [ref=e79]:
+                  - button "▦ Grid view" [pressed] [ref=e80]: Grid view
+                  - button "☰ Table view" [ref=e86]: Table view
+              - generic [ref=e89]:
+                - generic [ref=e90]: Search artifacts
+                - textbox "Search artifacts" [ref=e91]:
+                  - /placeholder: Search title or content
+                - generic [ref=e92]: Filter by type
+                - button "Filter by type" [ref=e93]:
+                  - generic [ref=e94]: All types
+                - generic [ref=e97]: Filter by tag
+                - combobox "Filter by tag" [ref=e98]
+                - button "★ Starred" [ref=e99]
+              - generic [ref=e129]: Loading…
+    - contentinfo [ref=e131]:
+      - generic [ref=e132]:
+        - generic [ref=e133]: Curio — agent artifacts platform
+        - generic [aria-hidden] [ref=e134]: ·
+        - generic [ref=e135]: Local-first, self-hosted, no third-party requests.
+        - generic [ref=e136]: F6
+        - generic [ref=e137]: cycles regions
+  - region "Notifications"

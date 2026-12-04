@@ -15,9 +15,9 @@ export function Nudge(props: React.PropsWithChildren<{key: string}>) {
             <Notice style={{marginLeft: 0, marginRight: 0}}>
                 {props.children}
                 <span className='fa-pull-right'>
-                    <a onClick={() => close()}>
-                        <i className='fa fa-times' />
-                    </a>{' '}
+                    <button type='button' className='text-button' aria-label='Dismiss' onClick={() => close()}>
+                        <i className='fa fa-times' aria-hidden='true' />
+                    </button>{' '}
                 </span>
             </Notice>
         )

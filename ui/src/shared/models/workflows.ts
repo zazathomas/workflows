@@ -1083,23 +1083,26 @@ export const NODE_PHASE = {
     OMITTED: 'Omitted'
 };
 
-// Phase marks for canvas renderers (chart.js) that cannot read the CSS custom
-// properties in `shared/theme-tokens.scss`. These values mirror the
-// `--status-*-mark` tokens and must stay in step with them.
+// Phase marks for canvas renderers (chart.js) that cannot read CSS custom
+// properties directly. The token is read from the root element at call time, so
+// the chart follows the active theme instead of shipping a second copy of the
+// palette that drifts from `shared/theme-tokens.scss`.
+const PHASE_MARKS: {[phase: string]: {token: string; fallback: string}} = {
+    [NODE_PHASE.ERROR]: {token: '--status-failed-mark', fallback: '#e96d76'},
+    [NODE_PHASE.FAILED]: {token: '--status-failed-mark', fallback: '#e96d76'},
+    [NODE_PHASE.PENDING]: {token: '--status-pending-mark', fallback: '#f4c030'},
+    [NODE_PHASE.RUNNING]: {token: '--status-running-mark', fallback: '#0dadea'},
+    [NODE_PHASE.SUCCEEDED]: {token: '--status-succeeded-mark', fallback: '#18be94'}
+};
+const NEUTRAL_MARK = {token: '--status-neutral-mark', fallback: '#766f94'};
+
 export function getColorForNodePhase(p: NodePhase) {
-    switch (p) {
-        case NODE_PHASE.ERROR:
-        case NODE_PHASE.FAILED:
-            return '#E96D76';
-        case NODE_PHASE.PENDING:
-            return '#F4C030';
-        case NODE_PHASE.RUNNING:
-            return '#0DADEA';
-        case NODE_PHASE.SUCCEEDED:
-            return '#18BE94';
-        default:
-            return '#766F94';
+    const {token, fallback} = PHASE_MARKS[p] || NEUTRAL_MARK;
+    if (typeof window === 'undefined' || typeof getComputedStyle !== 'function') {
+        return fallback;
     }
+    const value = getComputedStyle(document.documentElement).getPropertyValue(token).trim();
+    return value || fallback;
 }
 
 export type ResourceScope = 'local' | 'namespaced' | 'cluster';

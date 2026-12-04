@@ -7,7 +7,9 @@
         "module": "ES2020", // must be ES2020+ for dynamic imports: https://github.com/Microsoft/TypeScript/issues/16675, https://github.com/webpack/webpack/issues/5703#issuecomment-357512412
         "moduleResolution": "node",
         "esModuleInterop": true,
-        "target": "es5",
+        // esbuild emits the bundle (see webpack.config.js); this target only drives
+        // type checking and ts-jest, and matches the browser support policy in AGENTS.md.
+        "target": "es2022",
         "jsx": "react",
         "experimentalDecorators": true,
         "noUnusedLocals": true,
@@ -17,11 +19,16 @@
         "paths": {
             // uuid@11 (forced via resolutions for GHSA-w5hq-g745-h8pq) ships type
             // declarations that need TypeScript >= 5.0; use @types/uuid instead
-            "uuid": ["node_modules/@types/uuid"]
+            "uuid": ["node_modules/@types/uuid"],
+            // Type-only stand-ins for argo-ui sources that do not type-check under
+            // TypeScript 5 and @types/react 18; see the comments in each file.
+            "argo-ui/src/components/autocomplete/autocomplete": ["src/types/argo-ui/autocomplete.d.ts"],
+            "argo-ui/src/components/sliding-panel/sliding-panel": ["src/types/argo-ui/sliding-panel.d.ts"]
         },
         "lib": [
-            "es2017",
-            "dom"
+            "es2024",
+            "dom",
+            "dom.iterable"
         ]
     },
     "include": [

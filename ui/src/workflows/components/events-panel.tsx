@@ -6,7 +6,6 @@ import {ErrorNotice} from '../../shared/components/error-notice';
 import {Notice} from '../../shared/components/notice';
 import {Timestamp, TimestampSwitch} from '../../shared/components/timestamp';
 import {ToggleButton} from '../../shared/components/toggle-button';
-import debounce from '../../shared/debounce';
 import {ListWatch} from '../../shared/list-watch';
 import {Event} from '../../shared/models';
 import {services} from '../../shared/services';
@@ -54,40 +53,28 @@ export function EventsPanel({namespace, name, kind}: {namespace: string; name: s
 
     const tableRef = useRef<HTMLDivElement | null>(null);
 
+    // Cells that are cut off with an ellipsis carry their full text in `title`
+    // for pointer users. The message column wraps instead, so the important
+    // text never depends on hover. A ResizeObserver re-checks whenever the
+    // table's width changes, not only when the window is resized.
     useEffect(() => {
+        const table = tableRef.current;
+        if (!table) {
+            return;
+        }
         function calculateTooltips() {
-            const table = tableRef.current;
-
-            if (table) {
-                const columns = table.querySelectorAll<HTMLDivElement>('.argo-table-list__row .columns');
-
-                // querySelectorAll does not return an array, it returns a NodeList which is not necessarily
-                // iterable in older browsers.  As of 2/9/21, we target es5 with typescript, meaning it's
-                // not valid to use `for of` loops with NodeList.  When that target is changed or if
-                // downlevelIteration is enabled, we can swap this to use a `for of` loop.
-
-                for (let i = 0; i < columns.length; i++) {
-                    const col = columns[i];
-
-                    if (col.scrollWidth > col.clientWidth) {
-                        col.title = col.textContent;
-                    } else {
-                        col.title = '';
-                    }
-                }
+            for (const col of table.querySelectorAll<HTMLDivElement>('.argo-table-list__row .columns')) {
+                col.title = col.scrollWidth > col.clientWidth ? col.textContent : '';
             }
         }
-
-        const [debouncedCalculateTooltips, cleanup] = debounce(calculateTooltips, 1000);
-
-        window.addEventListener('resize', debouncedCalculateTooltips);
         calculateTooltips();
-
-        return () => {
-            cleanup();
-            window.removeEventListener('resize', debouncedCalculateTooltips);
-        };
-    });
+        if (typeof ResizeObserver === 'undefined') {
+            return;
+        }
+        const observer = new ResizeObserver(() => calculateTooltips());
+        observer.observe(table);
+        return () => observer.disconnect();
+    }, [events]);
 
     const [storedDisplayISOFormat, setStoredDisplayISOFormat] = useTimestamp(TIMESTAMP_KEYS.EVENTS_PANEL_LAST);
 
@@ -126,14 +113,15 @@ export function EventsPanel({namespace, name, kind}: {namespace: string; name: s
                             const approvalEvent = e.reason === 'WorkflowNodeSuspended' || e.reason === 'WorkflowNodeResumed';
                             return (
                                 <div className={`row argo-table-list__row ${approvalEvent ? 'events-panel__approval-row' : ''}`} key={e.metadata.uid}>
-                                    <div className='columns small-1' title={e.type}>
+                                    <div className='columns small-1'>
                                         {approvalEvent ? (
-                                            <i className='fa fa-user-check' title='Approval-related event' />
+                                            <i className='fa fa-user-check' aria-hidden='true' />
                                         ) : e.type === 'Normal' ? (
-                                            <i className='fa fa-check-circle status-icon--init' />
+                                            <i className='fa fa-check-circle status-icon--init' aria-hidden='true' />
                                         ) : (
-                                            <i className='fa fa-exclamation-circle status-icon--pending' />
+                                            <i className='fa fa-exclamation-circle status-icon--pending' aria-hidden='true' />
                                         )}
+                                        <span className='modern-visually-hidden'>{approvalEvent ? `${e.type}, approval-related` : e.type}</span>
                                     </div>
                                     <div className='columns small-2'>
                                         <Timestamp date={e.lastTimestamp} displayISOFormat={storedDisplayISOFormat} />
@@ -142,7 +130,7 @@ export function EventsPanel({namespace, name, kind}: {namespace: string; name: s
                                     <div className='columns small-2'>
                                         {e.involvedObject.kind}/{e.involvedObject.name}
                                     </div>
-                                    <div className='columns small-5'>{e.message}</div>
+                                    <div className='columns small-5 events-panel__message'>{e.message}</div>
                                 </div>
                             );
                         })}

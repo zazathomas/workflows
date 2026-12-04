@@ -1,0 +1,154 @@
+- generic:
+  - generic:
+    - generic [aria-hidden]:
+      - link:
+        - /url: "#main-canvas"
+        - text: Skip to content
+      - banner:
+        - generic:
+          - link:
+            - /url: /
+            - generic: Curio
+          - generic:
+            - button: K
+            - button:
+              - generic: Dark
+            - button
+            - generic: dev@localhost
+            - button: Sign out
+      - generic:
+        - navigation:
+          - list:
+            - listitem:
+              - link:
+                - /url: /
+                - generic [aria-hidden]: "[1]"
+                - generic: Gallery
+            - listitem:
+              - link:
+                - /url: /settings
+                - generic [aria-hidden]: "[2]"
+                - generic: Settings
+            - listitem:
+              - link:
+                - /url: /admin
+                - generic [aria-hidden]: "[3]"
+                - generic: Operator
+            - listitem:
+              - link:
+                - /url: /confirmations
+                - generic [aria-hidden]: "[4]"
+                - generic: Confirmations
+                - generic: "1"
+        - main:
+          - generic:
+            - generic:
+              - generic:
+                - heading [level=1]: Artifacts
+                - paragraph: Everything agents and teammates publish, versioned at a stable URL.
+              - button: New artifact
+            - generic:
+              - complementary:
+                - generic:
+                  - heading [level=2]: Directories
+                  - generic: "4"
+                - tree:
+                  - treeitem:
+                    - generic:
+                      - button:
+                        - generic: All my artifacts
+                  - treeitem [selected]:
+                    - generic:
+                      - button [pressed]:
+                        - generic: ui-test-folder
+                      - generic: "0"
+                      - button
+                      - button
+                  - treeitem:
+                    - generic:
+                      - button:
+                        - generic: zaza
+                      - generic: "0"
+                      - button
+                      - button
+                  - treeitem [expanded]:
+                    - generic:
+                      - button
+                      - button:
+                        - generic: zazzaa
+                      - generic: "0"
+                      - button
+                      - button
+                    - group:
+                      - treeitem:
+                        - generic:
+                          - button:
+                            - generic: test
+                          - generic: "1"
+                          - button
+                          - button
+                - paragraph: Drag artifacts or folders to organize.
+                - generic:
+                  - generic: New folder name
+                  - textbox:
+                    - /placeholder: New folder name
+                  - button: Create folder
+                - generic:
+                  - paragraph: Share this folder
+                  - generic: Email address
+                  - textbox:
+                    - /placeholder: teammate@example.com
+                  - generic: Role
+                  - button:
+                    - generic: viewer
+                  - button: Grant access
+                  - button: Delete folder
+              - generic:
+                - generic:
+                  - tablist:
+                    - tab: Owned
+                    - tab: Shared with me
+                    - tab: Templates
+                    - tab: This session
+                    - generic: "Folder: ui-test-folder"
+                  - group:
+                    - button: Grid view
+                    - button [pressed]: Table view
+                - generic:
+                  - generic: Search artifacts
+                  - textbox:
+                    - /placeholder: Search title or content
+                  - generic: Filter by type
+                  - button:
+                    - generic: All types
+                  - generic: Filter by tag
+                  - combobox
+                  - button: ★ Starred
+                - status: Folder "ui-test-folder" created.
+                - generic:
+                  - generic:
+                    - generic [aria-hidden]: ▤
+                    - heading [level=2]: Nothing published yet
+                    - paragraph: Publish your first artifact from an agent, or create one right here in the browser.
+                    - button: Create your first artifact
+                    - group:
+                      - generic: Connect an MCP agent
+                - generic: 0 shown
+      - contentinfo:
+        - generic:
+          - generic: Curio — agent artifacts platform
+          - generic [aria-hidden]: ·
+          - generic: Local-first, self-hosted, no third-party requests.
+          - generic: F6
+          - generic: cycles regions
+    - region [aria-hidden]
+    - generic: 1 confirmation waiting for review
+  - dialog "Delete folder" [ref=e2388]:
+    - heading "Delete folder" [level=2] [ref=e2389]
+    - paragraph [ref=e2390]:
+      - text: Delete folder
+      - generic [ref=e2391]: “ui-test-folder”
+      - text: "? Any artifacts inside will be moved back to your library — nothing will be deleted."
+    - generic [ref=e2392]:
+      - button "Cancel" [active] [ref=e2393]
+      - button "Delete folder" [ref=e2394]

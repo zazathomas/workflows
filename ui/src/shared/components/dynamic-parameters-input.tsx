@@ -131,7 +131,7 @@ export function DynamicParametersInput(props: Props) {
                     .finally(() => {
                         if (inFlight.current[name] === entry) delete inFlight.current[name];
                     })
-                    .catch(() => undefined);
+                    .catch((): void => undefined);
             }
             requests.push(
                 entry.promise

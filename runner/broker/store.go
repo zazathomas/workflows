@@ -30,8 +30,20 @@ CREATE TABLE IF NOT EXISTS runner_broker_tokens (
 );
 CREATE TABLE IF NOT EXISTS runner_broker_workers (
   id text PRIMARY KEY, scope text NOT NULL, key bytea UNIQUE NOT NULL,
-  labels text[] NOT NULL, active boolean NOT NULL DEFAULT true
+  labels text[] NOT NULL, active boolean NOT NULL DEFAULT true,
+  draining boolean NOT NULL DEFAULT false,
+  hostname text NOT NULL DEFAULT '',
+  version text NOT NULL DEFAULT '',
+  flavour text NOT NULL DEFAULT '',
+  enrolled timestamptz NOT NULL DEFAULT clock_timestamp(),
+  last_seen timestamptz
 );
+ALTER TABLE runner_broker_workers ADD COLUMN IF NOT EXISTS draining boolean NOT NULL DEFAULT false;
+ALTER TABLE runner_broker_workers ADD COLUMN IF NOT EXISTS hostname text NOT NULL DEFAULT '';
+ALTER TABLE runner_broker_workers ADD COLUMN IF NOT EXISTS version text NOT NULL DEFAULT '';
+ALTER TABLE runner_broker_workers ADD COLUMN IF NOT EXISTS flavour text NOT NULL DEFAULT '';
+ALTER TABLE runner_broker_workers ADD COLUMN IF NOT EXISTS enrolled timestamptz NOT NULL DEFAULT clock_timestamp();
+ALTER TABLE runner_broker_workers ADD COLUMN IF NOT EXISTS last_seen timestamptz;
 CREATE TABLE IF NOT EXISTS runner_broker_proofs (
   worker text REFERENCES runner_broker_workers(id) ON DELETE CASCADE,
   nonce text NOT NULL, expires timestamptz NOT NULL, PRIMARY KEY(worker, nonce)
@@ -168,7 +180,23 @@ func (s *Server) submit(ctx context.Context, in submission) (outcome, error) {
 	return out, tx.Commit()
 }
 
+func (s *Server) touchWorker(ctx context.Context, worker string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE runner_broker_workers SET last_seen=clock_timestamp() WHERE id=$1 AND scope=$2`, worker, s.scope)
+	return err
+}
+
 func (s *Server) claim(ctx context.Context, worker string) (*api.JobSpec, error) {
+	// Fast lock-free check: idle workers polling /claim should not serialize
+	// on the pool-wide advisory lock when no eligible job exists.
+	var hasWork bool
+	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM runner_broker_jobs j JOIN runner_broker_workers w ON w.id=$2 AND w.scope=$1 AND w.active AND NOT w.draining
+		WHERE j.scope=$1 AND j.result IS NULL AND j.attempt<$3 AND j.deadline>clock_timestamp() AND j.interest>clock_timestamp()
+		AND (j.lease IS NULL OR j.lease<=clock_timestamp()) AND j.capabilities <@ w.labels)`, s.scope, worker, api.MaxAttempts).Scan(&hasWork); err != nil {
+		return nil, err
+	}
+	if !hasWork {
+		return nil, nil
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -177,12 +205,15 @@ func (s *Server) claim(ctx context.Context, worker string) (*api.JobSpec, error)
 	if err := s.lock(ctx, tx); err != nil {
 		return nil, err
 	}
-	var allowed bool
-	if err := tx.QueryRowContext(ctx, `SELECT active FROM runner_broker_workers WHERE id=$1 AND scope=$2 FOR SHARE`, worker, s.scope).Scan(&allowed); err != nil {
+	var allowed, draining bool
+	if err := tx.QueryRowContext(ctx, `SELECT active, draining FROM runner_broker_workers WHERE id=$1 AND scope=$2 FOR SHARE`, worker, s.scope).Scan(&allowed, &draining); err != nil {
 		return nil, err
 	}
 	if !allowed {
 		return nil, errProof
+	}
+	if draining {
+		return nil, tx.Commit()
 	}
 	var count, owned int
 	if err := tx.QueryRowContext(ctx, `SELECT count(*),count(*) FILTER(WHERE worker=$2) FROM runner_broker_jobs WHERE scope=$1 AND result IS NULL AND lease>clock_timestamp()`, s.scope, worker).Scan(&count, &owned); err != nil {
@@ -195,7 +226,7 @@ func (s *Server) claim(ctx context.Context, worker string) (*api.JobSpec, error)
 	var raw []byte
 	job.Token = api.RandomHex(32)
 	err = tx.QueryRowContext(ctx, `UPDATE runner_broker_jobs SET attempt=attempt+1, worker=$2,token=$3,lease=LEAST(deadline,clock_timestamp()+make_interval(secs=>$4)),logs=''::bytea
-	WHERE id=(SELECT j.id FROM runner_broker_jobs j JOIN runner_broker_workers w ON w.id=$2 AND w.active
+	WHERE id=(SELECT j.id FROM runner_broker_jobs j JOIN runner_broker_workers w ON w.id=$2 AND w.active AND NOT w.draining
 	WHERE j.scope=$1 AND j.result IS NULL AND j.attempt<$5 AND j.deadline>clock_timestamp() AND j.interest>clock_timestamp()
 	AND (j.lease IS NULL OR j.lease<=clock_timestamp()) AND j.capabilities <@ w.labels
 	ORDER BY j.created,j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED)

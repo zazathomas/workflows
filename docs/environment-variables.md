@@ -6,12 +6,8 @@ Set these on the **argo-server Deployment**, never in the upstream controller's 
 | --- | --- |
 | `ARGO_SERVER_PARAMETER_SOURCE_ALLOW_HOSTS` | Comma-separated HTTPS hostnames allowed for [dynamic parameter sources](parameter-sources.md). Empty (default) disables URL sources. Entries with a scheme, port, wildcard, or trailing comma stop the server at startup. |
 | `ARGO_SERVER_RUN_ACTION_ALLOW_HOSTS` | Comma-separated exact DNS hostnames users may open from [Run actions](run-actions.md). Empty (default) offers no links. Malformed names stop the server. This policy grants no server egress. |
-| `ARGO_SERVER_FORK_WORKER_NAMESPACE` | Run only the leader-elected fork worker for this workload namespace; no API or UI listener. Unset on argo-server API replicas. |
-| `ARGO_SERVER_FORK_WORKER_METRICS_ADDRESS` | Optional private worker listener for Prometheus `/metrics`, for example `:9090`. Empty disables the listener. |
-| `ARGO_SERVER_NOTIFICATION_NAMESPACE` | Enable the API's test-send route for one workload namespace with an installed notification worker. Empty disables test-send. |
-| `ARGO_SERVER_NOTIFICATION_ALLOW_HOSTS` | On the fork worker, comma-separated exact DNS hosts allowed for [notification](notifications.md) delivery. Empty disables notification processing. |
-| `ARGO_SERVER_APPROVAL_NAMESPACE` | Namespace served by [approvals](approvals.md). Set the same namespace on the API and the fork worker. Empty disables approvals on that process. Install the namespace-scoped decision-record RBAC first. |
-| `ARGO_SERVER_APPROVAL_AUTO_APPROVE` | On the worker, set `true` to enable Job-configured approval wait timers. Off by default. |
+| `ARGO_SERVER_RUNNER_BROKERS` | JSON array of standalone [runner broker](runner-broker.md) admin endpoints (`namespace`, `pool`, `url`, `tokenFile` or `token`, optional `caFile` or `caPEM`) used by the Runner Fleet page and live remote step logs. Empty (default) disables Runner Fleet integration. |
+| `ARGO_SERVER_RUNNER_BROKERS_FILE` | Path to a JSON file with the same schema as `ARGO_SERVER_RUNNER_BROKERS`. Set at most one of the two variables. |
 | `IP_KEY_FUNC_HEADERS` | Header names used for HTTP rate-limit keys, for the API limiter. The deployment examples use `X-Forwarded-For`; only enable it behind an ingress that overwrites the header. |
 
 All other argo-server runtime variables keep their upstream meaning; see [upstream's reference](https://argo-workflows.readthedocs.io/en/latest/environment-variables/).
@@ -42,6 +38,8 @@ The runner binary (`argo-runner`, see [runners.md](runners.md)) reads these; fla
 | `BROKER_CONCURRENCY` | Maximum simultaneous job attempts per pool, default 8. Use the same value on every replica. |
 | `BROKER_PLUGIN_TOKEN_FILE` | File containing the bearer credential for plugin requests. |
 | `BROKER_PLUGIN_TOKEN` | Plugin-only fallback when the stock agent's sidecar can inject the credential as an environment variable but cannot add a volume. |
+| `BROKER_ADMIN_TOKEN_FILE` | Optional file containing a separate bearer credential for the broker's `/v1/admin/*` fleet management and log-reading endpoints. Omit to keep the admin API disabled. |
+| `BROKER_ADMIN_TOKEN` | Optional inline fallback for `BROKER_ADMIN_TOKEN_FILE`. |
 | `BROKER_URL` | HTTPS origin the plugin calls; use a certificate trusted by the plugin container. |
 | `BROKER_CA_PEM` | Optional private CA PEM for the plugin's HTTPS client. |
 | `BROKER_TLS_CERT`, `BROKER_TLS_KEY` | TLS certificate and key paths for the broker HTTPS listener. |

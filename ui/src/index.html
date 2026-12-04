@@ -1,17 +1,32 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
+    <head>
+        <meta charset="UTF-8" />
+        <title>workflows</title>
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <!-- Tell the browser both themes are supported before it paints: without
+         this the first frame is a light canvas that flashes white in dark
+         theme, and the viewport scrollbar stays light. -->
+        <meta name="color-scheme" content="light dark" />
+        <!-- Opt into the operating system text scale. Every type token is `rem`, so
+         the browser can follow the user's setting; the root font size is never
+         set in CSS. -->
+        <meta name="text-scale" content="scale" />
+        <meta name="robots" content="noindex" />
+        <!-- Written here rather than injected by html-webpack-plugin (which appends it
+         to the end of <head>): every relative URL below must resolve against it.
+         Keep the quoted form; the server rewrites it for a non-root base href. -->
+        <base href="<%= htmlWebpackPlugin.options.baseHref %>" />
+        <link rel="icon" type="image/png" href="assets/favicon/favicon-32x32.png" sizes="32x32" />
+        <link rel="icon" type="image/png" href="assets/favicon/favicon-16x16.png" sizes="16x16" />
+        <!-- The body face, needed for the first paint of any text. -->
+        <link rel="preload" href="assets/fonts/Heebo-Regular.woff2" as="font" type="font/woff2" crossorigin />
+        <!-- Sets the theme class before first paint (no flash of the wrong theme).
+         A blocking same-origin script, not inline, so the CSP can forbid inline scripts. -->
+        <script src="assets/js/theme-boot.js"></script>
+    </head>
 
-<head>
-    <meta charset="UTF-8">
-    <title>workflows</title>
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="robots" content="noindex">
-    <link rel="icon" type="image/png" href="assets/favicon/favicon-32x32.png" sizes="32x32">
-    <link rel="icon" type="image/png" href="assets/favicon/favicon-16x16.png" sizes="16x16">
-</head>
-
-<body>
-    <div id="app"></div>
-</body>
-
+    <body>
+        <div id="app"></div>
+    </body>
 </html>

@@ -6,6 +6,7 @@ import {FilterDropDown} from '../filter-drop-down';
 import {Icon} from '../icon';
 import {TextInput} from '../text-input';
 import {GraphIcon} from './icon';
+import {isArrowKey, nearestInDirection} from './keyboard';
 import {formatLabel} from './label';
 import {copyLayout, graphTopologySignature, layout} from './layout';
 import {Graph, Node} from './types';
@@ -54,6 +55,10 @@ export function GraphPanel(props: Props) {
     const [checkAll, setCheckAll] = useState<boolean>(true);
     const [nodeSearchKeyword, setNodeSearchKeyword] = useState<string>('');
     const previousLayout = useRef<{signature: string; graph: Graph} | null>(null);
+    const graphRef = useRef<HTMLDivElement>(null);
+    // Roving tab stop: one node is in the tab order and the arrow keys move
+    // between nodes, so a large graph is not hundreds of Tab presses long.
+    const [focusNode, setFocusNode] = useState<Node>();
 
     useEffect(() => storage.setItem('nodeSize', nodeSize, props.nodeSize || defaultNodeSize), [nodeSize]);
     useEffect(() => storage.setItem('horizontal', horizontal, props.horizontal), [horizontal]);
@@ -159,6 +164,32 @@ export function GraphPanel(props: Props) {
     const width = props.graph.width;
     const height = props.graph.height;
 
+    const visibleNodes = Array.from(props.graph.nodes).filter(([n, label]) => label.x !== null && visible(n));
+    const isVisibleNode = (id: Node | undefined) => id !== undefined && visibleNodes.some(([n]) => n === id);
+    const tabStop = isVisibleNode(focusNode) ? focusNode : isVisibleNode(props.selectedNode) ? props.selectedNode : visibleNodes[0]?.[0];
+
+    function onNodeKeyDown(event: React.KeyboardEvent, n: Node) {
+        if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            props.onNodeSelect?.(n);
+            return;
+        }
+        if (!isArrowKey(event.key)) {
+            return;
+        }
+        event.preventDefault();
+        const positioned = visibleNodes.map(([id, label]) => ({id, x: label.x, y: label.y}));
+        const next = nearestInDirection(
+            positioned.find(node => node.id === n),
+            positioned,
+            event.key
+        );
+        if (next !== undefined) {
+            setFocusNode(next);
+            graphRef.current?.querySelector<SVGGElement>(`[data-node-id="${CSS.escape(next)}"]`)?.focus();
+        }
+    }
+
     return (
         <div>
             {!props.hideOptions && (
@@ -219,7 +250,7 @@ export function GraphPanel(props: Props) {
                     </div>
                 </div>
             )}
-            <div className={'graph ' + props.classNames} style={{paddingTop: 35}}>
+            <div ref={graphRef} className={'graph ' + props.classNames} style={{paddingTop: 35}}>
                 {props.graph.nodes.size === 0 ? (
                     <p>Nothing to show</p>
                 ) : (
@@ -227,8 +258,10 @@ export function GraphPanel(props: Props) {
                         key='graph'
                         width={width + nodeSize * 2}
                         height={height + nodeSize * 2}
-                        role='img'
-                        aria-label={`Workflow graph with ${props.graph.nodes.size} nodes and ${props.graph.edges.size} connections`}>
+                        // A group, not an image: an image's children are presentational,
+                        // which would hide the node buttons from assistive technology.
+                        role='group'
+                        aria-label={`Workflow graph with ${props.graph.nodes.size} nodes and ${props.graph.edges.size} connections. Use the arrow keys to move between nodes.`}>
                         <defs>
                             <marker id='arrow' viewBox='0 0 10 10' refX={10} refY={5} markerWidth={nodeSize / 8} markerHeight={nodeSize / 8} orient='auto-start-reverse'>
                                 <path d='M 0 0 L 10 5 L 0 10 z' className='arrow' />
@@ -271,47 +304,40 @@ export function GraphPanel(props: Props) {
                                         </g>
                                     </g>
                                 ))}
-                            {Array.from(props.graph.nodes)
-                                .filter(([n, label]) => label.x !== null && visible(n))
-                                .map(([n, label]) => (
-                                    <g key={`node/${n}`} transform={`translate(${label.x},${label.y})`}>
-                                        <title>
-                                            {n} ({label.label})
-                                        </title>
-                                        <g
-                                            className={`node ${label.classNames || ''} ${props.selectedNode === n ? ' selected' : ''}`}
-                                            style={{strokeWidth: nodeSize / 15}}
-                                            role='button'
-                                            tabIndex={0}
-                                            aria-label={label.ariaLabel || `${label.label} node`}
-                                            onClick={() => props.onNodeSelect && props.onNodeSelect(n)}
-                                            onKeyDown={event => {
-                                                if (event.key === 'Enter' || event.key === ' ') {
-                                                    event.preventDefault();
-                                                    if (props.onNodeSelect) {
-                                                        props.onNodeSelect(n);
-                                                    }
-                                                }
-                                            }}>
-                                            {((props.iconShapes || {})[label.genre] || props.defaultIconShape) === 'circle' ? (
-                                                <circle r={nodeSize / 2} className='bg' />
-                                            ) : (
-                                                <rect x={-nodeSize / 2} y={-nodeSize / 2} width={nodeSize} height={nodeSize} className='bg' rx={nodeSize / 4} />
-                                            )}
-                                            <GraphIcon icon={label.icon} progress={label.progress} nodeSize={nodeSize} />
-                                            {props.hideNodeTypes || (
-                                                <text y={nodeSize * 0.33} className='type' fontSize={(12 * nodeSize) / defaultNodeSize}>
-                                                    {label.genre}
-                                                </text>
-                                            )}
-                                        </g>
-                                        <g transform={`translate(0,${(nodeSize * 3) / 4})`}>
-                                            <text className='node-label' fontSize={(18 * nodeSize) / defaultNodeSize}>
-                                                {formatLabel(label.label)}
+                            {visibleNodes.map(([n, label]) => (
+                                <g key={`node/${n}`} transform={`translate(${label.x},${label.y})`}>
+                                    <title>
+                                        {n} ({label.label})
+                                    </title>
+                                    <g
+                                        className={`node ${label.classNames || ''} ${props.selectedNode === n ? ' selected' : ''}`}
+                                        style={{strokeWidth: nodeSize / 15}}
+                                        role='button'
+                                        data-node-id={n}
+                                        tabIndex={n === tabStop ? 0 : -1}
+                                        aria-label={label.ariaLabel || `${label.label} node`}
+                                        onFocus={() => setFocusNode(n)}
+                                        onClick={() => props.onNodeSelect && props.onNodeSelect(n)}
+                                        onKeyDown={event => onNodeKeyDown(event, n)}>
+                                        {((props.iconShapes || {})[label.genre] || props.defaultIconShape) === 'circle' ? (
+                                            <circle r={nodeSize / 2} className='bg' />
+                                        ) : (
+                                            <rect x={-nodeSize / 2} y={-nodeSize / 2} width={nodeSize} height={nodeSize} className='bg' rx={nodeSize / 4} />
+                                        )}
+                                        <GraphIcon icon={label.icon} progress={label.progress} nodeSize={nodeSize} />
+                                        {props.hideNodeTypes || (
+                                            <text y={nodeSize * 0.33} className='type' fontSize={(12 * nodeSize) / defaultNodeSize}>
+                                                {label.genre}
                                             </text>
-                                        </g>
+                                        )}
                                     </g>
-                                ))}
+                                    <g transform={`translate(0,${(nodeSize * 3) / 4})`}>
+                                        <text className='node-label' fontSize={(18 * nodeSize) / defaultNodeSize}>
+                                            {formatLabel(label.label)}
+                                        </text>
+                                    </g>
+                                </g>
+                            ))}
                         </g>
                     </svg>
                 )}

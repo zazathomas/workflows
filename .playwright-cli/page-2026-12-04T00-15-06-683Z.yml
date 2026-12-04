@@ -1,0 +1,57 @@
+- generic [ref=e2]:
+  - generic [ref=e3]:
+    - link "Skip to content" [ref=e4] [cursor=pointer]:
+      - /url: "#main-canvas"
+    - banner [ref=e5]:
+      - generic [ref=e2795]:
+        - link "Back to gallery" [ref=e2796] [cursor=pointer]:
+          - /url: /
+        - generic [ref=e2800]:
+          - heading "Untitled" [level=1] [ref=e2801] [cursor=pointer]
+          - button "More artifact actions" [ref=e2803]
+        - generic [ref=e2806]:
+          - generic [ref=e2807]: ·
+          - button "Select version" [ref=e2808]:
+            - generic [ref=e2809]: v1
+            - generic [ref=e2810]: — Initial version
+        - generic [ref=e2813]:
+          - button "Done" [active] [ref=e2984]
+          - button "Activity" [ref=e2819]
+          - button "Proposals" [ref=e2823]
+          - button "Edit requests" [ref=e2829]
+          - button "Comments" [ref=e2833]
+          - button "Share" [ref=e2837]
+    - main [ref=e49]:
+      - generic [ref=e2844]:
+        - generic [ref=e2986]:
+          - button "Save as v2" [ref=e2987]
+          - button "Source" [ref=e2988]
+          - generic [ref=e2989]: Saving writes a new immutable version.
+        - generic [ref=e2990]:
+          - generic [ref=e2991]:
+            - button "Add row" [ref=e2992]
+            - button "Add column" [ref=e2993]
+            - button "Remove column" [ref=e2994]
+            - generic [ref=e2995]: 2 rows · 3 columns
+          - table [ref=e2997]:
+            - rowgroup [ref=e2998]:
+              - row [ref=e2999]:
+                - cell [ref=e3000]:
+                  - textbox "Row 1 column 1" [ref=e3001]: name
+                - cell [ref=e3002]:
+                  - textbox "Row 1 column 2" [ref=e3003]: status
+                - cell [ref=e3004]:
+                  - textbox "Row 1 column 3" [ref=e3005]: owner
+                - cell [ref=e3006]:
+                  - button "Remove row 1" [ref=e3007]: ×
+              - row [ref=e3008]:
+                - cell [ref=e3009]:
+                  - textbox "Row 2 column 1" [ref=e3010]: example
+                - cell [ref=e3011]:
+                  - textbox "Row 2 column 2" [ref=e3012]: planned
+                - cell [ref=e3013]:
+                  - textbox "Row 2 column 3" [ref=e3014]: you
+                - cell [ref=e3015]:
+                  - button "Remove row 2" [ref=e3016]: ×
+  - region "Notifications"
+  - generic [ref=e139]: Folder deleted; 0 artifact(s) moved back to the library.

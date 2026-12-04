@@ -10,22 +10,24 @@ Argo resource names, permissions, APIs, CLI commands, and URLs remain compatible
 - [What this fork adds](#what-this-fork-adds)
 - [UI terminology](#ui-terminology)
 - [Quickstart](#quickstart)
-  - [Prerequisites](#prerequisites)
-  - [Deploy the fork server](#deploy-the-fork-server)
-  - [Verify the installation](#verify-the-installation)
-  - [Try dynamic parameters](#try-dynamic-parameters)
-  - [Try Run actions](#try-run-actions)
-  - [Enable approvals](#enable-approvals)
-  - [Enable notifications](#enable-notifications)
-  - [Set per-Job concurrency](#set-per-job-concurrency)
-  - [Run a remote step](#run-a-remote-step)
 - [Examples](#examples)
 - [Local development](#local-development)
 - [Compatibility and security](#compatibility-and-security)
 - [Documentation](#documentation)
 - [License](#license)
 
+> New to this fork? Start with the step-by-step [Getting Started guide](docs/getting-started.md) for deployment, dynamic parameters, concurrency, Run actions, remote Linux/Ansible runners, and troubleshooting.
+
 ## What this fork adds
+
+| Feature | What it does | Guide |
+| --- | --- | --- |
+| **Enhanced UI** | Jobs/Runs UX, dark mode, saved views, run comparison, timelines, reports, keyboard shortcuts, `managedFields` change history, and server-side run filtering. | [Architecture](docs/architecture.md) |
+| **Dynamic parameter sources** | Populate submit dropdowns from ConfigMaps or allowlisted HTTPS JSON APIs (with dependent selectors and Secret-backed auth headers) using caller RBAC. | [Parameter sources](docs/parameter-sources.md) |
+| **Run actions** | Surface approved HTTPS browser links and one-time codes (for example, device-code sign-in) from running pod logs. | [Run actions](docs/run-actions.md) |
+| **Per-Job concurrency** | Turn Job annotations (`max-concurrent-runs`, `on-conflict: queue\|replace\|reject`) into native Argo mutexes and semaphores on submit. | [Per-Job concurrency](docs/job-concurrency.md) |
+| **Remote Linux runners** | Combine Kubernetes steps and remote Linux host steps in one workflow via a PostgreSQL-backed broker, signed Ed25519 workers, and runner-local security policies (`readOnlyMounts`, `writableMounts`, `envFiles`, sandbox runtimes, Cosign). | [Runner broker](docs/runner-broker.md) / [Runners](docs/runners.md) |
+| **Session hardening** | Validates client tokens via `POST /auth/token`, sets `HttpOnly` + `SameSite=Strict` cookies, and refuses server auth mode on caller-scoped extensions. | [Security guidance](docs/fork-security.md) |
 
 ### Dynamic parameter sources
 
@@ -42,33 +44,6 @@ A pod emits a marked JSON event in its logs, and the UI shows the link and optio
 The server restricts links to administrator-approved HTTPS hosts.
 
 See [Run actions](docs/run-actions.md).
-
-### Approvals
-
-The fork adds an Approvals page and API for suspended workflow steps.
-Approvers can receive dedicated RBAC permissions, restrictions, expiry handling, and immutable decision records.
-A separate fork worker reconciles decisions and can deliver approval notifications.
-Admission policies are available when a suspended step must protect a release gate.
-
-Upstream provides suspend steps, while this fork adds the approval inbox and decision workflow around them.
-
-See [approvals](docs/approvals.md).
-
-### Notifications
-
-Runs can notify Slack, PagerDuty, HTTPS webhooks, or SMTP when they start, finish, fail, suspend, wait, or exceed a configured duration.
-A namespace ConfigMap defines destinations, and the worker persists delivery records, retries failures, and exposes Prometheus metrics.
-
-Upstream commonly uses exit handlers or an external notification service for this work.
-
-See [notifications](docs/notifications.md) and [notification metrics](docs/fleet-metrics.md).
-
-### Environment viewer
-
-The UI can list ConfigMaps and Secrets using the caller's Kubernetes permissions.
-It shows object names, key names, sizes, and immutability without returning Secret values to the browser.
-
-See [the environment viewer](docs/environment-viewer.md).
 
 ### Per-Job concurrency
 
@@ -93,7 +68,7 @@ See [the runner broker](docs/runner-broker.md) and [runner operations](docs/runn
 
 ### Enhanced UI
 
-The embedded UI adds Jobs and Runs terminology, saved views, run comparison, timelines, reports, keyboard shortcuts, dark mode, managed-field history, approval workflows, environment inventory, and Run action prompts.
+The embedded UI adds Jobs and Runs terminology, saved views, run comparison, timelines, reports, keyboard shortcuts, dark mode, managed-field history, and Run action prompts.
 
 ## UI terminology
 
@@ -207,46 +182,6 @@ kubectl -n argo delete workflows -l workflows.argoproj.io/workflow-template=run-
 kubectl -n argo delete -f examples/run-action-demo.yaml
 ```
 
-### Enable approvals
-
-Deploy the fork worker and its namespace-scoped RBAC from [`deploy/fork-worker/worker.yaml`](deploy/fork-worker/worker.yaml).
-Set `ARGO_SERVER_APPROVAL_NAMESPACE` to the workflow namespace on both the API and worker deployments.
-Grant approvers the virtual `platform.argoproj.io/workflowapprovals` `decide` permission.
-
-Apply the example:
-
-```bash
-kubectl -n argo apply -f examples/approval-expiry.yaml
-```
-
-Open the **Approvals** page to approve or reject the suspended step.
-
-Install the guarded admission policy from [`deploy/approvals/protected-namespace.yaml`](deploy/approvals/protected-namespace.yaml) before using approvals as a release authorization boundary.
-Without that policy and restrictive RBAC, a suspended step is a workflow convenience rather than a protected release gate.
-
-### Enable notifications
-
-Apply the example destination ConfigMap and replace its placeholder credentials:
-
-```bash
-kubectl -n argo apply -f examples/notifications-configmap.yaml
-```
-
-Annotate a Job with destinations and triggers:
-
-```yaml
-metadata:
-  annotations:
-    notifications.argoproj.io/destinations: team-slack
-    notifications.argoproj.io/triggers: started,succeeded,failed,suspended
-```
-
-Set `ARGO_SERVER_NOTIFICATION_ALLOW_HOSTS` on the fork worker, not on the upstream controller.
-Credential Secrets must carry the `notifications.argoproj.io/allowed: "true"` label.
-
-Use client authentication or SSO with RBAC for the notification test-send endpoint.
-See [notifications](docs/notifications.md) for the worker deployment, RBAC, egress policy, retries, and supported transports.
-
 ### Set per-Job concurrency
 
 Add the annotations below to a WorkflowTemplate, ClusterWorkflowTemplate, or CronWorkflow:
@@ -285,8 +220,6 @@ The [`examples/`](examples/README.md) directory contains runnable examples for:
 - Dynamic URL, ConfigMap, and Secret-backed parameters.
 - Dependent parameter selectors.
 - Run actions, expiry, renewal, sidecars, and GitHub device flow.
-- Approval expiry and approver scoping.
-- Notifications and namespace defaults.
 - Per-Job concurrency replacement.
 - Runner labels, priorities, and mixed Kubernetes and remote execution.
 
@@ -337,22 +270,30 @@ Pin images by digest and configure TLS, ingress access controls, RBAC, network p
 
 ## Documentation
 
-- [Architecture](docs/architecture.md)
-- [Deployment](docs/deployment.md)
-- [Compatibility policy](docs/compatibility.md)
-- [Environment variables](docs/environment-variables.md)
+### Getting started
+- [Getting started & troubleshooting](docs/getting-started.md)
+- [UI glossary](GLOSSARY.md)
+- [Runnable examples](examples/README.md)
+
+### Feature guides
 - [Dynamic parameter sources](docs/parameter-sources.md)
 - [Run actions](docs/run-actions.md)
-- [Approvals](docs/approvals.md)
-- [Notifications](docs/notifications.md)
 - [Per-Job concurrency](docs/job-concurrency.md)
-- [Environment viewer](docs/environment-viewer.md)
 - [Runner broker](docs/runner-broker.md)
-- [Remote runner operations](docs/runners.md)
-- [Runner threat model](docs/runner-threat-model.md)
-- [Notification metrics](docs/fleet-metrics.md)
-- [Local development](docs/running-locally.md)
+- [Remote runner operations & policy](docs/runners.md)
+
+### Operations & security
+- [Deployment (Helm & Kustomize)](docs/deployment.md)
+- [Environment variables](docs/environment-variables.md)
+- [Compatibility policy](docs/compatibility.md)
 - [Security guidance](docs/fork-security.md)
+- [Runner threat model](docs/runner-threat-model.md)
+- [Release process](docs/release.md)
+
+### Architecture & development
+- [Architecture](docs/architecture.md)
+- [Local development](docs/running-locally.md)
+- [Enterprise roadmap](docs/enterprise-roadmap.md)
 
 For workflow syntax, controller behavior, executor behavior, and Kubernetes resource reference, use the [upstream Argo Workflows documentation](https://argo-workflows.readthedocs.io/en/latest/).
 

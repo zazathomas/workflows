@@ -1,0 +1,73 @@
+- generic [ref=f3e2]:
+  - generic [ref=f3e3]:
+    - link "Skip to content" [ref=f3e4] [cursor=pointer]:
+      - /url: "#main-canvas"
+    - banner [ref=f3e5]:
+      - generic [ref=f3e6]:
+        - link "Curio" [ref=f3e7] [cursor=pointer]:
+          - /url: /
+        - generic [ref=f3e13]:
+          - button "Open command palette (Ctrl+K)" [ref=f3e14]: K
+          - 'button "Switch theme (current: Dark)" [ref=f3e17]':
+            - generic [ref=f3e20]: Dark
+          - button "Keyboard shortcuts (press question mark)" [ref=f3e21]
+          - generic "dev@localhost" [ref=f3e25]
+          - button "Sign out" [ref=f3e26]
+    - generic [ref=f3e30]:
+      - navigation "Primary" [ref=f3e31]:
+        - list [ref=f3e32]:
+          - listitem [ref=f3e33]:
+            - link "Gallery" [ref=f3e34] [cursor=pointer]:
+              - /url: /
+              - generic [aria-hidden] [ref=f3e35]: "[1]"
+          - listitem [ref=f3e37]:
+            - link "Settings" [ref=f3e38] [cursor=pointer]:
+              - /url: /settings
+              - generic [aria-hidden] [ref=f3e39]: "[2]"
+          - listitem [ref=f3e41]:
+            - link "Operator" [ref=f3e42] [cursor=pointer]:
+              - /url: /admin
+              - generic [aria-hidden] [ref=f3e43]: "[3]"
+          - listitem [ref=f3e45]:
+            - link "Confirmations 1" [ref=f3e59] [cursor=pointer]:
+              - /url: /confirmations
+              - generic [aria-hidden] [ref=f3e47]: "[4]"
+              - generic [ref=f3e48]: Confirmations
+              - generic [ref=f3e60]: "1"
+      - main [ref=f3e49]:
+        - generic [ref=f3e71]:
+          - heading "Confirm agent action" [level=1] [ref=f3e72]
+          - generic [ref=f3e74]:
+            - term [ref=f3e75]: Action
+            - definition [ref=f3e76]: "Share \"Probe: plain\" with nobody@example.com as viewer"
+            - term [ref=f3e77]: Kind
+            - definition [ref=f3e78]:
+              - code [ref=f3e79]: share
+            - term [ref=f3e80]: Requested by
+            - definition [ref=f3e81]: dev@localhost
+            - term [ref=f3e82]: Code
+            - definition [ref=f3e83]:
+              - code [ref=f3e84]: QC7-MHP
+            - term [ref=f3e85]: Expires
+            - definition [ref=f3e86]: 12/4/2026, 10:06:36 PM
+            - term [ref=f3e87]: Payload
+            - definition [ref=f3e88]:
+              - generic [ref=f3e89]: "{ \"emails\": [ \"nobody@example.com\" ], \"groups\": [], \"role\": \"viewer\", \"expires_in_hours\": null, \"expires_at\": null, \"blocked\": [], \"summary\": \"Share \\\"Probe: plain\\\" with nobody@example.com as viewer\" }"
+          - generic [ref=f3e90]:
+            - generic [ref=f3e91]:
+              - text: Confirmation code
+              - textbox "Confirmation code" [ref=f3e92]:
+                - /placeholder: QC7-MHP
+            - paragraph [ref=f3e93]: Optional for browser sessions. Enter the code shown above to approve.
+            - generic [ref=f3e94]:
+              - button "Approve" [ref=f3e95]
+              - button "Deny" [ref=f3e96]
+    - contentinfo [ref=f3e51]:
+      - generic [ref=f3e52]:
+        - generic [ref=f3e53]: Curio — agent artifacts platform
+        - generic [aria-hidden] [ref=f3e54]: ·
+        - generic [ref=f3e55]: Local-first, self-hosted, no third-party requests.
+        - generic [ref=f3e56]: F6
+        - generic [ref=f3e57]: cycles regions
+  - region "Notifications"
+  - generic [ref=f3e58]: 1 confirmation waiting for review

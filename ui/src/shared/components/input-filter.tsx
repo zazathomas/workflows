@@ -19,12 +19,23 @@ interface InputProps {
 }
 
 export function InputFilter(props: InputProps) {
+    const wrapper = useRef<HTMLDivElement>(null);
     const [value, setValue] = useState(props.value);
     const [localCache, setLocalCache] = useState((localStorage.getItem(props.name + '_inputs') || '').split(',').filter(item => item !== ''));
     const changeTimeout = useRef<ReturnType<typeof setTimeout>>();
     const items = useMemo(() => Array.from(new Set([...(props.extraSuggestions ?? []), ...localCache])), [localCache, props.extraSuggestions]);
 
     useEffect(() => setValue(props.value), [props.value]);
+    useEffect(() => {
+        // argo-ui's Autocomplete assigns autocomplete="no-autocomplete" after render,
+        // and that is not a valid autofill token. `off` keeps the browser's own
+        // suggestion dropdown away without tripping validation. No dependency
+        // array: the library re-applies its value on every re-render.
+        const input = wrapper.current?.querySelector('input');
+        if (input && input.getAttribute('autocomplete') !== 'off') {
+            input.setAttribute('autocomplete', 'off');
+        }
+    });
     useEffect(() => () => clearTimeout(changeTimeout.current), []);
 
     function cancelDelayedChange() {
@@ -77,7 +88,7 @@ export function InputFilter(props: InputProps) {
     }
 
     return (
-        <div className='input-filter'>
+        <div className='input-filter' ref={wrapper}>
             <Autocomplete
                 items={items}
                 value={value}

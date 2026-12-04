@@ -5,24 +5,28 @@
 // and never carry a literal colour of their own, so a surface added tomorrow is
 // themed without a second copy of its rules.
 //
-// Theme selection: `ModernLayout` puts `theme-light`/`theme-dark` on the layout
-// root and `modern-theme-dark` on `<body>`. Tokens are declared on both, so
-// portals (popups, dropdowns, date pickers) that render outside the layout root
-// inherit the same values.
+// Theme selection: the inline boot script in `index.html` puts `theme-light` or
+// `theme-dark` on `<html>` before the first paint (no flash of the wrong theme),
+// `ModernLayout` keeps it in step afterwards and mirrors it as
+// `modern-theme-dark` on `<body>`. Tokens are declared on both, so portals
+// (popups, dropdowns, date pickers) that render outside the layout root inherit
+// the same values, and `color-scheme` resolves on the root element so the
+// viewport scrollbar, native controls and picker popups follow the theme.
 //
 // This file is imported after `argo-ui/src/styles/main.scss` in `app.tsx`, so
 // the element overrides below win over the argo-ui defaults they replace.
 
-// The working typeface. Weight 400 ships in `assets/fonts/` (copied there by
-// webpack); without this @font-face the stack silently falls back to
-// Helvetica Neue/Arial on machines without a local Heebo install. Heavier
-// cuts (500–700) are DESIGN.md's outstanding typography task.
+// The working typeface. Weight 400 ships as woff2 in `assets/fonts/` (copied
+// there by webpack, preloaded from index.html); without this @font-face the
+// stack silently falls back to Helvetica Neue/Arial on machines without a local
+// Heebo install. Heavier cuts (500–700) are DESIGN.md's outstanding typography
+// task.
 @font-face {
     font-family: 'Heebo';
     font-style: normal;
     font-weight: 400;
     font-display: swap;
-    src: url('assets/fonts/Heebo-Regular.ttf') format('truetype');
+    src: url('assets/fonts/Heebo-Regular.woff2') format('woff2');
 }
 
 :root,
@@ -36,8 +40,12 @@
     --surface-sunken: #edf4f7;
     --surface-hover: #e7f4f7;
     --surface-selected: #d8f1f5;
+    --hero-wash: rgba(216, 241, 245, 0.72);
     --scrim: rgba(15, 23, 42, 0.45);
     --overlay: rgba(15, 23, 42, 0.55);
+    // Light-background illustrations (help page) as drawn.
+    --illustration-filter: none;
+    --illustration-opacity: 1;
 
     // Text
     --text-strong: #172033;
@@ -47,9 +55,13 @@
     // Text and glyphs that sit on a saturated status or accent fill.
     --on-strong: #ffffff;
 
-    // Lines
+    // Lines. `--border` and `--border-strong` are decorative: card edges, row
+    // separators, hover states. `--border-control` is the boundary of an
+    // interactive control and clears 3:1 against both `--surface` and `--canvas`
+    // so a field is identifiable on its own (WCAG 1.4.11).
     --border: #dce6ec;
     --border-strong: #c7d8df;
+    --border-control: #7b8794;
 
     // Interaction
     --accent: #006f8a;
@@ -71,10 +83,12 @@
     --status-pending-soft: #fdf3d7;
     --status-neutral-text: #5b5470;
     --status-neutral-soft: #eceaf3;
-    --status-running-mark: #0dadea;
-    --status-succeeded-mark: #18be94;
-    --status-failed-mark: #e96d76;
-    --status-pending-mark: #f4c030;
+    // Marks are graphical objects (timeline bars, elapsed meter, chart
+    // segments, row edge), so they clear 3:1 on `--canvas` and `--surface`.
+    --status-running-mark: #0891b2;
+    --status-succeeded-mark: #0f8f6f;
+    --status-failed-mark: #dc5560;
+    --status-pending-mark: #a16207;
     --status-neutral-mark: #766f94;
 
     // The log console is a terminal: dark in both themes so the ANSI palette
@@ -107,8 +121,12 @@ body.modern-theme-dark,
     --surface-sunken: #273548;
     --surface-hover: #263549;
     --surface-selected: #164e63;
+    --hero-wash: rgba(22, 78, 99, 0.36);
     --scrim: rgba(2, 6, 23, 0.72);
     --overlay: rgba(2, 6, 23, 0.72);
+    // Light-background illustrations (help page) inverted to sit on a dark surface.
+    --illustration-filter: invert(1) brightness(1.35);
+    --illustration-opacity: 0.7;
 
     --text-strong: #f8fafc;
     --text-primary: #e5edf5;
@@ -118,6 +136,7 @@ body.modern-theme-dark,
 
     --border: #334155;
     --border-strong: #475569;
+    --border-control: #7d8fa3;
 
     --accent: #9fe8ef;
     --accent-hover: #cffafe;
@@ -168,24 +187,28 @@ body.modern-theme-dark {
     --radius-xl: 16px;
     --radius-pill: 999px;
 
-    // Type scale: seven steps, nothing else.
-    --text-2xs: 11px;
-    --text-xs: 12px;
-    --text-sm: 13px;
-    --text-md: 14px;
-    --text-lg: 16px;
-    --text-xl: 20px;
-    --text-2xl: 26px;
+    // Type scale: seven steps, nothing else. Sizes are `rem` so the operating
+    // system text scale (opted into with `<meta name="text-scale">`) and the
+    // browser's base font size reach them. `:root` font-size is deliberately
+    // never set: the browser owns the root size.
+    --text-2xs: 0.6875rem;
+    --text-xs: 0.75rem;
+    --text-sm: 0.8125rem;
+    --text-md: 0.875rem;
+    --text-lg: 1rem;
+    --text-xl: 1.25rem;
+    --text-2xl: 1.625rem;
     --font-body: 'Heebo', 'Helvetica Neue', Arial, sans-serif;
     --font-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
 
-    // Space scale
-    --space-1: 4px;
-    --space-2: 8px;
-    --space-3: 12px;
-    --space-4: 16px;
-    --space-5: 24px;
-    --space-6: 32px;
+    // Space scale. Text-coupled spacing is `rem` so it grows with the text
+    // scale instead of crowding scaled-up copy.
+    --space-1: 0.25rem;
+    --space-2: 0.5rem;
+    --space-3: 0.75rem;
+    --space-4: 1rem;
+    --space-5: 1.5rem;
+    --space-6: 2rem;
 
     // Motion
     --duration-fast: 120ms;
@@ -208,11 +231,31 @@ body {
     background: var(--canvas);
     color: var(--text-primary);
     font-family: var(--font-body);
+    // While Heebo loads (font-display: swap) the fallback is scaled to Heebo's
+    // x-height, so the swap does not visibly resize text or shift layout.
+    font-size-adjust: from-font;
 }
 
 #{$themed} {
     a:not(.argo-button) {
         color: var(--accent);
+
+        &:hover,
+        &:focus-visible {
+            color: var(--accent-hover);
+        }
+    }
+
+    // A <button> that reads as an inline link, for actions in running text
+    // ("show anyway", "Continue") that do not navigate anywhere.
+    .text-button {
+        padding: 0;
+        border: 0;
+        background: none;
+        color: var(--accent);
+        cursor: pointer;
+        font: inherit;
+        text-decoration: underline;
 
         &:hover,
         &:focus-visible {
@@ -298,7 +341,9 @@ body {
         color: var(--text-primary);
         font-size: var(--text-sm);
         line-height: 1.5;
-        transition: background-color var(--duration-fast) var(--ease), border-color var(--duration-fast) var(--ease);
+        transition:
+            background-color var(--duration-fast) var(--ease),
+            border-color var(--duration-fast) var(--ease);
 
         .title-text {
             color: var(--text-strong);
@@ -327,7 +372,10 @@ body {
         font-weight: 600;
         letter-spacing: 0;
         text-transform: none;
-        transition: background-color var(--duration-fast) var(--ease), border-color var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
+        transition:
+            background-color var(--duration-fast) var(--ease),
+            border-color var(--duration-fast) var(--ease),
+            color var(--duration-fast) var(--ease);
 
         &:not(.disabled):not([disabled]) {
             &:hover,
@@ -351,6 +399,20 @@ body {
         &:focus {
             background-color: var(--accent-strong-hover);
             color: #ffffff;
+        }
+    }
+
+    // argo-ui's filled `--special` variant (the floating "Get help" link) sets its
+    // own white label, which the themed `.argo-button` colour above outranks:
+    // give it the primary button's filled treatment so the label stays readable.
+    .argo-button--special:not(.disabled):not([disabled]) {
+        background-color: var(--accent-strong);
+        color: var(--on-strong);
+
+        &:hover,
+        &:focus {
+            background-color: var(--accent-strong-hover);
+            color: var(--on-strong);
         }
     }
 
@@ -395,7 +457,7 @@ body {
     select,
     textarea {
         padding: 7px 10px;
-        border: 1px solid var(--border-strong);
+        border: 1px solid var(--border-control);
         border-radius: var(--radius-md);
         background-color: var(--surface);
         color: var(--text-primary);
@@ -442,7 +504,7 @@ body {
     }
 
     .argo-checkbox input + span {
-        border: 1px solid var(--border-strong);
+        border: 1px solid var(--border-control);
         border-radius: var(--radius-sm);
         background: var(--surface);
         color: #ffffff;
@@ -579,5 +641,82 @@ body {
 
     code:not([class*='language-']) {
         font-family: var(--font-mono);
+    }
+
+    // Validation ------------------------------------------------------------
+    // Style the post-interaction states only. `:invalid` on its own paints
+    // every untouched required field red the moment the form renders;
+    // `:user-invalid`/`:user-dirty` wait until the user has actually interacted.
+    :is(.argo-field, .argo-textarea, input, select, textarea):is(:user-invalid, [aria-invalid='true']) {
+        border-color: var(--status-failed-text);
+        box-shadow: inset 0 0 0 1px var(--status-failed-text);
+    }
+
+    .argo-form-row :is(label, .argo-label-placeholder):has(+ :is(input, select, textarea):is(:user-invalid, [aria-invalid='true'])) {
+        color: var(--status-failed-text);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Forced Colors Mode (Windows High Contrast and friends).
+//
+// The browser replaces every author colour with system keywords and drops
+// shadows and gradient backgrounds, so a card, chip or button that was only
+// separated from its neighbour by a tinted fill or a shadow loses its shape.
+// Give those surfaces a system-colour outline, and hand the colour decisions
+// back to the browser everywhere else.
+// ---------------------------------------------------------------------------
+@media (forced-colors: active) {
+    .argo-table-list__row,
+    .white-box,
+    .page-hero,
+    .page-hero__pill,
+    .wf-summary-container__metric,
+    .popup-container,
+    .argo-dropdown__content,
+    .modal-dialog,
+    .saved-views__chip,
+    .modern-layout__nav-item--active,
+    .workflows-list__approvals-strip {
+        border: 1px solid CanvasText !important;
+    }
+
+    :is(.argo-button, .argo-field, input, select, textarea, button, a) {
+        forced-color-adjust: auto;
+        border: 1px solid ButtonText;
+    }
+
+    // Status is carried by a tinted pair everywhere else; in forced colors the
+    // pair collapses to one colour, so keep the text and let the border carry
+    // the state alongside the phase word it already renders.
+    .argo-table-list__row.selected,
+    .saved-views__chip.active {
+        border-width: 2px;
+    }
+
+    .modern-layout__nav .fa,
+    .argo-table-list .fa {
+        color: CanvasText;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Motion. Declared unscoped, not inside the layout shell: popups, dropdowns,
+// notifications and dialogs render in portals outside `.modern-layout` and have
+// to honour the preference too.
+// ---------------------------------------------------------------------------
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        transition-duration: 0.01ms !important;
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        scroll-behavior: auto !important;
+    }
+
+    .status-icon--spin,
+    .status-icon--slow-spin {
+        animation: none !important;
     }
 }

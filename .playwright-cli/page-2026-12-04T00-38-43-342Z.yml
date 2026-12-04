@@ -1,0 +1,181 @@
+- generic [ref=f1e2]:
+  - generic [ref=f1e3]:
+    - link "Skip to content" [ref=f1e4] [cursor=pointer]:
+      - /url: "#main-canvas"
+    - banner [ref=f1e5]:
+      - generic [ref=f1e6]:
+        - link "Curio" [ref=f1e7] [cursor=pointer]:
+          - /url: /
+        - generic [ref=f1e13]:
+          - button "Open command palette (Ctrl+K)" [ref=f1e14]: K
+          - 'button "Switch theme (current: Dark)" [ref=f1e17]':
+            - generic [ref=f1e20]: Dark
+          - button "Keyboard shortcuts (press question mark)" [ref=f1e21]
+          - generic "dev@localhost" [ref=f1e25]
+          - button "Sign out" [ref=f1e26]
+    - generic [ref=f1e30]:
+      - navigation "Primary" [ref=f1e31]:
+        - list [ref=f1e32]:
+          - listitem [ref=f1e33]:
+            - link "Gallery" [ref=f1e34] [cursor=pointer]:
+              - /url: /
+              - generic [aria-hidden] [ref=f1e35]: "[1]"
+          - listitem [ref=f1e37]:
+            - link "Settings" [ref=f1e38] [cursor=pointer]:
+              - /url: /settings
+              - generic [aria-hidden] [ref=f1e39]: "[2]"
+          - listitem [ref=f1e41]:
+            - link "Operator" [ref=f1e42] [cursor=pointer]:
+              - /url: /admin
+              - generic [aria-hidden] [ref=f1e43]: "[3]"
+          - listitem [ref=f1e45]:
+            - link "Confirmations 1" [ref=f1e59] [cursor=pointer]:
+              - /url: /confirmations
+              - generic [aria-hidden] [ref=f1e47]: "[4]"
+              - generic [ref=f1e48]: Confirmations
+              - generic [ref=f1e60]: "1"
+      - main [ref=f1e49]:
+        - generic [ref=f1e61]:
+          - heading "Settings" [level=1] [ref=f1e62]
+          - region "Appearance" [ref=f1e63]:
+            - heading "Appearance" [level=2] [ref=f1e64]
+            - paragraph [ref=f1e65]: The theme applies instantly, before the first paint, and persists on this device.
+            - radiogroup "Theme" [ref=f1e66]:
+              - generic [ref=f1e67] [cursor=pointer]:
+                - radio "System" [ref=f1e68]
+                - generic [ref=f1e69]:
+                  - generic [aria-hidden] [ref=f1e70]: 🖥
+                  - text: System
+                - generic [ref=f1e71]: Follows your OS light/dark setting.
+              - generic [ref=f1e72] [cursor=pointer]:
+                - radio "Light" [ref=f1e73]
+                - generic [ref=f1e74]:
+                  - generic [aria-hidden] [ref=f1e75]: ☀
+                  - text: Light
+                - generic [ref=f1e76]: Bright surfaces, high readability.
+              - generic [ref=f1e77] [cursor=pointer]:
+                - radio "Dark" [checked] [ref=f1e78]
+                - generic [ref=f1e79]:
+                  - generic [aria-hidden] [ref=f1e80]: ☾
+                  - text: Dark
+                - generic [ref=f1e81]: Dimmed surfaces for low light.
+              - generic [ref=f1e82] [cursor=pointer]:
+                - radio "High contrast" [ref=f1e83]
+                - generic [ref=f1e84]:
+                  - generic [aria-hidden] [ref=f1e85]: ◑
+                  - text: High contrast
+                - generic [ref=f1e86]: Maximum contrast, bold borders.
+          - region "Connected agents" [ref=f1e87]:
+            - heading "Connected agents" [level=2] [ref=f1e88]
+            - paragraph [ref=f1e89]:
+              - text: Always-on daemons pinging Curio appear automatically here, in comment
+              - code [ref=f1e90]: "@"
+              - text: autocomplete, and in Task Board assignees. If started without
+              - code [ref=f1e91]: "--name"
+              - text: ", a daemon uses its API token label as its"
+              - code [ref=f1e92]: "@handle"
+              - text: .
+            - list [ref=f1e93]:
+              - listitem [ref=f1e94]:
+                - text: No always-on agents connected yet. Start one with
+                - code [ref=f1e95]: node scripts/curio-agent-daemon.mjs
+                - text: .
+          - region "API tokens" [ref=f1e96]:
+            - heading "API tokens" [level=2] [ref=f1e97]
+            - paragraph [ref=f1e98]:
+              - text: Agents authenticate with
+              - code [ref=f1e99]: "Authorization: Bearer curio_…"
+              - text: . Scopes hide tools they cannot use.
+            - generic [ref=f1e100]:
+              - generic [ref=f1e101]:
+                - generic [ref=f1e102]: Label
+                - textbox "Label" [ref=f1e103]:
+                  - /placeholder: claude-code laptop
+              - generic [ref=f1e104]:
+                - generic [ref=f1e105]: Expires (optional)
+                - textbox "Expires (optional)" [ref=f1e106]
+              - group "Scopes" [ref=f1e107]:
+                - generic [ref=f1e109]:
+                  - checkbox "curio:read" [checked] [ref=f1e110]
+                  - code [ref=f1e111]: curio:read
+                - generic [ref=f1e112]:
+                  - checkbox "curio:write" [checked] [ref=f1e113]
+                  - code [ref=f1e114]: curio:write
+                - generic [ref=f1e115]:
+                  - checkbox "curio:export" [checked] [ref=f1e116]
+                  - code [ref=f1e117]: curio:export
+                - generic [ref=f1e118]:
+                  - checkbox "curio:comment" [ref=f1e119]
+                  - code [ref=f1e120]: curio:comment
+                - generic [ref=f1e121]:
+                  - checkbox "curio:share" [ref=f1e122]
+                  - code [ref=f1e123]: curio:share
+                - generic [ref=f1e124]:
+                  - checkbox "curio:delete" [ref=f1e125]
+                  - code [ref=f1e126]: curio:delete
+                - generic [ref=f1e127]:
+                  - checkbox "curio:storage_write" [ref=f1e128]
+                  - code [ref=f1e129]: curio:storage_write
+                - generic [ref=f1e130]:
+                  - checkbox "admin" [ref=f1e131]
+                  - code [ref=f1e132]: admin
+              - button "Create token" [ref=f1e133]
+            - list [ref=f1e134]:
+              - listitem [ref=f1e179]:
+                - generic [ref=f1e180]: agent token
+                - code [ref=f1e181]: curio_4c06c71d_…
+                - generic [ref=f1e182]: curio:read, curio:write, curio:export
+                - generic [ref=f1e183]: never used
+                - button "Revoke" [ref=f1e184]
+          - region "Active sessions" [ref=f1e136]:
+            - heading "Active sessions" [level=2] [ref=f1e137]
+            - list [ref=f1e138]:
+              - listitem [ref=f1e139]:
+                - generic [ref=f1e140]: This device
+                - generic [ref=f1e141]: 12/4/2026, 12:36:54 AM · 172.20.0.1
+                - button "Revoke" [ref=f1e142]
+          - region "Export my library" [ref=f1e143]:
+            - heading "Export my library" [level=2] [ref=f1e144]
+            - paragraph [ref=f1e145]: Builds a ZIP with fixed safe paths inside the no-network export worker. Every export is audited.
+            - generic [ref=f1e146]:
+              - generic [ref=f1e147]: Export scope
+              - button "Export scope" [ref=f1e148]:
+                - generic [ref=f1e149]: Owned by me
+              - button "Download ZIP" [ref=f1e152]
+          - region "Capability approvals" [ref=f1e153]:
+            - heading "Capability approvals" [level=2] [ref=f1e154]
+            - paragraph [ref=f1e155]:
+              - text: Artifacts you allowed to use browser storage or
+              - code [ref=f1e156]: ai.complete
+              - text: . Approvals are per artifact and version and bound to this browser.
+            - paragraph [ref=f1e157]: No saved approvals.
+          - region "Notifications" [ref=f1e158]:
+            - heading "Notifications" [level=2] [ref=f1e159]
+            - generic [ref=f1e160]:
+              - checkbox "Email me about new comments on artifacts I own or have commented on. Off by default. Notifications name the artifact and the commenter only — never the comment text." [ref=f1e161]
+              - generic [ref=f1e162]:
+                - text: Email me about new comments on artifacts I own or have commented on.
+                - generic [ref=f1e163]: Off by default. Notifications name the artifact and the commenter only — never the comment text.
+          - region "Email aliases" [ref=f1e164]:
+            - heading "Email aliases" [level=2] [ref=f1e165]
+            - paragraph [ref=f1e166]:
+              - text: "Primary:"
+              - strong [ref=f1e167]: dev@localhost
+              - text: . Grants sent to a verified alias reach this account.
+            - generic [ref=f1e168]:
+              - generic [ref=f1e169]:
+                - generic [ref=f1e170]: Add alias
+                - textbox "Add alias" [ref=f1e171]:
+                  - /placeholder: also-me@example.com
+              - button "Send verification" [ref=f1e172]
+            - list [ref=f1e173]:
+              - listitem [ref=f1e174]: No aliases.
+    - contentinfo [ref=f1e51]:
+      - generic [ref=f1e52]:
+        - generic [ref=f1e53]: Curio — agent artifacts platform
+        - generic [aria-hidden] [ref=f1e54]: ·
+        - generic [ref=f1e55]: Local-first, self-hosted, no third-party requests.
+        - generic [ref=f1e56]: F6
+        - generic [ref=f1e57]: cycles regions
+  - region "Notifications"
+  - generic [ref=f1e58]: 1 confirmation waiting for review

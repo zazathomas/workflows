@@ -1,0 +1,445 @@
+- generic [ref=e2]:
+  - generic [ref=e3]:
+    - link "Skip to content" [ref=e4] [cursor=pointer]:
+      - /url: "#main-canvas"
+    - banner [ref=e5]:
+      - generic [ref=e6]:
+        - link "Curio" [ref=e7] [cursor=pointer]:
+          - /url: /
+        - generic [ref=e13]:
+          - button "Open command palette (Ctrl+K)" [ref=e14]: K
+          - 'button "Switch theme (current: Dark)" [ref=e656]':
+            - generic [ref=e20]: Dark
+          - button "Keyboard shortcuts (press question mark)" [ref=e21]
+          - generic "dev@localhost" [ref=e25]
+          - button "Sign out" [ref=e26]
+    - generic [ref=e30]:
+      - navigation "Primary" [ref=e31]:
+        - list [ref=e32]:
+          - listitem [ref=e33]:
+            - link "Gallery" [ref=e34] [cursor=pointer]:
+              - /url: /
+              - generic [aria-hidden] [ref=e35]: "[1]"
+          - listitem [ref=e37]:
+            - link "Settings" [ref=e38] [cursor=pointer]:
+              - /url: /settings
+              - generic [aria-hidden] [ref=e39]: "[2]"
+          - listitem [ref=e41]:
+            - link "Operator" [ref=e42] [cursor=pointer]:
+              - /url: /admin
+              - generic [aria-hidden] [ref=e43]: "[3]"
+          - listitem [ref=e45]:
+            - link "Confirmations 1" [ref=e140] [cursor=pointer]:
+              - /url: /confirmations
+              - generic [aria-hidden] [ref=e47]: "[4]"
+              - generic [ref=e48]: Confirmations
+              - generic [ref=e141]: "1"
+      - main [ref=e49]:
+        - generic [ref=e50]:
+          - generic [ref=e51]:
+            - generic [ref=e52]:
+              - heading "Artifacts" [level=1] [ref=e53]
+              - paragraph [ref=e54]: Everything agents and teammates publish, versioned at a stable URL.
+            - button "New artifact" [ref=e55]
+          - generic [ref=e56]:
+            - complementary "Folders" [ref=e57]:
+              - generic [ref=e58]:
+                - heading "Directories" [level=2] [ref=e59]
+                - generic [ref=e60]: "3"
+              - tree "Folder directory" [ref=e61]:
+                - treeitem [selected] [ref=e62]:
+                  - button "All my artifacts" [pressed] [ref=e64]
+                - treeitem "zaza 0 New subfolder in zaza Actions for folder zaza" [ref=e142]:
+                  - generic [ref=e143]:
+                    - button "zaza" [ref=e145]
+                    - generic "0 artifact(s) · owner" [ref=e149]: "0"
+                    - button "New subfolder in zaza" [ref=e150]
+                    - button "Actions for folder zaza" [ref=e153]
+                - treeitem "Collapse zazzaa zazzaa 0 New subfolder in zazzaa Actions for folder zazzaa" [expanded] [ref=e165]:
+                  - generic [ref=e166]:
+                    - button "Collapse zazzaa" [ref=e167]
+                    - button "zazzaa" [ref=e170]
+                    - generic "0 artifact(s) · owner" [ref=e174]: "0"
+                    - button "New subfolder in zazzaa" [ref=e175]
+                    - button "Actions for folder zazzaa" [ref=e178]
+                  - group [ref=e190]:
+                    - treeitem "test 1 New subfolder in test Actions for folder test" [ref=e191]:
+                      - generic [ref=e192]:
+                        - button "test" [ref=e194]
+                        - generic "1 artifact(s) · owner" [ref=e198]: "1"
+                        - button "New subfolder in test" [ref=e199]
+                        - button "Actions for folder test" [ref=e202]
+              - paragraph [ref=e68]: Drag artifacts or folders to organize.
+              - generic [ref=e69]:
+                - generic [ref=e70]: New folder name
+                - textbox "New folder name" [ref=e71]
+                - button "Create folder" [ref=e72]
+            - generic [ref=e73]:
+              - generic [ref=e74]:
+                - tablist "Artifact scopes" [ref=e75]:
+                  - tab "Owned" [selected] [ref=e76]
+                  - tab "Shared with me" [ref=e77]
+                  - tab "Templates" [ref=e78]
+                  - tab "This session" [ref=e79]
+                - group "Gallery view" [ref=e80]:
+                  - button "▦ Grid view" [ref=e81]: Grid view
+                  - button "☰ Table view" [pressed] [ref=e87]: Table view
+              - generic [ref=e90]:
+                - generic [ref=e91]: Search artifacts
+                - textbox "Search artifacts" [ref=e92]:
+                  - /placeholder: Search title or content
+                - generic [ref=e93]: Filter by type
+                - button "Filter by type" [ref=e94]:
+                  - generic [ref=e95]: All types
+                - generic [ref=e98]: Filter by tag
+                - combobox "Filter by tag" [ref=e99]
+                - button "★ Starred" [ref=e100]
+              - table [ref=e704]:
+                - rowgroup [ref=e705]:
+                  - row [ref=e706]:
+                    - columnheader "Select all artifacts" [ref=e707]:
+                      - checkbox "Select all artifacts" [ref=e708]
+                    - columnheader "Title" [ref=e709]:
+                      - button "Title" [ref=e710]:
+                        - text: Title
+                        - generic [aria-hidden] [ref=e711]: ↕
+                    - columnheader "Type" [ref=e712]:
+                      - button "Type" [ref=e713]:
+                        - text: Type
+                        - generic [aria-hidden] [ref=e714]: ↕
+                    - columnheader "Role" [ref=e715]:
+                      - button "Role" [ref=e716]:
+                        - text: Role
+                        - generic [aria-hidden] [ref=e717]: ↕
+                    - columnheader "Version" [ref=e718]:
+                      - button "Version" [ref=e719]:
+                        - text: Version
+                        - generic [aria-hidden] [ref=e720]: ↕
+                    - columnheader "Updated" [ref=e721]:
+                      - button "Updated" [ref=e722]:
+                        - text: Updated
+                        - generic [aria-hidden] [ref=e723]: ▼
+                    - columnheader "Status" [ref=e724]
+                    - columnheader "Actions" [ref=e726]
+                - rowgroup [ref=e728]:
+                  - row [ref=e729]:
+                    - cell [ref=e730]:
+                      - 'checkbox "Select Example Board: Release 4.2 — Epics, Tasks & Subtasks" [ref=e731]'
+                    - cell [ref=e732]:
+                      - generic [ref=e733]:
+                        - 'button "Star Example Board: Release 4.2 — Epics, Tasks & Subtasks" [ref=e734]': ☆
+                        - 'link "Example Board: Release 4.2 — Epics, Tasks & Subtasks" [ref=e735] [cursor=pointer]':
+                          - /url: /a/amber-ember-70e180
+                    - cell "Board" [ref=e736]
+                    - cell "owner" [ref=e737]
+                    - cell "v14" [ref=e738]
+                    - cell "1h ago" [ref=e739]
+                    - cell [ref=e740]
+                    - cell [ref=e741]:
+                      - 'button "Actions for Example Board: Release 4.2 — Epics, Tasks & Subtasks" [ref=e742]':
+                        - generic [aria-hidden] [ref=e743]: ⋯
+                  - row [ref=e744]:
+                    - cell [ref=e745]:
+                      - checkbox "Select Untitled" [ref=e746]
+                    - cell [ref=e747]:
+                      - generic [ref=e748]:
+                        - button "Star Untitled" [ref=e749]: ☆
+                        - link "Untitled" [ref=e750] [cursor=pointer]:
+                          - /url: /a/hidden-ridge-9ce6c2
+                    - cell "CSV" [ref=e751]
+                    - cell "owner" [ref=e752]
+                    - cell "v1" [ref=e753]
+                    - cell "1h ago" [ref=e754]
+                    - cell [ref=e755]
+                    - cell [ref=e756]:
+                      - button "Actions for Untitled" [ref=e757]:
+                        - generic [aria-hidden] [ref=e758]: ⋯
+                  - row [ref=e759]:
+                    - cell [ref=e760]:
+                      - checkbox "Select Curio MCP/API — Developer Fix Checklist" [ref=e761]
+                    - cell [ref=e762]:
+                      - generic [ref=e763]:
+                        - button "Star Curio MCP/API — Developer Fix Checklist" [ref=e764]: ☆
+                        - link "Curio MCP/API — Developer Fix Checklist" [ref=e765] [cursor=pointer]:
+                          - /url: /a/humble-beacon-3a8a89
+                    - cell "Markdown" [ref=e766]
+                    - cell "owner" [ref=e767]
+                    - cell "v1" [ref=e768]
+                    - cell "1h ago" [ref=e769]
+                    - cell [ref=e770]
+                    - cell [ref=e771]:
+                      - button "Actions for Curio MCP/API — Developer Fix Checklist" [ref=e772]:
+                        - generic [aria-hidden] [ref=e773]: ⋯
+                  - row [ref=e774]:
+                    - cell [ref=e775]:
+                      - checkbox "Select probe code weird lang" [ref=e776]
+                    - cell [ref=e777]:
+                      - generic [ref=e778]:
+                        - button "Star probe code weird lang" [ref=e779]: ☆
+                        - link "probe code weird lang" [ref=e780] [cursor=pointer]:
+                          - /url: /a/solar-nebula-2a6bf2
+                    - cell "Code" [ref=e781]
+                    - cell "owner" [ref=e782]
+                    - cell "v1" [ref=e783]
+                    - cell "1h ago" [ref=e784]
+                    - cell [ref=e785]
+                    - cell [ref=e786]:
+                      - button "Actions for probe code weird lang" [ref=e787]:
+                        - generic [aria-hidden] [ref=e788]: ⋯
+                  - row [ref=e789]:
+                    - cell [ref=e790]:
+                      - checkbox "Select probe slides malformed" [ref=e791]
+                    - cell [ref=e792]:
+                      - generic [ref=e793]:
+                        - button "Star probe slides malformed" [ref=e794]: ☆
+                        - link "probe slides malformed" [ref=e795] [cursor=pointer]:
+                          - /url: /a/nimble-kettle-6965b4
+                    - cell "Slides" [ref=e796]
+                    - cell "owner" [ref=e797]
+                    - cell "v1" [ref=e798]
+                    - cell "1h ago" [ref=e799]
+                    - cell [ref=e800]
+                    - cell [ref=e801]:
+                      - button "Actions for probe slides malformed" [ref=e802]:
+                        - generic [aria-hidden] [ref=e803]: ⋯
+                  - row [ref=e804]:
+                    - cell [ref=e805]:
+                      - checkbox "Select probe svg bad xml" [ref=e806]
+                    - cell [ref=e807]:
+                      - generic [ref=e808]:
+                        - button "Star probe svg bad xml" [ref=e809]: ☆
+                        - link "probe svg bad xml" [ref=e810] [cursor=pointer]:
+                          - /url: /a/rapid-river-db7f67
+                    - cell "SVG" [ref=e811]
+                    - cell "owner" [ref=e812]
+                    - cell "v1" [ref=e813]
+                    - cell "1h ago" [ref=e814]
+                    - cell [ref=e815]
+                    - cell [ref=e816]:
+                      - button "Actions for probe svg bad xml" [ref=e817]:
+                        - generic [aria-hidden] [ref=e818]: ⋯
+                  - row [ref=e819]:
+                    - cell [ref=e820]:
+                      - checkbox "Select probe csv bad quotes" [ref=e821]
+                    - cell [ref=e822]:
+                      - generic [ref=e823]:
+                        - button "Star probe csv bad quotes" [ref=e824]: ☆
+                        - link "probe csv bad quotes" [ref=e825] [cursor=pointer]:
+                          - /url: /a/silent-quartz-a78aba
+                    - cell "CSV" [ref=e826]
+                    - cell "owner" [ref=e827]
+                    - cell "v1" [ref=e828]
+                    - cell "1h ago" [ref=e829]
+                    - cell [ref=e830]
+                    - cell [ref=e831]:
+                      - button "Actions for probe csv bad quotes" [ref=e832]:
+                        - generic [aria-hidden] [ref=e833]: ⋯
+                  - row [ref=e834]:
+                    - cell [ref=e835]:
+                      - checkbox "Select probe mermaid garbage" [ref=e836]
+                    - cell [ref=e837]:
+                      - generic [ref=e838]:
+                        - button "Star probe mermaid garbage" [ref=e839]: ☆
+                        - link "probe mermaid garbage" [ref=e840] [cursor=pointer]:
+                          - /url: /a/swift-ember-87d631
+                    - cell "Mermaid" [ref=e841]
+                    - cell "owner" [ref=e842]
+                    - cell "v1" [ref=e843]
+                    - cell "1h ago" [ref=e844]
+                    - cell [ref=e845]
+                    - cell [ref=e846]:
+                      - button "Actions for probe mermaid garbage" [ref=e847]:
+                        - generic [aria-hidden] [ref=e848]: ⋯
+                  - row [ref=e849]:
+                    - cell [ref=e850]:
+                      - checkbox "Select Fork probe of markdown" [ref=e851]
+                    - cell [ref=e852]:
+                      - generic [ref=e853]:
+                        - button "Star Fork probe of markdown" [ref=e854]: ☆
+                        - link "Fork probe of markdown" [ref=e855] [cursor=pointer]:
+                          - /url: /a/gentle-glacier-791370
+                    - cell "Markdown" [ref=e856]
+                    - cell "owner" [ref=e857]
+                    - cell "v1" [ref=e858]
+                    - cell "1h ago" [ref=e859]
+                    - cell [ref=e860]
+                    - cell [ref=e861]:
+                      - button "Actions for Fork probe of markdown" [ref=e862]:
+                        - generic [aria-hidden] [ref=e863]: ⋯
+                  - row [ref=e864]:
+                    - cell [ref=e865]:
+                      - checkbox "Select Curio Error Page Options — 404 & 403/401" [ref=e866]
+                    - cell [ref=e867]:
+                      - generic [ref=e868]:
+                        - button "Star Curio Error Page Options — 404 & 403/401" [ref=e869]: ☆
+                        - link "Curio Error Page Options — 404 & 403/401" [ref=e870] [cursor=pointer]:
+                          - /url: /a/amber-ridge-fe6bce
+                    - cell "HTML" [ref=e871]
+                    - cell "owner" [ref=e872]
+                    - cell "v3" [ref=e873]
+                    - cell "10h ago" [ref=e874]
+                    - cell [ref=e875]
+                    - cell [ref=e876]:
+                      - button "Actions for Curio Error Page Options — 404 & 403/401" [ref=e877]:
+                        - generic [aria-hidden] [ref=e878]: ⋯
+                  - row [ref=e879]:
+                    - cell [ref=e880]:
+                      - checkbox "Select Argo Workflows UI — 5 Curio-Feel Design Concepts" [ref=e881]
+                    - cell [ref=e882]:
+                      - generic [ref=e883]:
+                        - button "Star Argo Workflows UI — 5 Curio-Feel Design Concepts" [ref=e884]: ☆
+                        - link "Argo Workflows UI — 5 Curio-Feel Design Concepts" [ref=e885] [cursor=pointer]:
+                          - /url: /a/vivid-comet-c1ca33
+                    - cell "React" [ref=e886]
+                    - cell "owner" [ref=e887]
+                    - cell "v2" [ref=e888]
+                    - cell "1d ago" [ref=e889]
+                    - cell [ref=e890]
+                    - cell [ref=e891]:
+                      - button "Actions for Argo Workflows UI — 5 Curio-Feel Design Concepts" [ref=e892]:
+                        - generic [aria-hidden] [ref=e893]: ⋯
+                  - row [ref=e894]:
+                    - cell [ref=e895]:
+                      - checkbox "Select Argo Workflows UI — Curio-feel proposal" [ref=e896]
+                    - cell [ref=e897]:
+                      - generic [ref=e898]:
+                        - button "Star Argo Workflows UI — Curio-feel proposal" [ref=e899]: ☆
+                        - link "Argo Workflows UI — Curio-feel proposal" [ref=e900] [cursor=pointer]:
+                          - /url: /a/hidden-beacon-860609
+                    - cell "React" [ref=e901]
+                    - cell "owner" [ref=e902]
+                    - cell "v4" [ref=e903]
+                    - cell "1d ago" [ref=e904]
+                    - cell [ref=e905]
+                    - cell [ref=e906]:
+                      - button "Actions for Argo Workflows UI — Curio-feel proposal" [ref=e907]:
+                        - generic [aria-hidden] [ref=e908]: ⋯
+                  - row [ref=e909]:
+                    - cell [ref=e910]:
+                      - checkbox "Select Getting Started with Curio" [ref=e911]
+                    - cell [ref=e912]:
+                      - generic [ref=e913]:
+                        - button "Star Getting Started with Curio" [ref=e914]: ☆
+                        - link "Getting Started with Curio" [ref=e915] [cursor=pointer]:
+                          - /url: /a/faint-harbor-59537b
+                    - cell "React" [ref=e916]
+                    - cell "owner" [ref=e917]
+                    - cell "v1" [ref=e918]
+                    - cell "1d ago" [ref=e919]
+                    - cell [ref=e920]
+                    - cell [ref=e921]:
+                      - button "Actions for Getting Started with Curio" [ref=e922]:
+                        - generic [aria-hidden] [ref=e923]: ⋯
+                  - row [ref=e924]:
+                    - cell [ref=e925]:
+                      - checkbox "Select test" [ref=e926]
+                    - cell [ref=e927]:
+                      - generic [ref=e928]:
+                        - button "Star test" [ref=e929]: ☆
+                        - link "test" [ref=e930] [cursor=pointer]:
+                          - /url: /a/quiet-yacht-1a4250
+                    - cell "Markdown" [ref=e931]
+                    - cell "owner" [ref=e932]
+                    - cell "v5" [ref=e933]
+                    - cell "1d ago" [ref=e934]
+                    - cell [ref=e935]:
+                      - button "zazzaa / test" [ref=e937]
+                    - cell [ref=e941]:
+                      - button "Actions for test" [ref=e942]:
+                        - generic [aria-hidden] [ref=e943]: ⋯
+                  - row [ref=e944]:
+                    - cell [ref=e945]:
+                      - checkbox "Select Curio Comment & Reply Design Systems (5 Options)" [ref=e946]
+                    - cell [ref=e947]:
+                      - generic [ref=e948]:
+                        - button "Star Curio Comment & Reply Design Systems (5 Options)" [ref=e949]: ☆
+                        - link "Curio Comment & Reply Design Systems (5 Options)" [ref=e950] [cursor=pointer]:
+                          - /url: /a/vivid-orbit-336b07
+                    - cell "HTML" [ref=e951]
+                    - cell "owner" [ref=e952]
+                    - cell "v1" [ref=e953]
+                    - cell "2d ago" [ref=e954]
+                    - cell [ref=e955]
+                    - cell [ref=e956]:
+                      - button "Actions for Curio Comment & Reply Design Systems (5 Options)" [ref=e957]:
+                        - generic [aria-hidden] [ref=e958]: ⋯
+                  - row [ref=e959]:
+                    - cell [ref=e960]:
+                      - checkbox "Select Curio Logo & Favicon Concepts (5 Options)" [ref=e961]
+                    - cell [ref=e962]:
+                      - generic [ref=e963]:
+                        - button "Star Curio Logo & Favicon Concepts (5 Options)" [ref=e964]: ☆
+                        - link "Curio Logo & Favicon Concepts (5 Options)" [ref=e965] [cursor=pointer]:
+                          - /url: /a/steady-meadow-c7845d
+                    - cell "HTML" [ref=e966]
+                    - cell "owner" [ref=e967]
+                    - cell "v1" [ref=e968]
+                    - cell "2d ago" [ref=e969]
+                    - cell [ref=e970]
+                    - cell [ref=e971]:
+                      - button "Actions for Curio Logo & Favicon Concepts (5 Options)" [ref=e972]:
+                        - generic [aria-hidden] [ref=e973]: ⋯
+                  - row [ref=e974]:
+                    - cell [ref=e975]:
+                      - checkbox "Select Crusoe Inference v2 — Product Launch" [ref=e976]
+                    - cell [ref=e977]:
+                      - generic [ref=e978]:
+                        - button "Star Crusoe Inference v2 — Product Launch" [ref=e979]: ☆
+                        - link "Crusoe Inference v2 — Product Launch" [ref=e980] [cursor=pointer]:
+                          - /url: /a/nimble-jungle-3f7edc
+                    - cell "React" [ref=e981]
+                    - cell "owner" [ref=e982]
+                    - cell "v2" [ref=e983]
+                    - cell "2d ago" [ref=e984]
+                    - 'cell "#crusoe #dashboard" [ref=e985]':
+                      - generic [ref=e986]:
+                        - generic [ref=e987]: "#crusoe"
+                        - generic [ref=e988]: "#dashboard"
+                    - cell [ref=e989]:
+                      - button "Actions for Crusoe Inference v2 — Product Launch" [ref=e990]:
+                        - generic [aria-hidden] [ref=e991]: ⋯
+                  - row [ref=e992]:
+                    - cell [ref=e993]:
+                      - checkbox "Select Crusoe Cloud — AI Factory Architecture" [ref=e994]
+                    - cell [ref=e995]:
+                      - generic [ref=e996]:
+                        - button "Star Crusoe Cloud — AI Factory Architecture" [ref=e997]: ☆
+                        - link "Crusoe Cloud — AI Factory Architecture" [ref=e998] [cursor=pointer]:
+                          - /url: /a/faint-meadow-877eb0
+                    - cell "Excalidraw" [ref=e999]
+                    - cell "owner" [ref=e1000]
+                    - cell "v2" [ref=e1001]
+                    - cell "2d ago" [ref=e1002]
+                    - 'cell "#architecture #crusoe" [ref=e1003]':
+                      - generic [ref=e1004]:
+                        - generic [ref=e1005]: "#architecture"
+                        - generic [ref=e1006]: "#crusoe"
+                    - cell [ref=e1007]:
+                      - button "Actions for Crusoe Cloud — AI Factory Architecture" [ref=e1008]:
+                        - generic [aria-hidden] [ref=e1009]: ⋯
+                  - row [ref=e1010]:
+                    - cell [ref=e1011]:
+                      - checkbox "Select test" [ref=e1012]
+                    - cell [ref=e1013]:
+                      - generic [ref=e1014]:
+                        - button "Star test" [ref=e1015]: ☆
+                        - link "test" [ref=e1016] [cursor=pointer]:
+                          - /url: /a/quiet-anchor-8209f2
+                    - cell "Markdown" [ref=e1017]
+                    - cell "owner" [ref=e1018]
+                    - cell "v8" [ref=e1019]
+                    - cell "2d ago" [ref=e1020]
+                    - cell [ref=e1021]
+                    - cell [ref=e1022]:
+                      - button "Actions for test" [ref=e1023]:
+                        - generic [aria-hidden] [ref=e1024]: ⋯
+              - generic [ref=e130]: 19 shown
+    - contentinfo [ref=e132]:
+      - generic [ref=e133]:
+        - generic [ref=e134]: Curio — agent artifacts platform
+        - generic [aria-hidden] [ref=e135]: ·
+        - generic [ref=e136]: Local-first, self-hosted, no third-party requests.
+        - generic [ref=e137]: F6
+        - generic [ref=e138]: cycles regions
+  - region "Notifications"
+  - generic [ref=e139]: 1 confirmation waiting for review

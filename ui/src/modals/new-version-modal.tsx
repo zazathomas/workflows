@@ -10,14 +10,17 @@ import './new-version-modal.scss';
  */
 export function NewVersionModal({version, dismiss}: {version: string; dismiss: () => void}) {
     return (
-        <Modal dismiss={dismiss}>
+        <Modal
+            dismiss={dismiss}
+            title={
+                <>
+                    It looks like <b>{version}</b> has just been installed!
+                </>
+            }>
             <div className='new-version-modal-banner'>
                 <i className='fa fa-arrow-circle-up' />{' '}
             </div>
-            <h4 className='new-version-modal-title'>
-                It looks like <b>{version}</b> has just been installed!
-            </h4>
-            <h5>v4.1</h5>
+            <h2 className='new-version-modal__group'>v4.1</h2>
             <ul className='new-version-modal-bullets'>
                 <li>Workflow tracing with OpenTelemetry spans</li>
                 <li>Faster pod startup with an opt-in initless pod layout</li>
@@ -37,7 +40,7 @@ export function NewVersionModal({version, dismiss}: {version: string; dismiss: (
                     See the list of changes
                 </a>
             </p>
-            <h5>v4.0</h5>
+            <h2 className='new-version-modal__group'>v4.0</h2>
             <ul className='new-version-modal-bullets'>
                 <li>Artifact drivers as plugins</li>
                 <li>CLI improvements — including creating semaphores</li>
@@ -53,7 +56,7 @@ export function NewVersionModal({version, dismiss}: {version: string; dismiss: (
                     See the list of changes
                 </a>
             </p>
-            <h5>v3.7</h5>
+            <h2 className='new-version-modal__group'>v3.7</h2>
             <ul className='new-version-modal-bullets'>
                 <li>Enhanced retry strategies with daemon container support, backoff caps, and retry variables in expressions</li>
                 <li>Multi-controller locks (semaphores and mutexes) and dynamic namespace parallelism</li>
@@ -69,7 +72,7 @@ export function NewVersionModal({version, dismiss}: {version: string; dismiss: (
                     See the list of changes
                 </a>
             </p>
-            <h5>v3.6</h5>
+            <h2 className='new-version-modal__group'>v3.6</h2>
             <ul className='new-version-modal-bullets'>
                 <li>
                     Metrics are available via the{' '}
@@ -97,7 +100,7 @@ export function NewVersionModal({version, dismiss}: {version: string; dismiss: (
                     see the list of changes
                 </a>
             </p>
-            <h5>v3.5</h5>
+            <h2 className='new-version-modal__group'>v3.5</h2>
             <ul className='new-version-modal-bullets'>
                 <li>Removed Archived Workflows page; Workflows List page now shows both</li>
                 <li>Improvements to existing UI/UX and CLI</li>
@@ -109,7 +112,7 @@ export function NewVersionModal({version, dismiss}: {version: string; dismiss: (
                     Learn more
                 </a>
             </p>
-            <h5>v3.4</h5>
+            <h2 className='new-version-modal__group'>v3.4</h2>
             <ul className='new-version-modal-bullets'>
                 <li>
                     <a href='https://argo-workflows.readthedocs.io/en/latest/artifact-visualization/?utm_source=argo-ui' target='_blank' rel='noreferrer'>
@@ -140,7 +143,7 @@ export function NewVersionModal({version, dismiss}: {version: string; dismiss: (
                     Learn more
                 </a>
             </p>
-            <h5>v3.3</h5>
+            <h2 className='new-version-modal__group'>v3.3</h2>
             <ul className='new-version-modal-bullets'>
                 <li>
                     Write your own types of step with{' '}
@@ -157,7 +160,7 @@ export function NewVersionModal({version, dismiss}: {version: string; dismiss: (
                     Learn more
                 </a>
             </p>
-            <h5>v3.2</h5>
+            <h2 className='new-version-modal__group'>v3.2</h2>
             <ul className='new-version-modal-bullets'>
                 <li>
                     Writing workflows <b>without YAML</b> using{' '}
@@ -186,7 +189,7 @@ export function NewVersionModal({version, dismiss}: {version: string; dismiss: (
                     Learn more
                 </a>
             </p>
-            <h5>v3.1</h5>
+            <h2 className='new-version-modal__group'>v3.1</h2>
             <ul className='new-version-modal-bullets'>
                 <li>
                     Run workflows <b>faster and cheaper</b>{' '}

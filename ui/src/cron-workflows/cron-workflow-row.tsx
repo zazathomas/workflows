@@ -1,4 +1,4 @@
-import {Ticker} from 'argo-ui/src/index';
+import {Ticker} from 'argo-ui/src/components/ticker';
 import * as React from 'react';
 import {Link} from 'react-router-dom';
 
@@ -46,7 +46,7 @@ export function CronWorkflowRow(props: CronWorkflowRowProps) {
                     )}
                 </div>
                 <Link to={{pathname: uiUrl(`cron-workflows/${wf.metadata.namespace}/${wf.metadata.name}`)}} className='columns small-2'>
-                    <div className={description.length ? 'wf-rows-name' : ''} aria-valuetext={markdown}>
+                    <div className={description.length ? 'wf-rows-name' : ''}>
                         <SuspenseReactMarkdownGfm markdown={markdown} />
                     </div>
                     <span>{errorCondition ? 'Error' : wf.spec.suspend ? 'Suspended' : 'Active'}</span>

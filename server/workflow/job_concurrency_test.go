@@ -63,21 +63,13 @@ func TestInjectConcurrency(t *testing.T) {
 func TestCopyJobAnnotations(t *testing.T) {
 	wf := jobWorkflow(nil, nil)
 	src := map[string]string{
-		common.AnnotationKeyMaxConcurrentRuns:                 "2",
-		common.AnnotationKeyOnConflict:                        "replace",
-		common.AnnotationKeyApprovalApprovers:                 "group:eng-leads",
-		common.AnnotationKeyApprovalExpiry:                    "30m",
-		common.AnnotationPrefixNotifications + "destinations": "slack",
-		common.AnnotationPrefixNotifications + "triggers":     "failed",
-		"unrelated.argoproj.io/thing":                         "kept out",
+		common.AnnotationKeyMaxConcurrentRuns: "2",
+		common.AnnotationKeyOnConflict:        "replace",
+		"unrelated.argoproj.io/thing":         "kept out",
 	}
 	copyJobAnnotations(wf, src)
 	assert.Equal(t, "2", wf.Annotations[common.AnnotationKeyMaxConcurrentRuns])
 	assert.Equal(t, "replace", wf.Annotations[common.AnnotationKeyOnConflict])
-	assert.Equal(t, "group:eng-leads", wf.Annotations[common.AnnotationKeyApprovalApprovers])
-	assert.Equal(t, "30m", wf.Annotations[common.AnnotationKeyApprovalExpiry])
-	assert.Equal(t, "slack", wf.Annotations[common.AnnotationPrefixNotifications+"destinations"])
-	assert.Equal(t, "failed", wf.Annotations[common.AnnotationPrefixNotifications+"triggers"])
 	assert.NotContains(t, wf.Annotations, "unrelated.argoproj.io/thing")
 
 	// The workflow's own values win over the Job's.

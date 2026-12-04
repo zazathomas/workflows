@@ -6,7 +6,7 @@ test('resubmits a workflow from the details page', async ({api, workflowDetailsP
     await api.waitForPhase(name, 'Succeeded');
 
     await workflowDetailsPage.goto(name);
-    await workflowDetailsPage.operation('Resubmit').click();
+    await workflowDetailsPage.runOperation('Resubmit');
 
     // Resubmit opens a panel of resubmit options rather than a confirm dialog.
     await expect(workflowDetailsPage.panel.getByRole('heading', {name: 'Resubmit Workflow'})).toBeVisible();
@@ -31,5 +31,27 @@ test('deletes a workflow from the list', async ({api, confirmDialog, workflowLis
     await workflowListPage.bulkAction('Delete').click();
     await confirmDialog.ok.click();
 
+    await expect(workflowListPage.row(name)).toBeHidden();
+});
+
+test("deletes a run from its row's trash button only after confirmation", async ({api, confirmDialog, page, workflowListPage}) => {
+    const name = await api.submitWorkflow(echoWorkflow());
+    await api.waitForPhase(name, 'Succeeded');
+
+    await workflowListPage.goto();
+    await workflowListPage.filterByName(name);
+    await expect(workflowListPage.row(name)).toBeVisible();
+
+    // Cancelling keeps the run.
+    await page.getByRole('button', {name: `Delete run ${name}`}).click();
+    await expect(confirmDialog.container).toBeVisible();
+    await expect(confirmDialog.cancel).toBeFocused();
+    await confirmDialog.cancel.click();
+    await expect(confirmDialog.container).toBeHidden();
+    await expect(workflowListPage.row(name)).toBeVisible();
+
+    // Confirming deletes it.
+    await page.getByRole('button', {name: `Delete run ${name}`}).click();
+    await confirmDialog.ok.click();
     await expect(workflowListPage.row(name)).toBeHidden();
 });

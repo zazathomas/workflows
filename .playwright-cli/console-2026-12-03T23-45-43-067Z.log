@@ -1,0 +1,1 @@
+[ 1140795ms] [ERROR] Failed to load resource: the server responded with a status of 404 (Not Found) @ http://localhost:3000/api/v1/artifacts?scope=folder&folder_id=706f41dc-597c-4f09-9155-c43f6ba74787&limit=20:1

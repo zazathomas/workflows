@@ -24,16 +24,10 @@ const template = {
 
 async function mockApi(page: Page) {
     await page.route('**/api/**', async route => {
-        const {pathname: path, searchParams} = new URL(route.request().url());
+        const {pathname: path} = new URL(route.request().url());
         let json: unknown = {};
         if (path.endsWith('/extensions/run-action-policy')) json = {allowedHosts: []};
-        else if (path.endsWith('/extensions/environment')) {
-            const configMap = searchParams.get('kind') === 'ConfigMap';
-            const resource = configMap ? {kind: 'ConfigMap', name: 'catalog'} : {kind: 'Secret', name: 'registry'};
-            json = searchParams.has('name')
-                ? {...resource, type: configMap ? undefined : 'kubernetes.io/dockerconfigjson', keys: [{name: configMap ? 'regions' : 'token', size: 12}]}
-                : {items: [resource]};
-        } else if (path.endsWith('/info')) json = {managedNamespace: '', columns: [], links: [], modals: {}};
+        else if (path.endsWith('/info')) json = {managedNamespace: '', columns: [], links: [], modals: {}};
         else if (path.endsWith('/userinfo')) json = {subject: 'test-user', serviceAccountNamespace: 'argo'};
         else if (path.endsWith('/version')) json = {version: 'test'};
         else if (path.endsWith('/namespaces')) json = {items: ['argo']};
@@ -44,25 +38,6 @@ async function mockApi(page: Page) {
         await route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify(json)});
     });
 }
-
-test('the environment viewer lists keys and never values', async ({page}) => {
-    await mockApi(page);
-    await page.goto('/environment/argo');
-
-    await expect(page.getByRole('table', {name: 'ConfigMaps'})).toBeVisible();
-    await expect(page.getByText('catalog', {exact: true})).toBeVisible();
-    await expect(page.getByText('regions', {exact: true})).toHaveCount(0);
-    await page.getByRole('button', {name: 'Show keys for catalog'}).click();
-    await expect(page.getByText('regions', {exact: true})).toBeVisible();
-    await expect(page.getByText('registry', {exact: true})).toBeVisible();
-    await page.getByRole('button', {name: 'Show keys for registry'}).click();
-    await expect(page.getByText('kubernetes.io/dockerconfigjson')).toBeVisible();
-    await expect(page.getByText(/Values are masked/)).toBeVisible();
-
-    await page.getByRole('textbox', {name: 'Filter'}).fill('token');
-    await expect(page.getByText('No ConfigMaps match the filter.')).toBeVisible();
-    await expect(page.getByText('registry', {exact: true})).toBeVisible();
-});
 
 test('the Changes tab shows the managed fields history', async ({page}) => {
     await mockApi(page);

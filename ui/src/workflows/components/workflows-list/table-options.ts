@@ -18,7 +18,7 @@ export function sortWorkflows(workflows: Workflow[], column: SortColumn, directi
                 return wf.status?.finishedAt || '';
         }
     };
-    return [...workflows].sort((a, b) => {
+    return workflows.toSorted((a, b) => {
         const left = value(a);
         const right = value(b);
         if (column === 'started' || column === 'finished') {

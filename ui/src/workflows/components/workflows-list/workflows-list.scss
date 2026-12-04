@@ -284,7 +284,7 @@
             cursor: pointer;
 
             &::before {
-                font-size: 1.5em;
+                font-size: var(--text-xl);
             }
         }
 
@@ -354,17 +354,24 @@
 }
 
 .workflows-table {
+    // Scroll region for the table. Focusable so keyboard-only users can reach
+    // the columns that scroll out of view, and a query container so the table
+    // adapts to the space it is given (drawer, details panel, full width)
+    // rather than to the viewport.
+    container-type: inline-size;
     overflow-x: auto !important;
+
+    &:focus-visible {
+        outline: 2px solid var(--focus-ring) !important;
+        outline-offset: -2px;
+    }
 }
 
-// The runs table lays out thirteen columns inside a twelve-column grid. Columns
-// truncate to fit the card at every width instead of forcing a horizontal
-// scrollbar; below this floor the table itself scrolls.
 .workflows-table__content {
     min-width: 100%;
 }
 
-@media (max-width: 1100px) {
+@container (width < 1100px) {
     .workflows-table__content {
         min-width: 980px;
     }
@@ -380,6 +387,14 @@
 .workflows-table .argo-table-list__row .columns {
     padding-right: var(--space-2);
     padding-left: var(--space-2);
+}
+
+// Runs lists can hold thousands of rows. Skip rendering work for the ones outside
+// the viewport; `auto` in contain-intrinsic-size keeps the remembered height so the
+// scrollbar does not jump once a row has been laid out once.
+.workflows-table .argo-table-list__row {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 4rem;
 }
 
 .workflows-list__timestamp {
@@ -398,7 +413,11 @@
     }
 }
 
-@media (max-width: 640px) {
+// The runs table lays out thirteen columns inside a twelve-column grid. Columns
+// truncate to fit at every width above the floor; below it the table scrolls,
+// and below the stacked breakpoint the header is dropped because each row
+// becomes a labelled card instead.
+@container (width < 640px) {
     .workflows-table {
         overflow: hidden !important;
     }
@@ -410,7 +429,11 @@
     .workflows-table__head {
         display: none;
     }
+}
 
+// The pagination panel sits outside the table, so it has no query container to
+// measure against; a viewport breakpoint is the right tool here.
+@media (max-width: 640px) {
     .pagination-panel {
         flex-wrap: wrap;
         padding-bottom: var(--space-4);

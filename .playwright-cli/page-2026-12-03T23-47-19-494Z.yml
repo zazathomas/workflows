@@ -1,0 +1,416 @@
+- generic [ref=e2]:
+  - generic [ref=e3]:
+    - link "Skip to content" [ref=e4] [cursor=pointer]:
+      - /url: "#main-canvas"
+    - banner [ref=e5]:
+      - generic [ref=e6]:
+        - link "Curio" [ref=e7] [cursor=pointer]:
+          - /url: /
+        - generic [ref=e13]:
+          - button "Open command palette (Ctrl+K)" [ref=e14]: K
+          - 'button "Switch theme (current: Dark)" [active] [ref=e656]':
+            - generic [ref=e20]: Dark
+          - button "Keyboard shortcuts (press question mark)" [ref=e21]
+          - generic "dev@localhost" [ref=e25]
+          - button "Sign out" [ref=e26]
+    - generic [ref=e30]:
+      - navigation "Primary" [ref=e31]:
+        - list [ref=e32]:
+          - listitem [ref=e33]:
+            - link "Gallery" [ref=e34] [cursor=pointer]:
+              - /url: /
+              - generic [aria-hidden] [ref=e35]: "[1]"
+          - listitem [ref=e37]:
+            - link "Settings" [ref=e38] [cursor=pointer]:
+              - /url: /settings
+              - generic [aria-hidden] [ref=e39]: "[2]"
+          - listitem [ref=e41]:
+            - link "Operator" [ref=e42] [cursor=pointer]:
+              - /url: /admin
+              - generic [aria-hidden] [ref=e43]: "[3]"
+          - listitem [ref=e45]:
+            - link "Confirmations 1" [ref=e140] [cursor=pointer]:
+              - /url: /confirmations
+              - generic [aria-hidden] [ref=e47]: "[4]"
+              - generic [ref=e48]: Confirmations
+              - generic [ref=e141]: "1"
+      - main [ref=e49]:
+        - generic [ref=e50]:
+          - generic [ref=e51]:
+            - generic [ref=e52]:
+              - heading "Artifacts" [level=1] [ref=e53]
+              - paragraph [ref=e54]: Everything agents and teammates publish, versioned at a stable URL.
+            - button "New artifact" [ref=e55]
+          - generic [ref=e56]:
+            - complementary "Folders" [ref=e57]:
+              - generic [ref=e58]:
+                - heading "Directories" [level=2] [ref=e59]
+                - generic [ref=e60]: "3"
+              - tree "Folder directory" [ref=e61]:
+                - treeitem [selected] [ref=e62]:
+                  - button "All my artifacts" [pressed] [ref=e64]
+                - treeitem "zaza 0 New subfolder in zaza Actions for folder zaza" [ref=e142]:
+                  - generic [ref=e143]:
+                    - button "zaza" [ref=e145]
+                    - generic "0 artifact(s) · owner" [ref=e149]: "0"
+                    - button "New subfolder in zaza" [ref=e150]
+                    - button "Actions for folder zaza" [ref=e153]
+                - treeitem "Collapse zazzaa zazzaa 0 New subfolder in zazzaa Actions for folder zazzaa" [expanded] [ref=e165]:
+                  - generic [ref=e166]:
+                    - button "Collapse zazzaa" [ref=e167]
+                    - button "zazzaa" [ref=e170]
+                    - generic "0 artifact(s) · owner" [ref=e174]: "0"
+                    - button "New subfolder in zazzaa" [ref=e175]
+                    - button "Actions for folder zazzaa" [ref=e178]
+                  - group [ref=e190]:
+                    - treeitem "test 1 New subfolder in test Actions for folder test" [ref=e191]:
+                      - generic [ref=e192]:
+                        - button "test" [ref=e194]
+                        - generic "1 artifact(s) · owner" [ref=e198]: "1"
+                        - button "New subfolder in test" [ref=e199]
+                        - button "Actions for folder test" [ref=e202]
+              - paragraph [ref=e68]: Drag artifacts or folders to organize.
+              - generic [ref=e69]:
+                - generic [ref=e70]: New folder name
+                - textbox "New folder name" [ref=e71]
+                - button "Create folder" [ref=e72]
+            - generic [ref=e73]:
+              - generic [ref=e74]:
+                - tablist "Artifact scopes" [ref=e75]:
+                  - tab "Owned" [selected] [ref=e76]
+                  - tab "Shared with me" [ref=e77]
+                  - tab "Templates" [ref=e78]
+                  - tab "This session" [ref=e79]
+                - group "Gallery view" [ref=e80]:
+                  - button "▦ Grid view" [pressed] [ref=e81]: Grid view
+                  - button "☰ Table view" [ref=e87]: Table view
+              - generic [ref=e90]:
+                - generic [ref=e91]: Search artifacts
+                - textbox "Search artifacts" [ref=e92]:
+                  - /placeholder: Search title or content
+                - generic [ref=e93]: Filter by type
+                - button "Filter by type" [ref=e94]:
+                  - generic [ref=e95]: All types
+                - generic [ref=e98]: Filter by tag
+                - combobox "Filter by tag" [ref=e99]
+                - button "★ Starred" [ref=e100]
+              - list [ref=e214]:
+                - listitem [ref=e215]:
+                  - generic [ref=e216]:
+                    - generic [aria-hidden] [ref=e224]: 📊
+                    - generic [ref=e225]:
+                      - 'link "Example Board: Release 4.2 — Epics, Tasks & Subtasks" [ref=e226] [cursor=pointer]':
+                        - /url: /a/amber-ember-70e180
+                      - paragraph [ref=e227]:
+                        - text: Board ·
+                        - generic [ref=e228]: v14
+                        - text: · 59m ago
+                    - 'button "Star Example Board: Release 4.2 — Epics, Tasks & Subtasks" [ref=e229]': ☆
+                  - paragraph [ref=e230]: Sample Kanban board showing epics, tasks and subtasks across Backlog, Ready, In Progress, In Review and Done.
+                  - generic [ref=e231]:
+                    - code [ref=e232]: amber-ember-70e180
+                    - 'button "Actions for Example Board: Release 4.2 — Epics, Tasks & Subtasks" [ref=e233]':
+                      - generic [aria-hidden] [ref=e234]: ⋯
+                - listitem [ref=e235]:
+                  - generic [ref=e236]:
+                    - generic [aria-hidden] [ref=e244]: ▦
+                    - generic [ref=e245]:
+                      - link "Untitled" [ref=e246] [cursor=pointer]:
+                        - /url: /a/hidden-ridge-9ce6c2
+                      - paragraph [ref=e247]:
+                        - text: CSV ·
+                        - generic [ref=e248]: v1
+                        - text: · 1h ago
+                    - button "Star Untitled" [ref=e249]: ☆
+                  - generic [ref=e250]:
+                    - code [ref=e251]: hidden-ridge-9ce6c2
+                    - button "Actions for Untitled" [ref=e252]:
+                      - generic [aria-hidden] [ref=e253]: ⋯
+                - listitem [ref=e254]:
+                  - generic [ref=e255]:
+                    - generic [aria-hidden] [ref=e263]: 🛠️
+                    - generic [ref=e264]:
+                      - link "Curio MCP/API — Developer Fix Checklist" [ref=e265] [cursor=pointer]:
+                        - /url: /a/humble-beacon-3a8a89
+                      - paragraph [ref=e266]:
+                        - text: Markdown ·
+                        - generic [ref=e267]: v1
+                        - text: · 1h ago
+                    - button "Star Curio MCP/API — Developer Fix Checklist" [ref=e268]: ☆
+                  - paragraph [ref=e269]: "Developer-ready fix list consolidating four review passes of the Curio MCP tools: severity-tagged (P0-P4), exact repro steps, actual vs expected behavior, and a concrete fix per item. Supersedes the earlier narrative checklist (polar-forest-649c54), which hit its 5-version cap."
+                  - generic [ref=e270]:
+                    - code [ref=e271]: humble-beacon-3a8a89
+                    - button "Actions for Curio MCP/API — Developer Fix Checklist" [ref=e272]:
+                      - generic [aria-hidden] [ref=e273]: ⋯
+                - listitem [ref=e274]:
+                  - generic [ref=e275]:
+                    - generic [aria-hidden] [ref=e283]: ▤
+                    - generic [ref=e284]:
+                      - link "probe code weird lang" [ref=e285] [cursor=pointer]:
+                        - /url: /a/solar-nebula-2a6bf2
+                      - paragraph [ref=e286]:
+                        - text: Code ·
+                        - generic [ref=e287]: v1
+                        - text: · 1h ago
+                    - button "Star probe code weird lang" [ref=e288]: ☆
+                  - generic [ref=e289]:
+                    - code [ref=e290]: solar-nebula-2a6bf2
+                    - button "Actions for probe code weird lang" [ref=e291]:
+                      - generic [aria-hidden] [ref=e292]: ⋯
+                - listitem [ref=e293]:
+                  - generic [ref=e294]:
+                    - generic [aria-hidden] [ref=e302]: ▸
+                    - generic [ref=e303]:
+                      - link "probe slides malformed" [ref=e304] [cursor=pointer]:
+                        - /url: /a/nimble-kettle-6965b4
+                      - paragraph [ref=e305]:
+                        - text: Slides ·
+                        - generic [ref=e306]: v1
+                        - text: · 1h ago
+                    - button "Star probe slides malformed" [ref=e307]: ☆
+                  - generic [ref=e308]:
+                    - code [ref=e309]: nimble-kettle-6965b4
+                    - button "Actions for probe slides malformed" [ref=e310]:
+                      - generic [aria-hidden] [ref=e311]: ⋯
+                - listitem [ref=e312]:
+                  - generic [ref=e313]:
+                    - generic [aria-hidden] [ref=e321]: ◈
+                    - generic [ref=e322]:
+                      - link "probe svg bad xml" [ref=e323] [cursor=pointer]:
+                        - /url: /a/rapid-river-db7f67
+                      - paragraph [ref=e324]:
+                        - text: SVG ·
+                        - generic [ref=e325]: v1
+                        - text: · 1h ago
+                    - button "Star probe svg bad xml" [ref=e326]: ☆
+                  - generic [ref=e327]:
+                    - code [ref=e328]: rapid-river-db7f67
+                    - button "Actions for probe svg bad xml" [ref=e329]:
+                      - generic [aria-hidden] [ref=e330]: ⋯
+                - listitem [ref=e331]:
+                  - generic [ref=e332]:
+                    - generic [aria-hidden] [ref=e340]: ▦
+                    - generic [ref=e341]:
+                      - link "probe csv bad quotes" [ref=e342] [cursor=pointer]:
+                        - /url: /a/silent-quartz-a78aba
+                      - paragraph [ref=e343]:
+                        - text: CSV ·
+                        - generic [ref=e344]: v1
+                        - text: · 1h ago
+                    - button "Star probe csv bad quotes" [ref=e345]: ☆
+                  - generic [ref=e346]:
+                    - code [ref=e347]: silent-quartz-a78aba
+                    - button "Actions for probe csv bad quotes" [ref=e348]:
+                      - generic [aria-hidden] [ref=e349]: ⋯
+                - listitem [ref=e350]:
+                  - generic [ref=e351]:
+                    - generic [aria-hidden] [ref=e359]: ⤳
+                    - generic [ref=e360]:
+                      - link "probe mermaid garbage" [ref=e361] [cursor=pointer]:
+                        - /url: /a/swift-ember-87d631
+                      - paragraph [ref=e362]:
+                        - text: Mermaid ·
+                        - generic [ref=e363]: v1
+                        - text: · 1h ago
+                    - button "Star probe mermaid garbage" [ref=e364]: ☆
+                  - generic [ref=e365]:
+                    - code [ref=e366]: swift-ember-87d631
+                    - button "Actions for probe mermaid garbage" [ref=e367]:
+                      - generic [aria-hidden] [ref=e368]: ⋯
+                - listitem [ref=e369]:
+                  - generic [ref=e370]:
+                    - generic [aria-hidden] [ref=e378]: 🧪
+                    - generic [ref=e379]:
+                      - link "Fork probe of markdown" [ref=e380] [cursor=pointer]:
+                        - /url: /a/gentle-glacier-791370
+                      - paragraph [ref=e381]:
+                        - text: Markdown ·
+                        - generic [ref=e382]: v1
+                        - text: · 1h ago
+                    - button "Star Fork probe of markdown" [ref=e383]: ☆
+                  - paragraph [ref=e384]: md probe
+                  - generic [ref=e385]: fork
+                  - generic [ref=e387]:
+                    - code [ref=e388]: gentle-glacier-791370
+                    - button "Actions for Fork probe of markdown" [ref=e389]:
+                      - generic [aria-hidden] [ref=e390]: ⋯
+                - listitem [ref=e391]:
+                  - generic [ref=e392]:
+                    - generic [aria-hidden] [ref=e400]: <>
+                    - generic [ref=e401]:
+                      - link "Curio Error Page Options — 404 & 403/401" [ref=e402] [cursor=pointer]:
+                        - /url: /a/amber-ridge-fe6bce
+                      - paragraph [ref=e403]:
+                        - text: HTML ·
+                        - generic [ref=e404]: v3
+                        - text: · 10h ago
+                    - button "Star Curio Error Page Options — 404 & 403/401" [ref=e405]: ☆
+                  - generic [ref=e406]:
+                    - code [ref=e407]: amber-ridge-fe6bce
+                    - button "Actions for Curio Error Page Options — 404 & 403/401" [ref=e408]:
+                      - generic [aria-hidden] [ref=e409]: ⋯
+                - listitem [ref=e410]:
+                  - generic [ref=e411]:
+                    - generic [aria-hidden] [ref=e419]: ⚡
+                    - generic [ref=e420]:
+                      - link "Argo Workflows UI — 5 Curio-Feel Design Concepts" [ref=e421] [cursor=pointer]:
+                        - /url: /a/vivid-comet-c1ca33
+                      - paragraph [ref=e422]:
+                        - text: React ·
+                        - generic [ref=e423]: v2
+                        - text: · 1d ago
+                    - button "Star Argo Workflows UI — 5 Curio-Feel Design Concepts" [ref=e424]: ☆
+                  - paragraph [ref=e425]: Interactive prototype blending the 'Getting Started with Curio' design feel (teal header wash, KPI StatCards, crisp bordered cards, dark terminal blocks, clean tabs) with Argo Workflows UI's existing dark/light color tokens and job-runner ergonomics.
+                  - generic [ref=e426]:
+                    - code [ref=e427]: vivid-comet-c1ca33
+                    - button "Actions for Argo Workflows UI — 5 Curio-Feel Design Concepts" [ref=e428]:
+                      - generic [aria-hidden] [ref=e429]: ⋯
+                - listitem [ref=e430]:
+                  - generic [ref=e431]:
+                    - generic [aria-hidden] [ref=e439]: 🎛️
+                    - generic [ref=e440]:
+                      - link "Argo Workflows UI — Curio-feel proposal" [ref=e441] [cursor=pointer]:
+                        - /url: /a/hidden-beacon-860609
+                      - paragraph [ref=e442]:
+                        - text: React ·
+                        - generic [ref=e443]: v4
+                        - text: · 1d ago
+                    - button "Star Argo Workflows UI — Curio-feel proposal" [ref=e444]: ☆
+                  - paragraph [ref=e445]: A clickable mock of the workflows console re-styled to the rhythm of the Getting Started with Curio artifact, holding the existing teal/slate palette. Theme toggle, list-style toggle and a delta list for review.
+                  - generic [ref=e446]:
+                    - code [ref=e447]: hidden-beacon-860609
+                    - button "Actions for Argo Workflows UI — Curio-feel proposal" [ref=e448]:
+                      - generic [aria-hidden] [ref=e449]: ⋯
+                - listitem [ref=e450]:
+                  - generic [ref=e451]:
+                    - generic [aria-hidden] [ref=e459]: 🚀
+                    - generic [ref=e460]:
+                      - link "Getting Started with Curio" [ref=e461] [cursor=pointer]:
+                        - /url: /a/faint-harbor-59537b
+                      - paragraph [ref=e462]:
+                        - text: React ·
+                        - generic [ref=e463]: v1
+                        - text: · 1d ago
+                    - button "Star Getting Started with Curio" [ref=e464]: ☆
+                  - paragraph [ref=e465]: "A tour of Curio: connect an agent over MCP, publish your first artifact, iterate with patches and proposals, and share with roles and time-boxed grants."
+                  - generic [ref=e466]:
+                    - code [ref=e467]: faint-harbor-59537b
+                    - button "Actions for Getting Started with Curio" [ref=e468]:
+                      - generic [aria-hidden] [ref=e469]: ⋯
+                - listitem [ref=e470]:
+                  - generic [ref=e471]:
+                    - generic [aria-hidden] [ref=e479]: ¶
+                    - generic [ref=e480]:
+                      - link "test" [ref=e481] [cursor=pointer]:
+                        - /url: /a/quiet-yacht-1a4250
+                      - paragraph [ref=e482]:
+                        - text: Markdown ·
+                        - generic [ref=e483]: v5
+                        - text: · 1d ago
+                    - button "Star test" [ref=e484]: ☆
+                  - generic [ref=e485]:
+                    - button "zazzaa / test" [ref=e486]
+                    - generic [ref=e490]: Template · testing
+                  - generic [ref=e491]:
+                    - code [ref=e492]: quiet-yacht-1a4250
+                    - button "Actions for test" [ref=e493]:
+                      - generic [aria-hidden] [ref=e494]: ⋯
+                - listitem [ref=e495]:
+                  - generic [ref=e496]:
+                    - generic [aria-hidden] [ref=e504]: <>
+                    - generic [ref=e505]:
+                      - link "Curio Comment & Reply Design Systems (5 Options)" [ref=e506] [cursor=pointer]:
+                        - /url: /a/vivid-orbit-336b07
+                      - paragraph [ref=e507]:
+                        - text: HTML ·
+                        - generic [ref=e508]: v1
+                        - text: · 2d ago
+                    - button "Star Curio Comment & Reply Design Systems (5 Options)" [ref=e509]: ☆
+                  - paragraph [ref=e510]: Interactive side-by-side comparison of 5 comment & nested-reply UI design systems in light and dark modes.
+                  - generic [ref=e511]:
+                    - code [ref=e512]: vivid-orbit-336b07
+                    - button "Actions for Curio Comment & Reply Design Systems (5 Options)" [ref=e513]:
+                      - generic [aria-hidden] [ref=e514]: ⋯
+                - listitem [ref=e515]:
+                  - generic [ref=e516]:
+                    - generic [aria-hidden] [ref=e524]: <>
+                    - generic [ref=e525]:
+                      - link "Curio Logo & Favicon Concepts (5 Options)" [ref=e526] [cursor=pointer]:
+                        - /url: /a/steady-meadow-c7845d
+                      - paragraph [ref=e527]:
+                        - text: HTML ·
+                        - generic [ref=e528]: v1
+                        - text: · 2d ago
+                    - button "Star Curio Logo & Favicon Concepts (5 Options)" [ref=e529]: ☆
+                  - paragraph [ref=e530]: Interactive side-by-side comparison of 5 Curio logo & favicon concepts at 16px, 24px, 32px, and 56px in light and dark modes.
+                  - generic [ref=e531]:
+                    - code [ref=e532]: steady-meadow-c7845d
+                    - button "Actions for Curio Logo & Favicon Concepts (5 Options)" [ref=e533]:
+                      - generic [aria-hidden] [ref=e534]: ⋯
+                - listitem [ref=e535]:
+                  - generic [ref=e536]:
+                    - generic [aria-hidden] [ref=e544]: ⚛
+                    - generic [ref=e545]:
+                      - link "Crusoe Inference v2 — Product Launch" [ref=e546] [cursor=pointer]:
+                        - /url: /a/nimble-jungle-3f7edc
+                      - paragraph [ref=e547]:
+                        - text: React ·
+                        - generic [ref=e548]: v2
+                        - text: · 2d ago
+                    - button "Star Crusoe Inference v2 — Product Launch" [ref=e549]: ☆
+                  - paragraph [ref=e550]: Interactive product launch showcase for Crusoe Inference v2 & AI Factory with live Recharts benchmarks and cluster sizing calculator.
+                  - generic [ref=e551]:
+                    - generic [ref=e552]: "#crusoe"
+                    - generic [ref=e553]: "#dashboard"
+                    - generic [ref=e554]: "#launch"
+                    - generic [ref=e555]: "#react"
+                  - generic [ref=e556]:
+                    - code [ref=e557]: nimble-jungle-3f7edc
+                    - button "Actions for Crusoe Inference v2 — Product Launch" [ref=e558]:
+                      - generic [aria-hidden] [ref=e559]: ⋯
+                - listitem [ref=e560]:
+                  - generic [ref=e561]:
+                    - generic [aria-hidden] [ref=e569]: ✎
+                    - generic [ref=e570]:
+                      - link "Crusoe Cloud — AI Factory Architecture" [ref=e571] [cursor=pointer]:
+                        - /url: /a/faint-meadow-877eb0
+                      - paragraph [ref=e572]:
+                        - text: Excalidraw ·
+                        - generic [ref=e573]: v2
+                        - text: · 2d ago
+                    - button "Star Crusoe Cloud — AI Factory Architecture" [ref=e574]: ☆
+                  - paragraph [ref=e575]: End-to-end Crusoe Cloud architecture from clean stranded energy to liquid-cooled NVIDIA GPU fabrics and Inference v2.
+                  - generic [ref=e576]:
+                    - generic [ref=e577]: "#architecture"
+                    - generic [ref=e578]: "#crusoe"
+                    - generic [ref=e579]: "#excalidraw"
+                    - generic [ref=e580]: "#launch"
+                  - generic [ref=e581]:
+                    - code [ref=e582]: faint-meadow-877eb0
+                    - button "Actions for Crusoe Cloud — AI Factory Architecture" [ref=e583]:
+                      - generic [aria-hidden] [ref=e584]: ⋯
+                - listitem [ref=e585]:
+                  - generic [ref=e586]:
+                    - generic [aria-hidden] [ref=e594]: ¶
+                    - generic [ref=e595]:
+                      - link "test" [ref=e596] [cursor=pointer]:
+                        - /url: /a/quiet-anchor-8209f2
+                      - paragraph [ref=e597]:
+                        - text: Markdown ·
+                        - generic [ref=e598]: v8
+                        - text: · 2d ago
+                    - button "Star test" [ref=e599]: ☆
+                  - generic [ref=e600]:
+                    - code [ref=e601]: quiet-anchor-8209f2
+                    - button "Actions for test" [ref=e602]:
+                      - generic [aria-hidden] [ref=e603]: ⋯
+              - generic [ref=e130]: 19 shown
+    - contentinfo [ref=e132]:
+      - generic [ref=e133]:
+        - generic [ref=e134]: Curio — agent artifacts platform
+        - generic [aria-hidden] [ref=e135]: ·
+        - generic [ref=e136]: Local-first, self-hosted, no third-party requests.
+        - generic [ref=e137]: F6
+        - generic [ref=e138]: cycles regions
+  - region "Notifications"
+  - generic [ref=e139]: 1 confirmation waiting for review

@@ -2,9 +2,23 @@ declare let SYSTEM_INFO: {version: string};
 
 declare module 'swagger-ui-react/swagger-ui.css';
 
-// TODO: remove this once we've updated to TS v5.1+ (c.f. https://github.com/microsoft/TypeScript/issues/49231#issuecomment-1137251612)
+// Intl.DurationFormat is Baseline (2025-03) but TypeScript 5.8 ships no
+// declaration for it yet. Callers feature-detect before constructing it.
 declare namespace Intl {
-    type Key = 'calendar' | 'collation' | 'currency' | 'numberingSystem' | 'timeZone' | 'unit';
+    interface DurationFormatOptions {
+        style?: 'long' | 'short' | 'narrow' | 'digital';
+        secondsDisplay?: 'always' | 'auto';
+    }
 
-    function supportedValuesOf(input: Key): string[];
+    interface DurationInput {
+        days?: number;
+        hours?: number;
+        minutes?: number;
+        seconds?: number;
+    }
+
+    class DurationFormat {
+        constructor(locales?: string | string[], options?: DurationFormatOptions);
+        format(duration: DurationInput): string;
+    }
 }

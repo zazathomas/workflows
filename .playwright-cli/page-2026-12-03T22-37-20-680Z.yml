@@ -1,0 +1,415 @@
+- generic [ref=e2]:
+  - generic [ref=e3]:
+    - link "Skip to content" [ref=e4] [cursor=pointer]:
+      - /url: "#main-canvas"
+    - banner [ref=e5]:
+      - generic [ref=e6]:
+        - link "Curio" [ref=e7] [cursor=pointer]:
+          - /url: /
+        - generic [ref=e13]:
+          - button "Open command palette (Ctrl+K)" [ref=e14]: K
+          - 'button "Switch theme (current: High contrast)" [active] [ref=e641]'
+          - button "Keyboard shortcuts (press question mark)" [ref=e20]
+          - generic "dev@localhost" [ref=e24]
+          - button "Sign out" [ref=e25]
+    - generic [ref=e29]:
+      - navigation "Primary" [ref=e30]:
+        - list [ref=e31]:
+          - listitem [ref=e32]:
+            - link "Gallery" [ref=e33] [cursor=pointer]:
+              - /url: /
+              - generic [aria-hidden] [ref=e34]: "[1]"
+          - listitem [ref=e36]:
+            - link "Settings" [ref=e37] [cursor=pointer]:
+              - /url: /settings
+              - generic [aria-hidden] [ref=e38]: "[2]"
+          - listitem [ref=e40]:
+            - link "Operator" [ref=e41] [cursor=pointer]:
+              - /url: /admin
+              - generic [aria-hidden] [ref=e42]: "[3]"
+          - listitem [ref=e44]:
+            - link "Confirmations 1" [ref=e139] [cursor=pointer]:
+              - /url: /confirmations
+              - generic [aria-hidden] [ref=e46]: "[4]"
+              - generic [ref=e47]: Confirmations
+              - generic [ref=e140]: "1"
+      - main [ref=e48]:
+        - generic [ref=e49]:
+          - generic [ref=e50]:
+            - generic [ref=e51]:
+              - heading "Artifacts" [level=1] [ref=e52]
+              - paragraph [ref=e53]: Everything agents and teammates publish, versioned at a stable URL.
+            - button "New artifact" [ref=e54]
+          - generic [ref=e55]:
+            - complementary "Folders" [ref=e56]:
+              - generic [ref=e57]:
+                - heading "Directories" [level=2] [ref=e58]
+                - generic [ref=e59]: "3"
+              - tree "Folder directory" [ref=e60]:
+                - treeitem [selected] [ref=e61]:
+                  - button "All my artifacts" [pressed] [ref=e63]
+                - treeitem "zaza 0 New subfolder in zaza Actions for folder zaza" [ref=e141]:
+                  - generic [ref=e142]:
+                    - button "zaza" [ref=e144]
+                    - generic "0 artifact(s) · owner" [ref=e148]: "0"
+                    - button "New subfolder in zaza" [ref=e149]
+                    - button "Actions for folder zaza" [ref=e152]
+                - treeitem "Collapse zazzaa zazzaa 0 New subfolder in zazzaa Actions for folder zazzaa" [expanded] [ref=e164]:
+                  - generic [ref=e165]:
+                    - button "Collapse zazzaa" [ref=e166]
+                    - button "zazzaa" [ref=e169]
+                    - generic "0 artifact(s) · owner" [ref=e173]: "0"
+                    - button "New subfolder in zazzaa" [ref=e174]
+                    - button "Actions for folder zazzaa" [ref=e177]
+                  - group [ref=e189]:
+                    - treeitem "test 1 New subfolder in test Actions for folder test" [ref=e190]:
+                      - generic [ref=e191]:
+                        - button "test" [ref=e193]
+                        - generic "1 artifact(s) · owner" [ref=e197]: "1"
+                        - button "New subfolder in test" [ref=e198]
+                        - button "Actions for folder test" [ref=e201]
+              - paragraph [ref=e67]: Drag artifacts or folders to organize.
+              - generic [ref=e68]:
+                - generic [ref=e69]: New folder name
+                - textbox "New folder name" [ref=e70]
+                - button "Create folder" [ref=e71]
+            - generic [ref=e72]:
+              - generic [ref=e73]:
+                - tablist "Artifact scopes" [ref=e74]:
+                  - tab "Owned" [selected] [ref=e75]
+                  - tab "Shared with me" [ref=e76]
+                  - tab "Templates" [ref=e77]
+                  - tab "This session" [ref=e78]
+                - group "Gallery view" [ref=e79]:
+                  - button "▦ Grid view" [pressed] [ref=e80]: Grid view
+                  - button "☰ Table view" [ref=e86]: Table view
+              - generic [ref=e89]:
+                - generic [ref=e90]: Search artifacts
+                - textbox "Search artifacts" [ref=e91]:
+                  - /placeholder: Search title or content
+                - generic [ref=e92]: Filter by type
+                - button "Filter by type" [ref=e93]:
+                  - generic [ref=e94]: All types
+                - generic [ref=e97]: Filter by tag
+                - combobox "Filter by tag" [ref=e98]
+                - button "★ Starred" [ref=e99]
+              - list [ref=e213]:
+                - listitem [ref=e214]:
+                  - generic [ref=e215]:
+                    - generic [aria-hidden] [ref=e223]: 🛠️
+                    - generic [ref=e224]:
+                      - link "Curio MCP/API — Developer Fix Checklist" [ref=e225] [cursor=pointer]:
+                        - /url: /a/humble-beacon-3a8a89
+                      - paragraph [ref=e226]:
+                        - text: Markdown ·
+                        - generic [ref=e227]: v1
+                        - text: · 13m ago
+                    - button "Star Curio MCP/API — Developer Fix Checklist" [ref=e228]: ☆
+                  - paragraph [ref=e229]: "Developer-ready fix list consolidating four review passes of the Curio MCP tools: severity-tagged (P0-P4), exact repro steps, actual vs expected behavior, and a concrete fix per item. Supersedes the earlier narrative checklist (polar-forest-649c54), which hit its 5-version cap."
+                  - generic [ref=e230]:
+                    - code [ref=e231]: humble-beacon-3a8a89
+                    - button "Actions for Curio MCP/API — Developer Fix Checklist" [ref=e232]:
+                      - generic [aria-hidden] [ref=e233]: ⋯
+                - listitem [ref=e234]:
+                  - generic [ref=e235]:
+                    - generic [aria-hidden] [ref=e243]: 🧪
+                    - generic [ref=e244]:
+                      - 'link "Probe: csv" [ref=e245] [cursor=pointer]':
+                        - /url: /a/clever-valley-548f45
+                      - paragraph [ref=e246]:
+                        - text: CSV ·
+                        - generic [ref=e247]: v5
+                        - text: · 21m ago
+                    - 'button "Star Probe: csv" [ref=e248]': ☆
+                  - generic [ref=e249]:
+                    - code [ref=e250]: clever-valley-548f45
+                    - 'button "Actions for Probe: csv" [ref=e251]':
+                      - generic [aria-hidden] [ref=e252]: ⋯
+                - listitem [ref=e253]:
+                  - generic [ref=e254]:
+                    - generic [aria-hidden] [ref=e262]: 🧪
+                    - generic [ref=e263]:
+                      - link:
+                        - /url: /a/warm-cedar-96b9d9
+                      - paragraph [ref=e264]:
+                        - text: JSON ·
+                        - generic [ref=e265]: v5
+                        - text: · 28m ago
+                    - button "Star" [ref=e266]: ☆
+                  - generic [ref=e267]:
+                    - code [ref=e268]: warm-cedar-96b9d9
+                    - button "Actions for" [ref=e269]:
+                      - generic [aria-hidden] [ref=e270]: ⋯
+                - listitem [ref=e271]:
+                  - generic [ref=e272]:
+                    - generic [aria-hidden] [ref=e280]: ▤
+                    - generic [ref=e281]:
+                      - link "probe code weird lang" [ref=e282] [cursor=pointer]:
+                        - /url: /a/solar-nebula-2a6bf2
+                      - paragraph [ref=e283]:
+                        - text: Code ·
+                        - generic [ref=e284]: v1
+                        - text: · 28m ago
+                    - button "Star probe code weird lang" [ref=e285]: ☆
+                  - generic [ref=e286]:
+                    - code [ref=e287]: solar-nebula-2a6bf2
+                    - button "Actions for probe code weird lang" [ref=e288]:
+                      - generic [aria-hidden] [ref=e289]: ⋯
+                - listitem [ref=e290]:
+                  - generic [ref=e291]:
+                    - generic [aria-hidden] [ref=e299]: ▸
+                    - generic [ref=e300]:
+                      - link "probe slides malformed" [ref=e301] [cursor=pointer]:
+                        - /url: /a/nimble-kettle-6965b4
+                      - paragraph [ref=e302]:
+                        - text: Slides ·
+                        - generic [ref=e303]: v1
+                        - text: · 28m ago
+                    - button "Star probe slides malformed" [ref=e304]: ☆
+                  - generic [ref=e305]:
+                    - code [ref=e306]: nimble-kettle-6965b4
+                    - button "Actions for probe slides malformed" [ref=e307]:
+                      - generic [aria-hidden] [ref=e308]: ⋯
+                - listitem [ref=e309]:
+                  - generic [ref=e310]:
+                    - generic [aria-hidden] [ref=e318]: ◈
+                    - generic [ref=e319]:
+                      - link "probe svg bad xml" [ref=e320] [cursor=pointer]:
+                        - /url: /a/rapid-river-db7f67
+                      - paragraph [ref=e321]:
+                        - text: SVG ·
+                        - generic [ref=e322]: v1
+                        - text: · 28m ago
+                    - button "Star probe svg bad xml" [ref=e323]: ☆
+                  - generic [ref=e324]:
+                    - code [ref=e325]: rapid-river-db7f67
+                    - button "Actions for probe svg bad xml" [ref=e326]:
+                      - generic [aria-hidden] [ref=e327]: ⋯
+                - listitem [ref=e328]:
+                  - generic [ref=e329]:
+                    - generic [aria-hidden] [ref=e337]: ▦
+                    - generic [ref=e338]:
+                      - link "probe csv bad quotes" [ref=e339] [cursor=pointer]:
+                        - /url: /a/silent-quartz-a78aba
+                      - paragraph [ref=e340]:
+                        - text: CSV ·
+                        - generic [ref=e341]: v1
+                        - text: · 28m ago
+                    - button "Star probe csv bad quotes" [ref=e342]: ☆
+                  - generic [ref=e343]:
+                    - code [ref=e344]: silent-quartz-a78aba
+                    - button "Actions for probe csv bad quotes" [ref=e345]:
+                      - generic [aria-hidden] [ref=e346]: ⋯
+                - listitem [ref=e347]:
+                  - generic [ref=e348]:
+                    - generic [aria-hidden] [ref=e356]: ⤳
+                    - generic [ref=e357]:
+                      - link "probe mermaid garbage" [ref=e358] [cursor=pointer]:
+                        - /url: /a/swift-ember-87d631
+                      - paragraph [ref=e359]:
+                        - text: Mermaid ·
+                        - generic [ref=e360]: v1
+                        - text: · 28m ago
+                    - button "Star probe mermaid garbage" [ref=e361]: ☆
+                  - generic [ref=e362]:
+                    - code [ref=e363]: swift-ember-87d631
+                    - button "Actions for probe mermaid garbage" [ref=e364]:
+                      - generic [aria-hidden] [ref=e365]: ⋯
+                - listitem [ref=e366]:
+                  - generic [ref=e367]:
+                    - generic [aria-hidden] [ref=e375]: 🧪
+                    - generic [ref=e376]:
+                      - link "Fork probe of markdown" [ref=e377] [cursor=pointer]:
+                        - /url: /a/gentle-glacier-791370
+                      - paragraph [ref=e378]:
+                        - text: Markdown ·
+                        - generic [ref=e379]: v1
+                        - text: · 29m ago
+                    - button "Star Fork probe of markdown" [ref=e380]: ☆
+                  - paragraph [ref=e381]: md probe
+                  - generic [ref=e382]: fork
+                  - generic [ref=e384]:
+                    - code [ref=e385]: gentle-glacier-791370
+                    - button "Actions for Fork probe of markdown" [ref=e386]:
+                      - generic [aria-hidden] [ref=e387]: ⋯
+                - listitem [ref=e388]:
+                  - generic [ref=e389]:
+                    - generic [aria-hidden] [ref=e397]: 🧪
+                    - generic [ref=e398]:
+                      - 'link "Probe: plain" [ref=e399] [cursor=pointer]':
+                        - /url: /a/sunny-meadow-983b74
+                      - paragraph [ref=e400]:
+                        - text: Text ·
+                        - generic [ref=e401]: v5
+                        - text: · 37m ago
+                    - 'button "Star Probe: plain" [ref=e402]': ☆
+                  - generic [ref=e403]:
+                    - code [ref=e404]: sunny-meadow-983b74
+                    - 'button "Actions for Probe: plain" [ref=e405]':
+                      - generic [aria-hidden] [ref=e406]: ⋯
+                - listitem [ref=e407]:
+                  - generic [ref=e408]:
+                    - generic [aria-hidden] [ref=e416]: 🧪
+                    - generic [ref=e417]:
+                      - 'link "Probe: markdown fork" [ref=e418] [cursor=pointer]':
+                        - /url: /a/eager-harbor-2d8d55
+                      - paragraph [ref=e419]:
+                        - text: Markdown ·
+                        - generic [ref=e420]: v1
+                        - text: · 47m ago
+                    - 'button "Star Probe: markdown fork" [ref=e421]': ☆
+                  - paragraph [ref=e422]: md probe
+                  - generic [ref=e423]: fork
+                  - generic [ref=e425]:
+                    - code [ref=e426]: eager-harbor-2d8d55
+                    - 'button "Actions for Probe: markdown fork" [ref=e427]':
+                      - generic [aria-hidden] [ref=e428]: ⋯
+                - listitem [ref=e429]:
+                  - generic [ref=e430]:
+                    - generic [aria-hidden] [ref=e438]: 🧪
+                    - generic [ref=e439]:
+                      - 'link "Probe: markdown (renamed)" [ref=e440] [cursor=pointer]':
+                        - /url: /a/warm-ember-26cfba
+                      - paragraph [ref=e441]:
+                        - text: Markdown ·
+                        - generic [ref=e442]: v5
+                        - text: · 47m ago
+                    - 'button "Star Probe: markdown (renamed)" [ref=e443]': ☆
+                  - paragraph [ref=e444]: md probe
+                  - generic [ref=e445]:
+                    - code [ref=e446]: warm-ember-26cfba
+                    - 'button "Actions for Probe: markdown (renamed)" [ref=e447]':
+                      - generic [aria-hidden] [ref=e448]: ⋯
+                - listitem [ref=e449]:
+                  - generic [ref=e450]:
+                    - generic [aria-hidden] [ref=e458]: 📊
+                    - generic [ref=e459]:
+                      - 'link "Example Board: Release 4.2 — Epics, Tasks & Subtasks" [ref=e460] [cursor=pointer]':
+                        - /url: /a/amber-ember-70e180
+                      - paragraph [ref=e461]:
+                        - text: Board ·
+                        - generic [ref=e462]: v6
+                        - text: · 48m ago
+                    - 'button "Star Example Board: Release 4.2 — Epics, Tasks & Subtasks" [ref=e463]': ☆
+                  - paragraph [ref=e464]: Sample Kanban board showing epics, tasks and subtasks across Backlog, Ready, In Progress, In Review and Done.
+                  - generic [ref=e465]:
+                    - code [ref=e466]: amber-ember-70e180
+                    - 'button "Actions for Example Board: Release 4.2 — Epics, Tasks & Subtasks" [ref=e467]':
+                      - generic [aria-hidden] [ref=e468]: ⋯
+                - listitem [ref=e469]:
+                  - generic [ref=e470]:
+                    - generic [aria-hidden] [ref=e478]: 🧪
+                    - generic [ref=e479]:
+                      - 'link "Probe: html bundle" [ref=e480] [cursor=pointer]':
+                        - /url: /a/rapid-harbor-0339e6
+                      - paragraph [ref=e481]:
+                        - text: HTML ·
+                        - generic [ref=e482]: v2
+                        - text: · 48m ago
+                    - 'button "Star Probe: html bundle" [ref=e483]': ☆
+                  - generic [ref=e484]:
+                    - code [ref=e485]: rapid-harbor-0339e6
+                    - 'button "Actions for Probe: html bundle" [ref=e486]':
+                      - generic [aria-hidden] [ref=e487]: ⋯
+                - listitem [ref=e488]:
+                  - generic [ref=e489]:
+                    - generic [aria-hidden] [ref=e497]: 🧪
+                    - generic [ref=e498]:
+                      - 'link "Probe: react" [ref=e499] [cursor=pointer]':
+                        - /url: /a/keen-cedar-25a03c
+                      - paragraph [ref=e500]:
+                        - text: React ·
+                        - generic [ref=e501]: v2
+                        - text: · 48m ago
+                    - 'button "Star Probe: react" [ref=e502]': ☆
+                  - generic [ref=e503]:
+                    - code [ref=e504]: keen-cedar-25a03c
+                    - 'button "Actions for Probe: react" [ref=e505]':
+                      - generic [aria-hidden] [ref=e506]: ⋯
+                - listitem [ref=e507]:
+                  - generic [ref=e508]:
+                    - generic [aria-hidden] [ref=e516]: 🧪
+                    - generic [ref=e517]:
+                      - 'link "Probe: mermaid" [ref=e518] [cursor=pointer]':
+                        - /url: /a/vivid-orbit-5bf964
+                      - paragraph [ref=e519]:
+                        - text: Mermaid ·
+                        - generic [ref=e520]: v2
+                        - text: · 48m ago
+                    - 'button "Star Probe: mermaid" [ref=e521]': ☆
+                  - generic [ref=e522]:
+                    - code [ref=e523]: vivid-orbit-5bf964
+                    - 'button "Actions for Probe: mermaid" [ref=e524]':
+                      - generic [aria-hidden] [ref=e525]: ⋯
+                - listitem [ref=e526]:
+                  - generic [ref=e527]:
+                    - generic [aria-hidden] [ref=e535]: 🧪
+                    - generic [ref=e536]:
+                      - 'link "Probe: html single" [ref=e537] [cursor=pointer]':
+                        - /url: /a/polar-ridge-bbc923
+                      - paragraph [ref=e538]:
+                        - text: HTML ·
+                        - generic [ref=e539]: v2
+                        - text: · 48m ago
+                    - 'button "Star Probe: html single" [ref=e540]': ☆
+                  - generic [ref=e541]:
+                    - code [ref=e542]: polar-ridge-bbc923
+                    - 'button "Actions for Probe: html single" [ref=e543]':
+                      - generic [aria-hidden] [ref=e544]: ⋯
+                - listitem [ref=e545]:
+                  - generic [ref=e546]:
+                    - generic [aria-hidden] [ref=e554]: 🧪
+                    - generic [ref=e555]:
+                      - 'link "Probe: excalidraw" [ref=e556] [cursor=pointer]':
+                        - /url: /a/amber-island-a06640
+                      - paragraph [ref=e557]:
+                        - text: Excalidraw ·
+                        - generic [ref=e558]: v2
+                        - text: · 48m ago
+                    - 'button "Star Probe: excalidraw" [ref=e559]': ☆
+                  - generic [ref=e560]:
+                    - code [ref=e561]: amber-island-a06640
+                    - 'button "Actions for Probe: excalidraw" [ref=e562]':
+                      - generic [aria-hidden] [ref=e563]: ⋯
+                - listitem [ref=e564]:
+                  - generic [ref=e565]:
+                    - generic [aria-hidden] [ref=e573]: 🧪
+                    - generic [ref=e574]:
+                      - 'link "Probe: code" [ref=e575] [cursor=pointer]':
+                        - /url: /a/sunny-beacon-bde97d
+                      - paragraph [ref=e576]:
+                        - text: Code ·
+                        - generic [ref=e577]: v2
+                        - text: · 48m ago
+                    - 'button "Star Probe: code" [ref=e578]': ☆
+                  - generic [ref=e579]:
+                    - code [ref=e580]: sunny-beacon-bde97d
+                    - 'button "Actions for Probe: code" [ref=e581]':
+                      - generic [aria-hidden] [ref=e582]: ⋯
+                - listitem [ref=e583]:
+                  - generic [ref=e584]:
+                    - generic [aria-hidden] [ref=e592]: 🧪
+                    - generic [ref=e593]:
+                      - 'link "Probe: slides" [ref=e594] [cursor=pointer]':
+                        - /url: /a/crisp-forest-95b625
+                      - paragraph [ref=e595]:
+                        - text: Slides ·
+                        - generic [ref=e596]: v2
+                        - text: · 48m ago
+                    - 'button "Star Probe: slides" [ref=e597]': ☆
+                  - generic [ref=e598]:
+                    - code [ref=e599]: crisp-forest-95b625
+                    - 'button "Actions for Probe: slides" [ref=e600]':
+                      - generic [aria-hidden] [ref=e601]: ⋯
+              - generic [ref=e129]:
+                - generic [ref=e130]: 20 shown
+                - button "Load more" [ref=e602]
+    - contentinfo [ref=e131]:
+      - generic [ref=e132]:
+        - generic [ref=e133]: Curio — agent artifacts platform
+        - generic [aria-hidden] [ref=e134]: ·
+        - generic [ref=e135]: Local-first, self-hosted, no third-party requests.
+        - generic [ref=e136]: F6
+        - generic [ref=e137]: cycles regions
+  - region "Notifications"
+  - generic [ref=e138]: 1 confirmation waiting for review

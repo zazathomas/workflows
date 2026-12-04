@@ -17,7 +17,7 @@ import {Artifact, NodeStatus, Workflow} from '../../../shared/models';
 import {getPodName} from '../../../shared/pod-name';
 import {ResourcesDuration} from '../../../shared/resources-duration';
 import {services} from '../../../shared/services';
-import {getMainContainerNames, getResolvedTemplates} from '../../../shared/template-resolution';
+import {getMainContainerNames, getResolvedTemplates, isRunnerNode} from '../../../shared/template-resolution';
 import useTimestamp, {TIMESTAMP_KEYS} from '../../../shared/use-timestamp';
 
 import './workflow-node-info.scss';
@@ -196,7 +196,7 @@ function WorkflowNodeSummary(props: Props) {
                         RETRY NODE
                     </Button>
                 )}{' '}
-                {props.node.type === 'Pod' && props.onShowContainerLogs && (
+                {(props.node.type === 'Pod' || isRunnerNode(props.workflow, props.node)) && props.onShowContainerLogs && (
                     <Button onClick={() => showLogs()} icon='bars'>
                         LOGS
                     </Button>
@@ -395,15 +395,19 @@ function WorkflowNodeContainers(props: Props) {
 
     return (
         <div className='workflow-node-info__containers'>
-            {selectedSidecar && <i className='fa fa-angle-left workflow-node-info__sidecar-back' onClick={() => setSelectedSidecar(null)} />}
+            {selectedSidecar && (
+                <button type='button' className='workflow-node-info__sidecar-back' aria-label='Back to the main container' onClick={() => setSelectedSidecar(null)}>
+                    <i className='fa fa-angle-left' aria-hidden='true' />
+                </button>
+            )}
             <WorkflowNodeContainer nodeId={props.node.id} container={container} onShowContainerLogs={props.onShowContainerLogs} onShowEvents={props.onShowEvents} />
             {!selectedSidecar && (
                 <div>
                     <p>SIDECARS:</p>
                     {containers.map(sidecar => (
-                        <div className='workflow-node-info__sidecar' key={sidecar.name} onClick={() => setSelectedSidecar(sidecar.name)}>
-                            <span>{sidecar.name}</span> <i className='fa fa-angle-right' />
-                        </div>
+                        <button type='button' className='workflow-node-info__sidecar' key={sidecar.name} onClick={() => setSelectedSidecar(sidecar.name)}>
+                            <span>{sidecar.name}</span> <i className='fa fa-angle-right' aria-hidden='true' />
+                        </button>
                     ))}
                 </div>
             )}

@@ -79,6 +79,7 @@
 
 .graph {
     max-height: calc(100vh - 2 * #{$top-bar-height});
+    max-height: calc(100dvh - 2 * #{$top-bar-height});
     text-align: center;
 
     .group {

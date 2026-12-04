@@ -1,0 +1,135 @@
+import {Observable} from 'rxjs';
+
+import {apiUrl} from '../base';
+import {LogEntry, NodeStatus, Workflow} from '../models';
+import requests from './requests';
+import {queryParams} from './utils';
+
+export type WorkerState = 'online' | 'draining' | 'offline' | 'revoked';
+export type PoolHealthStatus = 'healthy' | 'degraded' | 'offline';
+
+export interface PoolHealth {
+    status: PoolHealthStatus;
+    enrolledWorkers: number;
+    onlineWorkers: number;
+    drainingWorkers: number;
+    revokedWorkers: number;
+    activeJobs: number;
+    queuedJobs: number;
+    concurrency: number;
+}
+
+export interface ActiveJob {
+    id: string;
+    workflowUID: string;
+    workflowName: string;
+    namespace: string;
+    nodeName: string;
+    retry: number;
+    attempt: number;
+    workerID?: string;
+    capabilities?: string[];
+    createdAt: string;
+    deadline: string;
+    leaseUntil?: string;
+    state: 'running' | 'queued';
+}
+
+export interface WorkerStatus {
+    id: string;
+    hostname?: string;
+    version?: string;
+    flavour?: string;
+    labels: string[];
+    state: WorkerState;
+    active: boolean;
+    draining: boolean;
+    enrolledAt: string;
+    lastHeartbeat?: string;
+    activeJob?: ActiveJob;
+}
+
+export interface PoolSnapshot {
+    namespace: string;
+    pool: string;
+    concurrency: number;
+    health: PoolHealth;
+    workers: WorkerStatus[];
+    activeJobs: ActiveJob[];
+    serverTime: string;
+    error?: string;
+}
+
+export interface FleetResponse {
+    configured: boolean;
+    pools: PoolSnapshot[];
+}
+
+export const RunnerFleetService = {
+    getFleet(namespace?: string): Promise<FleetResponse> {
+        const params = namespace ? `?${queryParams({namespace}).join('&')}` : '';
+        return requests.get(`api/v1/extensions/runner-fleet${params}`).then(res => res.body as FleetResponse);
+    },
+
+    drainWorker(namespace: string, pool: string, workerID: string, draining: boolean): Promise<WorkerStatus> {
+        return requests
+            .post(`api/v1/extensions/runner-fleet/pools/${encodeURIComponent(namespace)}/${encodeURIComponent(pool)}/workers/${encodeURIComponent(workerID)}/drain`)
+            .send({draining})
+            .then(res => res.body as WorkerStatus);
+    },
+
+    revokeWorker(namespace: string, pool: string, workerID: string): Promise<WorkerStatus> {
+        return requests
+            .post(`api/v1/extensions/runner-fleet/pools/${encodeURIComponent(namespace)}/${encodeURIComponent(pool)}/workers/${encodeURIComponent(workerID)}/revoke`)
+            .then(res => res.body as WorkerStatus);
+    },
+
+    streamRemoteLogs(workflow: Workflow, node: NodeStatus, grep: string): Observable<LogEntry> {
+        const params = new URLSearchParams({
+            namespace: workflow.metadata.namespace || '',
+            workflow: workflow.metadata.name || '',
+            nodeId: node.id
+        });
+        if (grep) {
+            params.set('grep', grep);
+        }
+        const url = apiUrl(`api/v1/extensions/runner-fleet/logs?${params.toString()}`);
+        return new Observable<LogEntry>(observer => {
+            const eventSource = new EventSource(url);
+            let done = false;
+
+            eventSource.onmessage = event => {
+                if (!event.data) {
+                    return;
+                }
+                try {
+                    const parsed = JSON.parse(event.data);
+                    if (parsed?.result && typeof parsed.result.content === 'string') {
+                        observer.next(parsed.result as LogEntry);
+                    }
+                } catch {
+                    // Ignore malformed SSE frames.
+                }
+            };
+
+            eventSource.addEventListener('done', () => {
+                done = true;
+                eventSource.close();
+                observer.complete();
+            });
+
+            eventSource.onerror = () => {
+                eventSource.close();
+                if (done) {
+                    return;
+                }
+                observer.error(new Error('Failed to stream remote runner logs'));
+            };
+
+            return () => {
+                done = true;
+                eventSource.close();
+            };
+        });
+    }
+};

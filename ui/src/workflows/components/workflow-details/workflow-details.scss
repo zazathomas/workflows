@@ -25,6 +25,7 @@
 
     .page__content-wrapper {
         min-height: calc(100vh - #{$top-bar-height});
+        min-height: calc(100dvh - #{$top-bar-height});
     }
 }
 
@@ -36,6 +37,7 @@
     &,
     & > .row {
         height: calc(100vh - 2 * #{$top-bar-height});
+        height: calc(100dvh - 2 * #{$top-bar-height});
     }
 
     &__content {
@@ -148,7 +150,7 @@
             font-weight: 600;
 
             .fa-circle {
-                font-size: 0.6em;
+                font-size: var(--text-2xs);
             }
 
             &--offline {
@@ -178,7 +180,7 @@
             background: transparent;
             color: var(--text-secondary);
             cursor: pointer;
-            font-size: 1.1em;
+            font-size: var(--text-md);
 
             &:hover,
             &:focus-visible {
@@ -194,6 +196,7 @@
 
     &__container {
         height: calc(100vh - 2 * #{$top-bar-height});
+        height: calc(100dvh - 2 * #{$top-bar-height});
         max-width: 100%;
         overflow: auto;
     }
@@ -206,6 +209,7 @@
         position: relative;
         min-width: 490px;
         height: calc(100vh - 2 * #{$top-bar-height});
+        height: calc(100dvh - 2 * #{$top-bar-height});
         flex: 1;
         float: left;
         overflow: auto;
@@ -216,11 +220,13 @@
 
         .workflow-timeline {
             min-height: calc(100vh - 2 * #{$top-bar-height});
+            min-height: calc(100dvh - 2 * #{$top-bar-height});
         }
     }
 
     &__step-info {
         min-height: calc(100vh - 2 * #{$top-bar-height});
+        min-height: calc(100dvh - 2 * #{$top-bar-height});
         border-left: 1px solid var(--border);
         transition: width 0.2s;
         position: relative;
@@ -326,6 +332,7 @@
         &__graph-container,
         &__step-info {
             height: calc(100vh - 3 * #{$top-bar-height});
+            height: calc(100dvh - 3 * #{$top-bar-height});
             min-height: 0;
         }
 
@@ -367,7 +374,7 @@
     position: absolute;
     margin-left: -0.3%;
     margin-top: -0.3%;
-    font-size: 30%;
+    font-size: var(--text-2xs);
     padding: 0.6em;
     border-radius: var(--radius-pill);
     line-height: 0.75em;
@@ -513,6 +520,13 @@
     li {
         font-size: var(--text-sm);
     }
+}
+
+// Event messages wrap rather than truncate: the reason an event fired should
+// not hide behind a hover-only title.
+.argo-table-list__row .columns.events-panel__message {
+    overflow-wrap: anywhere;
+    white-space: normal;
 }
 
 // Approval audit: suspend/resume events stand out in the Events tab.

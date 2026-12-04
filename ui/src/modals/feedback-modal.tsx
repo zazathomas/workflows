@@ -8,8 +8,7 @@ import {SurveyButton} from '../shared/components/survey-button';
 export function FeedbackModal({dismiss}: {dismiss: () => void}) {
     const [choice, setChoice] = useState(0);
     return (
-        <Modal dismiss={dismiss}>
-            <h3 style={{textAlign: 'center'}}>How&apos;s it going so far?</h3>
+        <Modal dismiss={dismiss} title="How's it going so far?">
             <div style={{textAlign: 'center'}}>
                 <BigButton icon='smile-beam' title='Great' onClick={() => setChoice(1)} />
                 <BigButton icon='frown-open' title='Not so good' href='#' onClick={() => setChoice(2)} />

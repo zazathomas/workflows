@@ -60,7 +60,6 @@ describe('keyboard navigation', () => {
         for (const [key, path] of [
             ['o', '/dashboard'],
             ['j', '/workflow-templates'],
-            ['a', '/approvals'],
             ['s', '/cron-workflows']
         ] as [string, string][]) {
             const navigate = jest.fn();

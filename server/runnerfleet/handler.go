@@ -12,7 +12,9 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
+	"unicode"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -21,12 +23,18 @@ import (
 	"github.com/argoproj/argo-workflows/v4/pkg/runner/api"
 	"github.com/argoproj/argo-workflows/v4/runner/broker"
 	"github.com/argoproj/argo-workflows/v4/server/auth"
+	authutil "github.com/argoproj/argo-workflows/v4/util/auth"
 )
 
 const (
 	// PathPrefix is the HTTP route prefix mounted on argo-server.
-	PathPrefix           = "/api/v1/extensions/runner-fleet"
+	PathPrefix = "/api/v1/extensions/runner-fleet"
+	// actorHeader records who made a change in the broker's audit metadata.
+	actorHeader = "X-Argo-Actor"
+	// maxActorBytes caps the actor header the same way the broker caps the value it stores.
+	maxActorBytes        = 128
 	maxBrokerResponse    = 2 << 20
+	maxCredentialRequest = 512 << 10
 	defaultPollInterval  = time.Second
 	maxMissingJobRetries = 30
 )
@@ -44,13 +52,16 @@ type FleetResponse struct {
 	Pools      []PoolSnapshot `json:"pools"`
 }
 
-// Handler serves operator-scoped Runner Fleet APIs and live remote step log streams.
+// Handler serves operator-scoped Runner Fleet APIs, live remote step log streams, and
+// proxies credential management to each pool's broker.
 type Handler struct {
 	brokers          []BrokerEndpoint
 	byKey            map[string]BrokerEndpoint
 	managedNamespace string
 	canOperate       func(ctx context.Context, namespace string) (bool, error)
-	pollInterval     time.Duration
+	// canManageCredentials gates credential writes in addition to canOperate.
+	canManageCredentials func(ctx context.Context, namespace string) (bool, error)
+	pollInterval         time.Duration
 }
 
 // NewHandler constructs a Runner Fleet HTTP handler backed by the configured broker endpoints.
@@ -67,6 +78,10 @@ func NewHandler(brokers []BrokerEndpoint, managedNamespace string) *Handler {
 		managedNamespace: managedNamespace,
 		canOperate: func(ctx context.Context, namespace string) (bool, error) {
 			return auth.CanI(ctx, "update", "workflowtasksets", namespace, "")
+		},
+		canManageCredentials: func(ctx context.Context, namespace string) (bool, error) {
+			// auth.CanI checks the argoproj.io group; secrets are a core resource.
+			return authutil.CanI(ctx, auth.GetKubeClient(ctx), []string{"update"}, "", namespace, "secrets")
 		},
 		pollInterval: defaultPollInterval,
 	}
@@ -91,11 +106,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		h.handleLogs(w, r)
 	case strings.HasPrefix(rest, "pools/"):
-		if r.Method != http.MethodPost {
-			writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
-			return
-		}
-		h.handleWorkerAction(w, r, strings.TrimPrefix(rest, "pools/"))
+		h.servePool(w, r, strings.TrimPrefix(rest, "pools/"))
 	default:
 		writeJSONError(w, http.StatusNotFound, "not found")
 	}
@@ -186,18 +197,14 @@ func (h *Handler) handleWorkerAction(w http.ResponseWriter, r *http.Request, res
 		writeJSONError(w, http.StatusBadRequest, "invalid worker action")
 		return
 	}
+	// Unlike the credential routes below, worker actions validate the worker ID and
+	// resolve the pool before the RBAC check, so a malformed ID fails fast.
 	ep, ok := h.byKey[namespace+"/"+pool]
 	if !ok {
 		writeJSONError(w, http.StatusNotFound, "runner pool is not configured")
 		return
 	}
-	allowed, err := h.canOperate(r.Context(), namespace)
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "could not verify operator permissions")
-		return
-	}
-	if !allowed {
-		writeJSONError(w, http.StatusForbidden, "operator permission required (update workflowtasksets)")
+	if !h.authorize(w, r, h.canOperate, namespace, "update workflowtasksets") {
 		return
 	}
 
@@ -247,6 +254,180 @@ func (h *Handler) handleWorkerAction(w http.ResponseWriter, r *http.Request, res
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(raw)
+}
+
+// servePool routes pools/{namespace}/{pool}/... paths. Credential management is
+// served here; every other shape is a worker action.
+func (h *Handler) servePool(w http.ResponseWriter, r *http.Request, rest string) {
+	parts := strings.Split(rest, "/")
+	if len(parts) < 3 || parts[2] != "credentials" {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		h.handleWorkerAction(w, r, rest)
+		return
+	}
+	namespace, pool := parts[0], parts[1]
+	switch len(parts) {
+	case 3: // pools/{namespace}/{pool}/credentials
+		if r.Method != http.MethodGet {
+			w.Header().Set("Allow", http.MethodGet)
+			writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		h.handleCredentials(w, r, namespace, pool, "")
+	case 4: // pools/{namespace}/{pool}/credentials/{name}
+		if r.Method != http.MethodGet && r.Method != http.MethodPut && r.Method != http.MethodDelete {
+			w.Header().Set("Allow", "GET, PUT, DELETE")
+			writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		if parts[3] == "" {
+			writeJSONError(w, http.StatusNotFound, "not found")
+			return
+		}
+		h.handleCredentials(w, r, namespace, pool, parts[3])
+	default:
+		writeJSONError(w, http.StatusNotFound, "not found")
+	}
+}
+
+// handleCredentials proxies the broker's credential admin API. Reads need the fleet
+// gate; PUT and DELETE additionally need update on secrets in the pool's namespace.
+// The caller is authorized before the pool is resolved, so a 403 versus 404 does not
+// reveal which pools are configured to someone without the fleet permission.
+func (h *Handler) handleCredentials(w http.ResponseWriter, r *http.Request, namespace, pool, name string) {
+	if h.managedNamespace != "" && namespace != h.managedNamespace {
+		writeJSONError(w, http.StatusNotFound, "namespace not managed by this server")
+		return
+	}
+	if !h.authorize(w, r, h.canOperate, namespace, "update workflowtasksets") {
+		return
+	}
+	if r.Method != http.MethodGet && !h.authorize(w, r, h.canManageCredentials, namespace, "update secrets") {
+		return
+	}
+	ep, ok := h.byKey[namespace+"/"+pool]
+	if !ok {
+		writeJSONError(w, http.StatusNotFound, "runner pool is not configured")
+		return
+	}
+	h.proxyCredentials(w, r, ep, name)
+}
+
+// authorize runs one RBAC gate and writes the response itself when the caller fails it.
+func (h *Handler) authorize(w http.ResponseWriter, r *http.Request, check func(context.Context, string) (bool, error), namespace, permission string) bool {
+	allowed, err := check(r.Context(), namespace)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "could not verify operator permissions")
+		return false
+	}
+	if !allowed {
+		writeJSONError(w, http.StatusForbidden, "operator permission required ("+permission+")")
+		return false
+	}
+	return true
+}
+
+// proxyCredentials forwards one credential request to the broker's admin API. A PUT
+// body is streamed through without being buffered or logged, and only the broker's
+// status and message are relayed: the broker never returns credential values.
+func (h *Handler) proxyCredentials(w http.ResponseWriter, r *http.Request, ep BrokerEndpoint, name string) {
+	target := ep.BaseURL + broker.AdminPathPrefix + "credentials"
+	if name != "" {
+		target += "/" + url.PathEscape(name)
+	}
+	var body io.Reader
+	var limited *limitedBody
+	if r.Method == http.MethodPut {
+		limited = &limitedBody{Reader: http.MaxBytesReader(w, r.Body, maxCredentialRequest)}
+		body = limited
+	}
+	req, err := http.NewRequestWithContext(r.Context(), r.Method, target, body)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "could not construct broker request")
+		return
+	}
+	req.Header.Set("Authorization", "Bearer "+ep.Token)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if actor := sanitizeActor(claimsSubject(r.Context())); actor != "" {
+		req.Header.Set(actorHeader, actor)
+	}
+	res, err := ep.Client.Do(req)
+	if err != nil {
+		if limited != nil && limited.tooLarge.Load() {
+			writeJSONError(w, http.StatusRequestEntityTooLarge, "request body too large")
+			return
+		}
+		writeJSONError(w, http.StatusBadGateway, "runner broker unreachable")
+		return
+	}
+	defer func() { _ = res.Body.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(res.Body, maxBrokerResponse+1))
+	switch {
+	case err != nil:
+		writeJSONError(w, http.StatusBadGateway, "runner broker unreachable")
+	case len(raw) > maxBrokerResponse:
+		writeJSONError(w, http.StatusBadGateway, "invalid broker response")
+	case res.StatusCode >= 200 && res.StatusCode < 300:
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(res.StatusCode)
+		_, _ = w.Write(raw)
+	case res.StatusCode == http.StatusServiceUnavailable || (res.StatusCode >= 400 && res.StatusCode < 500):
+		msg := strings.TrimSpace(string(raw))
+		if msg == "" {
+			msg = http.StatusText(res.StatusCode)
+		}
+		writeJSONError(w, res.StatusCode, msg)
+	default:
+		writeJSONError(w, http.StatusBadGateway, "runner broker unreachable")
+	}
+}
+
+// limitedBody wraps a PUT body's MaxBytesReader so a body that exceeds the limit is
+// reported as too large instead of as an unreachable broker. The transport reads the
+// body on its own goroutine, hence the atomic flag.
+type limitedBody struct {
+	io.Reader
+	tooLarge atomic.Bool
+}
+
+func (b *limitedBody) Read(p []byte) (int, error) {
+	n, err := b.Reader.Read(p)
+	var limitErr *http.MaxBytesError
+	if errors.As(err, &limitErr) {
+		b.tooLarge.Store(true)
+	}
+	return n, err
+}
+
+func claimsSubject(ctx context.Context) string {
+	if claims := auth.GetClaims(ctx); claims != nil {
+		return claims.Subject
+	}
+	return ""
+}
+
+// sanitizeActor trims an actor the way the broker trims the value it stores (see
+// trimMeta in runner/broker): surrounding space and control characters are dropped
+// and the result is capped at 128 bytes. It also keeps the header value valid.
+func sanitizeActor(s string) string {
+	s = strings.TrimSpace(s)
+	var b strings.Builder
+	for _, r := range s {
+		if unicode.IsControl(r) {
+			continue
+		}
+		if b.Len() >= maxActorBytes {
+			break
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 func (h *Handler) handleLogs(w http.ResponseWriter, r *http.Request) {

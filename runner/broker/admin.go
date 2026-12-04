@@ -145,6 +145,8 @@ func (s *Server) serveAdmin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.serveAdminLogs(w, r)
+	case rest == "credentials" || strings.HasPrefix(rest, "credentials/"):
+		s.serveAdminCredentials(w, r, strings.TrimPrefix(rest, "credentials"))
 	case strings.HasPrefix(rest, "workers/"):
 		if r.Method != http.MethodPost {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -153,6 +155,72 @@ func (s *Server) serveAdmin(w http.ResponseWriter, r *http.Request) {
 		s.serveAdminWorkerAction(w, r, strings.TrimPrefix(rest, "workers/"))
 	default:
 		http.NotFound(w, r)
+	}
+}
+
+// serveAdminCredentials serves the credential store: GET lists or reads
+// metadata, PUT creates or replaces, and DELETE removes. Every method
+// answers 503 while the broker runs without a key, and no response carries a
+// value. rest is empty for the collection and "/{name}" for one credential.
+func (s *Server) serveAdminCredentials(w http.ResponseWriter, r *http.Request, rest string) {
+	if s.cipher == nil {
+		writeError(w, errCredentialsUnavailable)
+		return
+	}
+	name := strings.TrimPrefix(rest, "/")
+	if strings.Contains(name, "/") {
+		http.NotFound(w, r)
+		return
+	}
+	if name == "" {
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		list, err := s.ListCredentials(r.Context())
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		reply(w, http.StatusOK, list)
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		meta, err := s.GetCredential(r.Context(), name)
+		if errors.Is(err, errNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		reply(w, http.StatusOK, meta)
+	case http.MethodPut:
+		var req PutCredentialRequest
+		if !decode(w, r, &req) {
+			http.Error(w, "invalid credential request", http.StatusBadRequest)
+			return
+		}
+		meta, err := s.PutCredential(r.Context(), name, req.Entries, r.Header.Get(actorHeader))
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		reply(w, http.StatusOK, meta)
+	case http.MethodDelete:
+		if err := s.DeleteCredential(r.Context(), name); err != nil {
+			if errors.Is(err, errNotFound) {
+				http.NotFound(w, r)
+				return
+			}
+			writeError(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
 }
 

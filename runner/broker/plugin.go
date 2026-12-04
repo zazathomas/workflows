@@ -177,7 +177,7 @@ func (p *Plugin) submission(args argo.ExecuteTemplateArgs, raw []byte) (submissi
 	if timeout < time.Second || timeout > time.Hour {
 		return submission{}, errors.New("runner timeout must be between 1 second and 1 hour")
 	}
-	in := submission{Workflow: api.WorkflowRef{UID: args.Workflow.ObjectMeta.UID, Name: args.Workflow.ObjectMeta.Name, Namespace: args.Workflow.ObjectMeta.Namespace}, Node: cfg.Node, Retry: retry, TimeoutSeconds: int((timeout + time.Second - 1) / time.Second), Capabilities: cfg.RunsOn, Inputs: map[string][]byte{}, Task: api.JobTemplate{Image: cfg.Image, Command: cfg.Command, Args: cfg.Args, Env: cfg.Env, Resources: cfg.Resources, Inputs: api.ExtractInputs(args.Template), Outputs: api.ExtractOutputs(args.Template)}}
+	in := submission{Workflow: api.WorkflowRef{UID: args.Workflow.ObjectMeta.UID, Name: args.Workflow.ObjectMeta.Name, Namespace: args.Workflow.ObjectMeta.Namespace}, Node: cfg.Node, Retry: retry, TimeoutSeconds: int((timeout + time.Second - 1) / time.Second), Capabilities: cfg.RunsOn, Inputs: map[string][]byte{}, Task: api.JobTemplate{Image: cfg.Image, Command: cfg.Command, Args: cfg.Args, Env: cfg.Env, Resources: cfg.Resources, Inputs: api.ExtractInputs(args.Template), Outputs: api.ExtractOutputs(args.Template)}, Credentials: cfg.Credentials}
 	for _, a := range args.Template.Inputs.Artifacts {
 		if a.Raw == nil {
 			return submission{}, errors.New("only inline raw inputs are supported")

@@ -115,26 +115,30 @@ func TestValidateCredential(t *testing.T) {
 	require.JSONEq(t, `[{"name":"A","value":"1"}]`, string(plain))
 }
 
-func TestValidateCredentialNames(t *testing.T) {
-	require.NoError(t, validateCredentialNames(nil))
-	require.NoError(t, validateCredentialNames([]string{"a", "b"}))
-	tooMany := make([]string, api.MaxCredentialsPerJob+1)
-	for i := range tooMany {
-		tooMany[i] = fmt.Sprintf("c%d", i)
+// TestValidateChecksCredentials pins the broker's submission gate: the
+// requested credential names follow the shared template rules, and only the
+// broker may tag an env var as credential-derived.
+func TestValidateChecksCredentials(t *testing.T) {
+	s, err := NewServer(&sql.DB{}, Config{Namespace: "builds", Pool: "build", PluginToken: strings.Repeat("p", 40), Concurrency: 4})
+	require.NoError(t, err)
+	base := submission{Workflow: api.WorkflowRef{UID: "wf", Name: "workflow", Namespace: "builds"}, Node: "workflow.remote", TimeoutSeconds: 60, Task: api.JobTemplate{Image: testImage}}
+	require.NoError(t, s.validate(base))
+	good := base
+	good.Credentials = []string{"registry", "prod-api"}
+	require.NoError(t, s.validate(good))
+	for _, names := range [][]string{{"Bad_Name"}, {"a", "a"}, {strings.Repeat("a", 33)}, make([]string, api.MaxCredentialsPerJob+1)} {
+		bad := base
+		bad.Credentials = names
+		err := s.validate(bad)
+		require.Error(t, err, fmt.Sprintf("%q", names))
+		require.Contains(t, err.Error(), "invalid credentials")
 	}
-	for _, tc := range []struct {
-		names []string
-		want  string
-	}{
-		{tooMany, "exceeds the limit"},
-		{[]string{"a", "a"}, "listed twice"},
-		{[]string{"Bad_Name"}, "not a DNS label"},
-		{[]string{strings.Repeat("a", 33)}, "at most 32"},
-	} {
-		err := validateCredentialNames(tc.names)
-		require.Error(t, err)
-		require.Contains(t, err.Error(), tc.want)
-	}
+	tagged := base
+	tagged.Task.Env = []api.EnvVar{{Name: "TOKEN", Value: "v", Credential: "registry"}}
+	require.ErrorContains(t, s.validate(tagged), "must not set credential")
+	marked := base
+	marked.Task.Env = []api.EnvVar{{Name: "TOKEN", Value: "v", Secret: true}}
+	require.ErrorContains(t, s.validate(marked), "must not set secret")
 }
 
 func TestNewServerCredentialKey(t *testing.T) {

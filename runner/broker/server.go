@@ -306,12 +306,11 @@ func (s *Server) validate(in submission) error {
 	if n.Namespace != s.namespace || len(validation.IsDNS1123Subdomain(n.Name)) != 0 || len(n.UID) == 0 || len(n.UID) > 128 || strings.ContainsRune(n.UID, 0) || len(in.Node) == 0 || len(in.Node) > 1024 || strings.ContainsRune(in.Node, 0) || (in.Node != n.Name && !strings.HasPrefix(in.Node, n.Name+".") && !strings.HasPrefix(in.Node, n.Name+"[")) || in.Retry < 0 || in.Retry > 1000 || in.TimeoutSeconds < 1 || in.TimeoutSeconds > 3600 || !api.IsDigestPinned(in.Task.Image) {
 		return errConflict
 	}
+	// spec.Validate also checks the requested credential names (DNS labels,
+	// unique, at most api.MaxCredentialsPerJob).
 	spec := api.RunnerTemplate{Pool: s.pool, Image: in.Task.Image, Command: in.Task.Command, Args: in.Task.Args, Env: in.Task.Env, Resources: in.Task.Resources, RunsOn: in.Capabilities, Credentials: in.Credentials}
 	if err := spec.Validate(); err != nil {
 		return err
-	}
-	if err := validateCredentialNames(in.Credentials); err != nil {
-		return errConflict
 	}
 	for _, v := range in.Task.Env {
 		// Only the broker marks the values it injects; a submission must not

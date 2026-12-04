@@ -158,29 +158,10 @@ func invalidCredentialf(format string, args ...any) error {
 }
 
 // validateCredentialName checks a credential name: a DNS label of at most 32
-// characters.
+// characters. The names a job requests are checked by api.RunnerTemplate.Validate.
 func validateCredentialName(name string) error {
 	if len(name) > 32 || len(validation.IsDNS1123Label(name)) != 0 {
 		return fmt.Errorf("credential name %q is not a DNS label of at most 32 characters", name)
-	}
-	return nil
-}
-
-// validateCredentialNames checks the credential names a job requests: DNS
-// labels of at most 32 characters, unique, and at most api.MaxCredentialsPerJob.
-func validateCredentialNames(names []string) error {
-	if len(names) > api.MaxCredentialsPerJob {
-		return fmt.Errorf("%d credentials exceeds the limit of %d", len(names), api.MaxCredentialsPerJob)
-	}
-	seen := make(map[string]bool, len(names))
-	for _, name := range names {
-		if err := validateCredentialName(name); err != nil {
-			return err
-		}
-		if seen[name] {
-			return fmt.Errorf("credential %q is listed twice", name)
-		}
-		seen[name] = true
 	}
 	return nil
 }

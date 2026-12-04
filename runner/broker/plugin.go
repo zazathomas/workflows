@@ -7,7 +7,6 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -159,9 +158,6 @@ func (p *Plugin) submission(args argo.ExecuteTemplateArgs, raw []byte) (submissi
 		if env.SecretKeyRef != nil {
 			return submission{}, errors.New("broker cannot resolve Kubernetes Secret references")
 		}
-	}
-	if err := validateCredentialNames(cfg.Credentials); err != nil {
-		return submission{}, fmt.Errorf("invalid runner credentials: %w", err)
 	}
 	retry := 0
 	if cfg.Retry != "" {

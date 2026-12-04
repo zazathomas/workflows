@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"database/sql"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -37,6 +38,8 @@ func TestPluginAuthAndRouting(t *testing.T) {
 		{"bad", `{}`, 403, "forbidden"},
 		{"argo-secret", `{"workflow":{"metadata":{}},"template":{"plugin":{"another":{}}}}`, 200, `{}`},
 		{"argo-secret", `{"workflow":{"metadata":{"namespace":"elsewhere"}},"template":{"plugin":{"runner":{"pool":"build","image":"` + testImage + `","node":"wf"}}}}`, 200, `"phase":"Error"`},
+		// Credential names are validated by api.RunnerTemplate.Validate before anything reaches the broker.
+		{"argo-secret", `{"workflow":{"metadata":{"namespace":"builds"}},"template":{"plugin":{"runner":{"pool":"build","image":"` + testImage + `","node":"wf","credentials":["Bad_Name"]}}}}`, 200, `"invalid runner template"`},
 	} {
 		req := httptest.NewRequest(http.MethodPost, PluginPath, strings.NewReader(tc.body))
 		req.Header.Set("Authorization", "Bearer "+tc.token)
@@ -45,6 +48,31 @@ func TestPluginAuthAndRouting(t *testing.T) {
 		require.Equal(t, tc.code, w.Code)
 		require.Contains(t, w.Body.String(), tc.response)
 	}
+}
+
+// TestPluginForwardsCredentialNames checks that validated credential names
+// travel with the submission. The plugin holds no values, so none can.
+func TestPluginForwardsCredentialNames(t *testing.T) {
+	var forwarded submission
+	h := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, SubmitPath, r.URL.Path)
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&forwarded))
+		reply(w, 200, outcome{})
+	}))
+	defer h.Close()
+	tokenFile := filepath.Join(t.TempDir(), "token")
+	require.NoError(t, os.WriteFile(tokenFile, []byte("argo-secret\n"), 0600))
+	ca := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: h.Certificate().Raw}))
+	p, err := NewPlugin(h.URL, strings.Repeat("x", 40), tokenFile, "builds", "build", ca)
+	require.NoError(t, err)
+	body := `{"workflow":{"metadata":{"namespace":"builds","uid":"wf","name":"workflow"}},"template":{"plugin":{"runner":{"pool":"build","image":"` + testImage + `","node":"workflow.remote","credentials":["registry","prod-api"]}}}}`
+	req := httptest.NewRequest(http.MethodPost, PluginPath, strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer argo-secret")
+	w := httptest.NewRecorder()
+	p.ServeHTTP(w, req)
+	require.Equal(t, 200, w.Code, w.Body.String())
+	require.Equal(t, []string{"registry", "prod-api"}, forwarded.Credentials)
+	require.Equal(t, "workflow.remote", forwarded.Node)
 }
 
 func TestPostgresBrokerLifecycle(t *testing.T) {

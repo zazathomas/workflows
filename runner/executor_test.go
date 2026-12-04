@@ -631,10 +631,15 @@ func TestExecutorRedactsSecretValuesFromLogs(t *testing.T) {
 	docker.files["/work/message.txt"] = "hello\n"
 	docker.logs = dockerFrame(1, "token=s3cr3t-value and auth s3cr3t-value\n")
 	transfers := newFakeTransfers()
-	executor := NewExecutor(docker, testPolicy()).WithTransfers(transfers)
+	// A Secret value only reaches the runner tagged with a credential the job
+	// requested and the policy allows; that is what the broker delivers.
+	p := testPolicy()
+	p.Credentials = []string{"registry"}
+	executor := NewExecutor(docker, p).WithTransfers(transfers)
 
 	job := testJob()
-	job.Task.Env = append(job.Task.Env, api.EnvVar{Name: "TOKEN", Value: "s3cr3t-value", Secret: true})
+	job.Credentials = []string{"registry"}
+	job.Task.Env = append(job.Task.Env, api.EnvVar{Name: "TOKEN", Value: "s3cr3t-value", Secret: true, Credential: "registry"})
 	result := executor.Execute(t.Context(), job)
 	require.Equal(t, api.PhaseSucceeded, result.Phase, result.Message)
 
@@ -726,69 +731,168 @@ func TestPolicyMountsValidation(t *testing.T) {
 	assert.Error(t, dup.Validate())
 }
 
-func TestExecutorAppliesReadOnlyMountsAndEnvFilesWithRedaction(t *testing.T) {
-	dir := t.TempDir()
-	envFile1 := dir + "/base.env"
-	envFile2 := dir + "/override.env"
-	require.NoError(t, os.WriteFile(envFile1, []byte("# comment\nexport ANSIBLE_USER=deploy\nSSH_KEY=\"line1-secret-value\\nline2-secret-value\"\nSHARED=from-base\n"), 0o600))
-	require.NoError(t, os.WriteFile(envFile2, []byte("SHARED='from-override'\nAPI_TOKEN=super-secret-token\n"), 0o600))
-
+// Operator-controlled host mounts are bind-mounted into the job container
+// only. The workspace init container, which runs the untrusted job image,
+// never receives them.
+func TestExecutorAppliesPolicyMounts(t *testing.T) {
 	docker := newFakeDocker()
 	docker.files["/work/message.txt"] = "hello\n"
-	docker.logs = []byte("connecting as deploy with super-secret-token\nkey part: line2-secret-value\n")
-	transfers := newFakeTransfers()
-
 	p := testPolicy()
 	p.ReadOnlyMounts = []string{"/etc/argo-runner/ssh:/run/creds/ssh"}
 	p.WritableMounts = []string{"/var/lib/argo-runner/out:/out"}
-	p.EnvFiles = []string{envFile1, envFile2}
-
 	job := testJob()
-	job.Task.Env = []api.EnvVar{
-		{Name: "JOB_VAR", Value: "from-job"},
-		{Name: "API_TOKEN", Value: "attacker-override-attempt"},
-	}
+	job.Task.Env = []api.EnvVar{{Name: "JOB_VAR", Value: "from-job"}}
 
-	executor := NewExecutor(docker, p).WithTransfers(transfers)
-	result := executor.Execute(t.Context(), job)
+	result := NewExecutor(docker, p).Execute(t.Context(), job)
 	require.Equal(t, api.PhaseSucceeded, result.Phase, result.Message)
 	require.Len(t, docker.created, 2)
 
-	// Workspace init container must NEVER receive credentials or host mounts.
-	assert.Empty(t, docker.created[0].ExtraBinds)
+	assert.Empty(t, docker.created[0].ExtraBinds, "the workspace init container gets no host mounts")
 	assert.Empty(t, docker.created[0].Env)
-
-	// Job container receives normalized :ro/:rw binds and merged env with policy precedence.
 	assert.Equal(t, []string{
 		"/etc/argo-runner/ssh:/run/creds/ssh:ro",
 		"/var/lib/argo-runner/out:/out:rw",
 	}, docker.created[1].ExtraBinds)
 	assert.Contains(t, docker.created[1].Env, "JOB_VAR=from-job")
-	assert.Contains(t, docker.created[1].Env, "ANSIBLE_USER=deploy")
-	assert.Contains(t, docker.created[1].Env, "SHARED=from-override")
-	assert.Contains(t, docker.created[1].Env, "API_TOKEN=super-secret-token")
-	assert.NotContains(t, docker.created[1].Env, "API_TOKEN=attacker-override-attempt")
-	assert.Contains(t, docker.created[1].Env, "SSH_KEY=line1-secret-value\nline2-secret-value")
+}
 
-	// Values from envFiles (including multiline lines) are automatically redacted from logs.
+// Credentials arrive in the claim as Secret env vars the broker resolved.
+// The executor injects them into the job container, they win over a
+// job-supplied variable of the same name, and their values (including each
+// substantial line of a multi-line value) are redacted from the streamed log.
+func TestExecutorInjectsCredentialEnvAndRedacts(t *testing.T) {
+	docker := newFakeDocker()
+	docker.files["/work/message.txt"] = "hello\n"
+	docker.logs = dockerFrame(1, "auth with super-secret-token\nkey part: line2-secret-value\nmode job-value\n")
+	transfers := newFakeTransfers()
+
+	p := testPolicy()
+	p.Credentials = []string{"api"}
+	job := testJob()
+	job.Credentials = []string{"api"}
+	job.Task.Env = []api.EnvVar{
+		{Name: "API_TOKEN", Value: "job-value"},
+		{Name: "MODE", Value: "job-value"},
+		{Name: "API_TOKEN", Value: "super-secret-token", Secret: true, Credential: "api"},
+		{Name: "SSH_KEY", Value: "line1-secret-value\nline2-secret-value", Secret: true, Credential: "api"},
+	}
+
+	result := NewExecutor(docker, p).WithTransfers(transfers).Execute(t.Context(), job)
+	require.Equal(t, api.PhaseSucceeded, result.Phase, result.Message)
+	require.Len(t, docker.created, 2)
+
+	env := docker.created[1].Env
+	assert.Contains(t, env, "API_TOKEN=super-secret-token")
+	assert.Contains(t, env, "SSH_KEY=line1-secret-value\nline2-secret-value")
+	assert.NotContains(t, env, "API_TOKEN=job-value", "a job-supplied variable cannot shadow a credential of the same name")
+	assert.Contains(t, env, "MODE=job-value", "ordinary job variables are passed through")
+	assert.Empty(t, docker.created[0].Env, "the workspace init container never receives credentials")
+
 	var logged []byte
 	for _, chunk := range transfers.logs {
 		logged = append(logged, chunk.Data...)
 	}
 	assert.NotContains(t, string(logged), "super-secret-token")
 	assert.NotContains(t, string(logged), "line2-secret-value")
-	assert.Contains(t, string(logged), "[REDACTED]")
+	assert.Contains(t, string(logged), "auth with "+redacted)
+	assert.Contains(t, string(logged), "mode job-value", "non-secret job output is streamed unchanged")
 }
 
-func TestExecutorFailsClosedOnMissingEnvFile(t *testing.T) {
-	docker := newFakeDocker()
+// The credentials allow-list can only restrict: a job naming a credential this
+// host does not accept is refused before any container is created, and a
+// Secret value must be tagged with a credential the job both requested and
+// the host allows.
+func TestPolicyRejectsUnallowedCredentials(t *testing.T) {
 	p := testPolicy()
-	p.EnvFiles = []string{"/nonexistent/argo-runner-missing.env"}
+	p.Credentials = []string{"a"}
 
-	result := NewExecutor(docker, p).Execute(t.Context(), testJob())
+	job := testJob()
+	job.Credentials = []string{"b"}
+	err := p.CheckJob(job)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `credential "b" is not allowed by the runner policy`)
+
+	job = testJob()
+	job.Credentials = []string{"a"}
+	job.Task.Env = []api.EnvVar{{Name: "A_TOKEN", Value: "value-of-a", Secret: true, Credential: "other"}}
+	err = p.CheckJob(job)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `credential value for env "A_TOKEN" has no allowed credential`)
+
+	// An untagged Secret value is refused for the same reason: it has no
+	// provenance the runner can vouch for.
+	job.Task.Env[0].Credential = ""
+	err = p.CheckJob(job)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `credential value for env "A_TOKEN" has no allowed credential`)
+
+	// Requested, allowed and consistently tagged: accepted.
+	job.Task.Env[0].Credential = "a"
+	require.NoError(t, p.CheckJob(job))
+
+	// The executor refuses the job before creating any container.
+	refused := testJob()
+	refused.Credentials = []string{"b"}
+	docker := newFakeDocker()
+	result := NewExecutor(docker, p).Execute(t.Context(), refused)
 	assert.Equal(t, api.PhaseError, result.Phase)
-	assert.Contains(t, result.Message, "opening policy envFile")
-	assert.Empty(t, docker.created, "no container should be created when envFile fails to load")
+	assert.Contains(t, result.Message, `"b" is not allowed`)
+	assert.Empty(t, docker.created, "no container may be created for a job naming an unallowed credential")
+}
+
+// The credentials allow-list entries follow the broker's credential naming
+// rules: DNS labels, at most api.MaxCredentialsPerScope of them, no
+// duplicates. Empty allows none.
+func TestPolicyCredentialsValidation(t *testing.T) {
+	empty := Policy{}
+	assert.NoError(t, empty.Validate(), "empty allows none")
+	named := Policy{Credentials: []string{"api", "registry-1"}}
+	assert.NoError(t, named.Validate())
+
+	overLimit := make([]string, api.MaxCredentialsPerScope+1)
+	for i := range overLimit {
+		overLimit[i] = fmt.Sprintf("credential-%d", i)
+	}
+	for _, bad := range [][]string{
+		{""},
+		{"API"},
+		{"-leading"},
+		{"trailing-"},
+		{"has_underscore"},
+		{"a", "a"},
+		{strings.Repeat("x", api.MaxRunnerLabelLength+1)},
+		overLimit,
+	} {
+		p := Policy{Credentials: bad}
+		assert.Error(t, p.Validate(), "expected rejection for %v", bad)
+	}
+}
+
+// A policy file that still carries a removed field fails to load with a
+// migration hint rather than the decoder's generic parse error. The field is
+// spelled out only in the removal table (a bare mention anywhere else would
+// read as a live feature), so the name comes from there while the message an
+// operator sees is pinned literally.
+func TestLoadPolicyRejectsRemovedEnvFiles(t *testing.T) {
+	require.Len(t, removedPolicyFields, 1)
+	for field := range removedPolicyFields {
+		path := t.TempDir() + "/policy.json"
+		body := fmt.Sprintf(`{"allowedRegistries":["docker.io"],%q:["/etc/argo-runner/creds.env"]}`, field)
+		require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+
+		_, err := LoadPolicy(path)
+		require.Error(t, err)
+		assert.EqualError(t, err, `policy field "envFiles" was removed: register credentials on the runner broker and list their names under "credentials" (see docs/runners.md)`)
+	}
+
+	// Any other unknown field keeps the generic parse error.
+	path := t.TempDir() + "/policy.json"
+	require.NoError(t, os.WriteFile(path, []byte(`{"allowedRegistries":["docker.io"],"somethingElse":[]}`), 0o600))
+	_, err := LoadPolicy(path)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "parsing policy file")
+	assert.Contains(t, err.Error(), "somethingElse")
+	assert.NotContains(t, err.Error(), "was removed")
 }
 
 // recordingLogger records that a warning was logged. It embeds the real test

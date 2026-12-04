@@ -1,13 +1,13 @@
 package runner
 
 import (
-	"bufio"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path"
+	"regexp"
 	"strings"
 	"time"
 
@@ -85,19 +85,12 @@ type Policy struct {
 	// /sbin, /lib, /lib64, /run, /var/run), Docker sockets, /work, and /tmp
 	// are refused.
 	WritableMounts []string `json:"writableMounts"`
-	// EnvFiles are operator-controlled .env files on the runner host whose
-	// KEY=VALUE entries are injected into every job container on this runner
-	// and automatically redacted from streamed job logs. Files are read at
-	// job start so credential rotations take effect without restarting the
-	// runner.
-	EnvFiles []string `json:"envFiles"`
-}
-
-const maxEnvFileBytes = 256 << 10
-
-type envEntry struct {
-	Name  string
-	Value string
+	// Credentials names the runner-broker credentials this host accepts. A
+	// job that requests any other credential fails before a container is
+	// created. Empty allows none. Like every policy field it can only
+	// restrict: the values themselves live on the broker, which injects them
+	// into the claim, and the runner never stores them.
+	Credentials []string `json:"credentials"`
 }
 
 // Defaults for a job that omits resources and for the workspace quota.
@@ -161,6 +154,28 @@ func DefaultPolicy() Policy {
 	return Policy{}
 }
 
+// removedPolicyFields lists policy fields that no longer exist, each mapped to
+// the error that replaces the decoder's generic "unknown field" message so
+// the operator gets a migration hint instead. Credentials moved from
+// runner-host .env files to the runner broker.
+var removedPolicyFields = map[string]string{
+	"envFiles": `policy field "envFiles" was removed: register credentials on the runner broker and list their names under "credentials" (see docs/runners.md)`,
+}
+
+// unknownJSONField returns the field a strict decoder reported as unknown, or
+// "" for any other error.
+func unknownJSONField(err error) string {
+	_, after, ok := strings.Cut(err.Error(), `json: unknown field "`)
+	if !ok {
+		return ""
+	}
+	name, _, ok := strings.Cut(after, `"`)
+	if !ok {
+		return ""
+	}
+	return name
+}
+
 // LoadPolicy reads a policy file. A missing file is an error: the runner must
 // not fall back to a default that might be looser than the operator intends.
 func LoadPolicy(path string) (Policy, error) {
@@ -172,6 +187,9 @@ func LoadPolicy(path string) (Policy, error) {
 	dec := json.NewDecoder(strings.NewReader(string(data)))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&p); err != nil {
+		if msg, removed := removedPolicyFields[unknownJSONField(err)]; removed {
+			return Policy{}, errors.New(msg)
+		}
 		return Policy{}, fmt.Errorf("parsing policy file %s: %w", path, err)
 	}
 	if err := p.Validate(); err != nil {
@@ -185,10 +203,32 @@ func (p *Policy) Validate() error {
 	if _, err := p.normalizedMounts(); err != nil {
 		return err
 	}
-	for _, f := range p.EnvFiles {
-		if err := validateHostPath("envFiles", f); err != nil {
-			return err
+	return validateCredentialNames(p.Credentials)
+}
+
+// credentialNamePattern is a DNS label, the same shape broker credentials
+// are named with (and runner labels).
+var credentialNamePattern = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
+
+// validateCredentialNames checks the policy's credentials allow-list: DNS
+// labels, bounded in count and length, no duplicates (a duplicate is almost
+// always a typo).
+func validateCredentialNames(names []string) error {
+	if len(names) > api.MaxCredentialsPerScope {
+		return fmt.Errorf("%d credentials exceeds the limit of %d", len(names), api.MaxCredentialsPerScope)
+	}
+	seen := make(map[string]struct{}, len(names))
+	for _, name := range names {
+		if len(name) > api.MaxRunnerLabelLength {
+			return fmt.Errorf("credential %q exceeds %d characters", name, api.MaxRunnerLabelLength)
 		}
+		if !credentialNamePattern.MatchString(name) {
+			return fmt.Errorf("credential %q is not a valid DNS label", name)
+		}
+		if _, dup := seen[name]; dup {
+			return fmt.Errorf("credential %q is listed twice", name)
+		}
+		seen[name] = struct{}{}
 	}
 	return nil
 }
@@ -285,151 +325,13 @@ func (p *Policy) normalizedMounts() ([]string, error) {
 	return binds, nil
 }
 
-// loadEnvFiles reads all configured policy envFiles in order (later files
-// override earlier keys) and returns deduplicated entries in stable order.
-func (p *Policy) loadEnvFiles() ([]envEntry, error) {
-	if len(p.EnvFiles) == 0 {
-		return nil, nil
-	}
-	var order []string
-	values := make(map[string]string)
-	for _, filePath := range p.EnvFiles {
-		if err := validateHostPath("envFiles", filePath); err != nil {
-			return nil, err
-		}
-		entries, err := parseEnvFile(filePath)
-		if err != nil {
-			return nil, err
-		}
-		for _, entry := range entries {
-			if _, exists := values[entry.Name]; !exists {
-				order = append(order, entry.Name)
-			}
-			values[entry.Name] = entry.Value
-		}
-	}
-	result := make([]envEntry, 0, len(order))
-	for _, name := range order {
-		result = append(result, envEntry{Name: name, Value: values[name]})
-	}
-	return result, nil
-}
-
-func parseEnvFile(filePath string) ([]envEntry, error) {
-	f, err := os.Open(filePath)
-	if err != nil {
-		return nil, fmt.Errorf("opening policy envFile %q: %w", filePath, err)
-	}
-	defer func() { _ = f.Close() }()
-	data, err := io.ReadAll(io.LimitReader(f, maxEnvFileBytes+1))
-	if err != nil {
-		return nil, fmt.Errorf("reading policy envFile %q: %w", filePath, err)
-	}
-	if len(data) > maxEnvFileBytes {
-		return nil, fmt.Errorf("policy envFile %q exceeds %d byte limit", filePath, maxEnvFileBytes)
-	}
-	var entries []envEntry
-	scanner := bufio.NewScanner(strings.NewReader(string(data)))
-	scanner.Buffer(make([]byte, 0, 16<<10), maxEnvFileBytes)
-	lineNo := 0
-	for scanner.Scan() {
-		lineNo++
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		if after, ok := strings.CutPrefix(line, "export "); ok {
-			line = strings.TrimSpace(after)
-		}
-		name, rawVal, found := strings.Cut(line, "=")
-		if !found {
-			return nil, fmt.Errorf("policy envFile %q line %d: expected KEY=VALUE", filePath, lineNo)
-		}
-		name = strings.TrimSpace(name)
-		if !validEnvVarName(name) {
-			return nil, fmt.Errorf("policy envFile %q line %d: invalid variable name %q", filePath, lineNo, name)
-		}
-		val, err := parseEnvValue(strings.TrimSpace(rawVal))
-		if err != nil {
-			return nil, fmt.Errorf("policy envFile %q line %d: %w", filePath, lineNo, err)
-		}
-		entries = append(entries, envEntry{Name: name, Value: val})
-	}
-	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("scanning policy envFile %q: %w", filePath, err)
-	}
-	return entries, nil
-}
-
-func validEnvVarName(name string) bool {
-	if name == "" {
-		return false
-	}
-	for i := 0; i < len(name); i++ {
-		c := name[i]
-		isLetter := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
-		isDigit := c >= '0' && c <= '9'
-		if i == 0 && !isLetter {
-			return false
-		}
-		if !isLetter && !isDigit {
-			return false
-		}
-	}
-	return true
-}
-
-func parseEnvValue(raw string) (string, error) {
-	if raw == "" {
-		return "", nil
-	}
-	if strings.HasPrefix(raw, "'") {
-		if len(raw) < 2 || !strings.HasSuffix(raw, "'") {
-			return "", fmt.Errorf("unterminated single-quoted value")
-		}
-		return raw[1 : len(raw)-1], nil
-	}
-	if strings.HasPrefix(raw, "\"") {
-		if len(raw) < 2 || !strings.HasSuffix(raw, "\"") {
-			return "", fmt.Errorf("unterminated double-quoted value")
-		}
-		inner := raw[1 : len(raw)-1]
-		var b strings.Builder
-		b.Grow(len(inner))
-		for i := 0; i < len(inner); i++ {
-			if inner[i] == '\\' && i+1 < len(inner) {
-				i++
-				switch inner[i] {
-				case 'n':
-					b.WriteByte('\n')
-				case 'r':
-					b.WriteByte('\r')
-				case 't':
-					b.WriteByte('\t')
-				case '"':
-					b.WriteByte('"')
-				case '\\':
-					b.WriteByte('\\')
-				default:
-					b.WriteByte('\\')
-					b.WriteByte(inner[i])
-				}
-				continue
-			}
-			b.WriteByte(inner[i])
-		}
-		return b.String(), nil
-	}
-	return raw, nil
-}
-
 // CheckJob verifies a job against the policy before any container is
 // created. When the policy pins job-spec signer keys, the job must carry a
 // valid signature by one of them. The signature proves the spec came through
 // the operator's signer; it does not prove a trusted party composed it (the
 // gate signs what argo-server sends), so the runner-local checks below, the
-// registry allow-list and the sandbox runtime remain the real limits on what
-// a job may do.
+// credentials allow-list, the registry allow-list and the sandbox runtime
+// remain the real limits on what a job may do.
 func (p *Policy) CheckJob(job *api.JobSpec) error {
 	if len(p.JobSigners) > 0 {
 		keys, err := p.JobSignerKeys()
@@ -439,6 +341,9 @@ func (p *Policy) CheckJob(job *api.JobSpec) error {
 		if !api.VerifyJobSpecSignature(job, job.SpecSignature, keys) {
 			return fmt.Errorf("job spec has no valid signature by a pinned job-signer key (is the gate running, and is its key pinned?)")
 		}
+	}
+	if err := p.checkCredentials(job); err != nil {
+		return err
 	}
 	named, err := reference.ParseNormalizedNamed(job.Task.Image)
 	if err != nil {
@@ -467,6 +372,36 @@ func (p *Policy) CheckJob(job *api.JobSpec) error {
 	for _, output := range job.Task.Outputs.Parameters {
 		if err := api.ValidateOutputPath(output); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// checkCredentials enforces the credentials allow-list. The policy can only
+// restrict: a job may name only credentials this host accepts, and every
+// Secret env value (resolved by the broker) must be tagged with a credential
+// the job requested. An untagged or mismatched value has no provenance the
+// runner can vouch for, so it is refused.
+func (p *Policy) checkCredentials(job *api.JobSpec) error {
+	allowed := make(map[string]struct{}, len(p.Credentials))
+	for _, name := range p.Credentials {
+		allowed[name] = struct{}{}
+	}
+	requested := make(map[string]struct{}, len(job.Credentials))
+	for _, name := range job.Credentials {
+		if _, ok := allowed[name]; !ok {
+			return fmt.Errorf("credential %q is not allowed by the runner policy", name)
+		}
+		requested[name] = struct{}{}
+	}
+	for _, env := range job.Task.Env {
+		if !env.Secret {
+			continue
+		}
+		_, policyOK := allowed[env.Credential]
+		_, jobOK := requested[env.Credential]
+		if env.Credential == "" || !policyOK || !jobOK {
+			return fmt.Errorf("credential value for env %q has no allowed credential", env.Name)
 		}
 	}
 	return nil

@@ -129,10 +129,6 @@ func (e *Executor) Execute(ctx context.Context, job *api.JobSpec) api.Result {
 	if err != nil {
 		return api.Result{Phase: api.PhaseError, Message: err.Error()}
 	}
-	policyEnv, err := e.policy.loadEnvFiles()
-	if err != nil {
-		return api.Result{Phase: api.PhaseError, Message: err.Error()}
-	}
 	if err := e.verifyImage(ctx, job); err != nil {
 		return api.Result{Phase: api.PhaseError, Message: err.Error()}
 	}
@@ -198,7 +194,7 @@ func (e *Executor) Execute(ctx context.Context, job *api.JobSpec) api.Result {
 		Image:       job.Task.Image,
 		Command:     job.Task.Command,
 		Args:        job.Task.Args,
-		Env:         envList(job, policyEnv),
+		Env:         envList(job),
 		NetworkID:   networkID,
 		VolumeName:  volumeName,
 		ExtraBinds:  extraBinds,
@@ -239,7 +235,7 @@ func (e *Executor) Execute(ctx context.Context, job *api.JobSpec) api.Result {
 	// Stream the container log to argo-server while the job runs (live logs
 	// in the UI); the pump finishes when the container exits and the stream
 	// ends, and is drained before the result is returned.
-	logDone := e.streamLogs(ctx, job, containerID, secretValues(job, policyEnv))
+	logDone := e.streamLogs(ctx, job, containerID, secretValues(job))
 
 	exitCode, err := e.docker.WaitContainer(ctx, containerID)
 	if err != nil {
@@ -277,9 +273,9 @@ func (e *Executor) Execute(ctx context.Context, job *api.JobSpec) api.Result {
 // streamLogs pumps the container log to argo-server in ordered chunks. It is
 // best effort: log upload failures never fail the job (the runner reports
 // what it has and the server assembles the artifact from what arrived).
-// Secret values the runner injected are redacted from the stream before it
-// leaves the host. The returned channel closes when the pump has fully
-// drained the stream.
+// Credential values (the Secret env vars the broker resolved) and the
+// identity token are redacted from the stream before it leaves the host. The
+// returned channel closes when the pump has fully drained the stream.
 func (e *Executor) streamLogs(ctx context.Context, job *api.JobSpec, containerID string, secrets []string) chan struct{} {
 	done := make(chan struct{})
 	if e.transfers == nil {
@@ -356,24 +352,22 @@ func (e *Executor) sendLogChunk(ctx context.Context, job *api.JobSpec, offset in
 // redacted is what a secret value is replaced with in the job log.
 const redacted = "[REDACTED]"
 
-// secretValues returns the values the job container received from Secrets,
-// operator policy envFiles, and the per-job identity token, which must not
-// reach the server logs. A job can still leak a value indirectly (split across
-// a chunk boundary, or transformed), so this is best effort.
-func secretValues(job *api.JobSpec, policyEnv []envEntry) []string {
+// secretValues returns the values the job container received from Secret env
+// vars (credential entries the broker resolved) and the per-job identity
+// token, which must not reach the server logs. A job can still leak a value
+// indirectly (split across a chunk boundary, or transformed), so this is best
+// effort.
+func secretValues(job *api.JobSpec) []string {
 	var values []string
 	for _, env := range job.Task.Env {
 		if !env.Secret || env.Value == "" {
 			continue
 		}
 		values = append(values, env.Value)
-	}
-	for _, env := range policyEnv {
-		if env.Value == "" {
-			continue
-		}
-		values = append(values, env.Value)
 		if strings.Contains(env.Value, "\n") {
+			// A multi-line credential (a key file, a kubeconfig) is more often
+			// logged one line at a time than whole: redact each substantial
+			// line as well.
 			for line := range strings.SplitSeq(env.Value, "\n") {
 				line = strings.TrimSpace(line)
 				if len(line) >= 8 {
@@ -662,23 +656,32 @@ func (c *countingWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-func envList(job *api.JobSpec, policyEnv []envEntry) []string {
-	policyKeys := make(map[string]struct{}, len(policyEnv))
-	for _, e := range policyEnv {
-		policyKeys[e.Name] = struct{}{}
+// envList builds the job container's environment. A credential value (a
+// Secret env var the broker resolved) wins over a job-supplied variable of
+// the same name: a workflow cannot shadow, replace or probe a credential by
+// declaring its own variable. Credential values are appended after the job's
+// own variables so that they are also last from Docker's point of view.
+func envList(job *api.JobSpec) []string {
+	secretNames := make(map[string]struct{}, len(job.Task.Env))
+	for _, e := range job.Task.Env {
+		if e.Secret {
+			secretNames[e.Name] = struct{}{}
+		}
 	}
-	env := make([]string, 0, len(job.Task.Env)+len(policyEnv)+1)
+	env := make([]string, 0, len(job.Task.Env)+1)
 	for _, e := range job.Task.Env {
 		if e.SecretKeyRef != nil {
 			continue // rejected server-side; never delivered
 		}
-		if _, overridden := policyKeys[e.Name]; overridden {
-			continue // operator policy envFiles take precedence over job-supplied values
+		if _, shadowed := secretNames[e.Name]; shadowed {
+			continue // the credential value takes precedence
 		}
 		env = append(env, e.Name+"="+e.Value)
 	}
-	for _, e := range policyEnv {
-		env = append(env, e.Name+"="+e.Value)
+	for _, e := range job.Task.Env {
+		if e.Secret {
+			env = append(env, e.Name+"="+e.Value)
+		}
 	}
 	// Workload identity: the short-lived per-job OIDC token, when the
 	// server mints one. Job containers exchange it for cloud credentials

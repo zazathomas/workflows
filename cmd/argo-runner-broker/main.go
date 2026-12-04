@@ -349,7 +349,7 @@ type credentialPut struct {
 // --from-env FILE; its name defaults to the file's basename without the
 // extension and is validated like any other name.
 func parseCredentialPut(sub string, positional []string, flags map[string][]string) (*credentialPut, error) {
-	envFiles := flags["from-env"]
+	fromEnv := flags["from-env"]
 	var name string
 	switch {
 	case sub == "set":
@@ -362,7 +362,7 @@ func parseCredentialPut(sub string, positional []string, flags map[string][]stri
 	case len(flags["name"]) > 1:
 		return nil, errors.New("import accepts a single --name")
 	default:
-		envFiles = append([]string{positional[0]}, envFiles...)
+		fromEnv = append([]string{positional[0]}, fromEnv...)
 		if len(flags["name"]) == 1 {
 			name = flags["name"][0]
 		} else {
@@ -372,10 +372,10 @@ func parseCredentialPut(sub string, positional []string, flags map[string][]stri
 	if err := validateCredentialName(name); err != nil {
 		return nil, err
 	}
-	if len(envFiles) == 0 && len(flags["entry"]) == 0 {
+	if len(fromEnv) == 0 && len(flags["entry"]) == 0 {
 		return nil, errors.New(sub + " requires --from-env FILE or --entry KEY=VALUE")
 	}
-	entries, err := credentialEntries(envFiles, flags["entry"])
+	entries, err := credentialEntries(fromEnv, flags["entry"])
 	if err != nil {
 		return nil, err
 	}
@@ -387,9 +387,10 @@ func parseCredentialPut(sub string, positional []string, flags map[string][]stri
 
 // credentialEntries merges the .env files (in order) with the --entry values
 // into the entries of one credential. A variable defined again replaces the
-// earlier value and keeps its position, which is how the runner's former
-// policy envFiles treated repeated keys.
-func credentialEntries(envFiles, entries []string) ([]api.EnvVar, error) {
+// earlier value and keeps its position. (.env files are also the input of
+// `credential import`, the migration path for the runner's removed policy
+// field.)
+func credentialEntries(fromEnv, entries []string) ([]api.EnvVar, error) {
 	var order []string
 	values := map[string]string{}
 	define := func(name, value string) {
@@ -398,7 +399,7 @@ func credentialEntries(envFiles, entries []string) ([]api.EnvVar, error) {
 		}
 		values[name] = value
 	}
-	for _, file := range envFiles {
+	for _, file := range fromEnv {
 		f, err := os.Open(file)
 		if err != nil {
 			return nil, errors.New("could not read --from-env file " + file)

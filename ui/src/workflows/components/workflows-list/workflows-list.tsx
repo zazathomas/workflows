@@ -454,8 +454,7 @@ export function WorkflowsList({match, location, history}: RouteComponentProps<an
                         }))
                     ]
                 }
-            }}
-        >
+            }}>
             <PageHero title='Runs' subtitle='Live executions, phase filters, and step-level status across your Kubernetes workflow runners.' pills={heroPills}>
                 <WorkflowsSummaryContainer
                     workflows={workflows}
@@ -484,8 +483,7 @@ export function WorkflowsList({match, location, history}: RouteComponentProps<an
                             onClick={() => {
                                 setSynchronization(current => (current === 'waiting' ? '' : 'waiting'));
                                 resetFilteredList();
-                            }}
-                        >
+                            }}>
                             <i className='fa fa-hourglass-half' aria-hidden='true' /> Queued only
                         </button>
                     </div>
@@ -584,8 +582,7 @@ export function WorkflowsList({match, location, history}: RouteComponentProps<an
                                             const [column, direction] = event.target.value.split(':');
                                             setSortColumn(column as SortColumn);
                                             setSortDirection(direction as SortDirection);
-                                        }}
-                                    >
+                                        }}>
                                         <option value='started:descending'>Started: newest first</option>
                                         <option value='started:ascending'>Started: oldest first</option>
                                         <option value='finished:descending'>Finished: newest first</option>

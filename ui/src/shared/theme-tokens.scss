@@ -96,8 +96,12 @@
     --terminal-surface: #0d1117;
     --terminal-border: #30363d;
 
-    // Elevation
-    --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 6px 18px rgba(15, 23, 42, 0.06);
+    // Elevation. Cards, panels and list surfaces are flat: they are separated
+    // by a 1px `--border`, never by a shadow. `--shadow-card` stays declared so
+    // existing `box-shadow: var(--shadow-card)` rules resolve to nothing; the
+    // two real shadows belong to things that float: menus and popups
+    // (`--shadow-raised`), drawers and modals (`--shadow-overlay`).
+    --shadow-card: none;
     --shadow-raised: 0 8px 20px rgba(15, 23, 42, 0.16);
     --shadow-overlay: 0 18px 44px rgba(15, 23, 42, 0.24);
 
@@ -160,7 +164,7 @@ body.modern-theme-dark,
     --terminal-surface: #0b1120;
     --terminal-border: #30363d;
 
-    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.24), 0 8px 24px rgba(0, 0, 0, 0.22);
+    --shadow-card: none;
     --shadow-raised: 0 8px 20px rgba(0, 0, 0, 0.32);
     --shadow-overlay: 0 18px 48px rgba(0, 0, 0, 0.5);
 
@@ -187,10 +191,11 @@ body.modern-theme-dark {
     --radius-xl: 16px;
     --radius-pill: 999px;
 
-    // Type scale: seven steps, nothing else. Sizes are `rem` so the operating
+    // Type scale: eight steps, nothing else. Sizes are `rem` so the operating
     // system text scale (opted into with `<meta name="text-scale">`) and the
     // browser's base font size reach them. `:root` font-size is deliberately
-    // never set: the browser owns the root size.
+    // never set: the browser owns the root size. `--text-3xl` is reserved for
+    // the page title in a `PageHero`.
     --text-2xs: 0.6875rem;
     --text-xs: 0.75rem;
     --text-sm: 0.8125rem;
@@ -198,6 +203,7 @@ body.modern-theme-dark {
     --text-lg: 1rem;
     --text-xl: 1.25rem;
     --text-2xl: 1.625rem;
+    --text-3xl: 1.875rem;
     --font-body: 'Heebo', 'Helvetica Neue', Arial, sans-serif;
     --font-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
 
@@ -214,6 +220,41 @@ body.modern-theme-dark {
     --duration-fast: 120ms;
     --duration-base: 180ms;
     --ease: cubic-bezier(0.2, 0.6, 0.3, 1);
+
+    // Chrome. The height of the fixed top bar. The bar itself, the space it
+    // reserves above the page content and the two-bar toolbar layout all read
+    // it, so they cannot drift apart.
+    --top-bar-height: 52px;
+}
+
+// The top bar is 52px tall (argo-ui's default is 50px). These rules are kept
+// unscoped and at argo-ui's own specificity on purpose: they win over its
+// defaults by source order, and a page that lays its bar out differently (the
+// run details page collapses the toolbar row) still overrides them.
+.page {
+    padding-top: var(--top-bar-height);
+}
+
+.page__top-bar {
+    height: var(--top-bar-height);
+}
+
+.page__content-wrapper {
+    min-height: calc(100vh - var(--top-bar-height));
+    min-height: calc(100dvh - var(--top-bar-height));
+}
+
+.page--has-toolbar {
+    padding-top: calc(2 * var(--top-bar-height));
+
+    .page__top-bar {
+        height: calc(2 * var(--top-bar-height));
+    }
+
+    .page__content-wrapper {
+        min-height: calc(100vh - 2 * var(--top-bar-height));
+        min-height: calc(100dvh - 2 * var(--top-bar-height));
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -271,12 +312,12 @@ body {
     }
 
     // Cards ----------------------------------------------------------------
+    // Flat: a 1px border is the whole elevation.
     .white-box {
         padding: var(--space-5);
         border: 1px solid var(--border);
         border-radius: var(--radius-lg);
         background: var(--surface);
-        box-shadow: var(--shadow-card);
         color: var(--text-secondary);
         font-size: var(--text-sm);
 
@@ -317,59 +358,104 @@ body {
     }
 
     // Lists ----------------------------------------------------------------
+    // One bordered surface with divided rows, not a floating card per row. The
+    // sunken head carries the column labels; each row is separated from the next
+    // by a hairline and tints on hover.
     .argo-table-list {
-        background: transparent;
-    }
-
-    .argo-table-list__head {
-        margin: 0 0 var(--space-2);
-        padding: 0 var(--space-3);
-        background: transparent;
-        color: var(--text-secondary);
-        font-size: var(--text-2xs);
-        font-weight: 600;
-        letter-spacing: 0.04em;
-    }
-
-    .argo-table-list__row {
-        margin: 0 0 var(--space-2);
-        padding: var(--space-2) var(--space-3);
+        overflow: hidden;
         border: 1px solid var(--border);
         border-radius: var(--radius-lg);
         background: var(--surface);
+    }
+
+    .argo-table-list__head {
+        margin: 0;
+        padding: 11px 14px;
+        border-bottom: 1px solid var(--border);
+        background: var(--surface-sunken);
+        color: var(--text-secondary);
+        font-size: var(--text-2xs);
+        font-weight: 700;
+        letter-spacing: 0.07em;
+        text-transform: uppercase;
+    }
+
+    .argo-table-list__row {
+        margin: 0;
+        padding: 11px 14px;
+        border: 0;
+        border-bottom: 1px solid var(--border);
+        border-radius: 0;
+        background: transparent;
         box-shadow: none;
         color: var(--text-primary);
         font-size: var(--text-sm);
         line-height: 1.5;
-        transition:
-            background-color var(--duration-fast) var(--ease),
-            border-color var(--duration-fast) var(--ease);
+        transition: background-color var(--duration-fast) var(--ease);
 
         .title-text {
             color: var(--text-strong);
         }
 
         &:hover {
-            border-color: var(--border-strong);
+            background: var(--surface-hover);
         }
 
         &.selected {
-            border-color: var(--accent-soft-text);
             background: var(--surface-selected);
         }
+    }
+
+    // The last row's divider would sit directly on top of the container's own
+    // border. Lists that wrap each row (expandable rows, the runs list) put the
+    // row inside a group, so the last group's last row counts too.
+    .argo-table-list > .argo-table-list__row:last-child,
+    .argo-table-list > :last-child .argo-table-list__row:last-child {
+        border-bottom: 0;
     }
 
     .argo-table-list--clickable .argo-table-list__row:hover {
         box-shadow: none;
     }
 
+    // Micro-labels ---------------------------------------------------------
+    // An eyebrow names a surface's purpose ("Filters", "Proposal") in the
+    // accent; a section title is the heading directly under it. Table heads and
+    // navigation group labels use the same uppercase micro-label treatment in
+    // `--text-secondary`.
+    .ui-eyebrow {
+        margin: 0 0 2px;
+        color: var(--accent);
+        font-size: var(--text-2xs);
+        font-weight: 700;
+        letter-spacing: 0.09em;
+        text-transform: uppercase;
+    }
+
+    .ui-section-title {
+        margin: 0;
+        color: var(--text-strong);
+        font-size: var(--text-lg);
+        font-weight: 600;
+        letter-spacing: -0.02em;
+    }
+
     // Buttons --------------------------------------------------------------
+    // An 8px radius and a 32px rhythm. The flex centring keeps the label in the
+    // middle of the reserved height; with `inline-block` the text would sit at
+    // the top padding once `min-height` is taller than the line box.
     .argo-button {
-        padding: 7px 16px;
-        border-radius: var(--radius-pill);
+        display: inline-flex;
+        min-height: 32px;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        padding: 6px 12px;
+        border-radius: var(--radius-md);
         color: var(--accent);
         font-size: var(--text-sm);
         font-weight: 600;
+        line-height: 1.35;
         letter-spacing: 0;
         text-transform: none;
         transition:
@@ -389,6 +475,13 @@ body {
         &[disabled] {
             color: var(--text-muted);
         }
+    }
+
+    // Compact companion to the primary buttons ("More filters", "Export CSV").
+    .argo-button--sm {
+        min-height: 28px;
+        padding: 4px 10px;
+        font-size: var(--text-xs);
     }
 
     .argo-button--base:not(.disabled):not([disabled]) {
@@ -422,9 +515,12 @@ body {
         color: var(--text-muted);
     }
 
+    // Outline: a 1px `--border-control` ring on the surface fill, so the control
+    // is identifiable against the card it sits on (WCAG 1.4.11).
     .argo-button--base-o {
         color: var(--accent);
-        box-shadow: inset 0 0 0 1px var(--border-strong);
+        background-color: var(--surface);
+        box-shadow: inset 0 0 0 1px var(--border-control);
 
         &:not(.disabled):not([disabled]) {
             &:hover,
@@ -439,6 +535,7 @@ body {
     .argo-button--base-o.disabled,
     .argo-button--base-o[disabled] {
         color: var(--text-muted);
+        background-color: var(--surface);
         box-shadow: inset 0 0 0 1px var(--border);
     }
 
@@ -611,11 +708,16 @@ body {
     }
 
     .top-bar {
+        min-height: var(--top-bar-height);
+        line-height: var(--top-bar-height);
         border-bottom: 1px solid var(--border);
         background: color-mix(in srgb, var(--surface) 92%, transparent);
-        box-shadow: 0 1px 0 var(--border);
         color: var(--text-primary);
         backdrop-filter: blur(12px);
+    }
+
+    .top-bar__breadcrumbs {
+        height: var(--top-bar-height);
     }
 
     .top-bar__breadcrumbs,
@@ -667,31 +769,54 @@ body {
 // back to the browser everywhere else.
 // ---------------------------------------------------------------------------
 @media (forced-colors: active) {
-    .argo-table-list__row,
+    .argo-table-list,
     .white-box,
-    .page-hero,
     .page-hero__pill,
+    .phase-chip,
     .wf-summary-container__metric,
     .popup-container,
     .argo-dropdown__content,
     .modal-dialog,
     .saved-views__chip,
-    .modern-layout__nav-item--active,
+    .modern-layout__item.active,
     .workflows-list__approvals-strip {
         border: 1px solid CanvasText !important;
+    }
+
+    // Divided rows keep their hairline in the system colour. The last one is
+    // left alone: its divider would double up with the container's border.
+    .argo-table-list__row:not(:last-child) {
+        border-bottom: 1px solid CanvasText !important;
+    }
+
+    // With the tint gone, an inset outline marks the hovered and selected rows.
+    .argo-table-list--clickable .argo-table-list__row:hover {
+        outline: 1px solid CanvasText;
+        outline-offset: -1px;
+    }
+
+    // Status is carried by a tinted pair everywhere else; in forced colors the
+    // pair collapses to one colour, so let the outline carry the state
+    // alongside the phase word the row already renders.
+    .argo-table-list__row.selected,
+    .saved-views__chip.active {
+        outline: 2px solid Highlight;
+        outline-offset: -2px;
+    }
+
+    // The progress meter's tinted track and fill both collapse to the canvas,
+    // so the bar is redrawn with a system outline and a solid fill.
+    .progress-line__track {
+        border: 1px solid CanvasText;
+    }
+
+    .progress-line__fill {
+        background: CanvasText;
     }
 
     :is(.argo-button, .argo-field, input, select, textarea, button, a) {
         forced-color-adjust: auto;
         border: 1px solid ButtonText;
-    }
-
-    // Status is carried by a tinted pair everywhere else; in forced colors the
-    // pair collapses to one colour, so keep the text and let the border carry
-    // the state alongside the phase word it already renders.
-    .argo-table-list__row.selected,
-    .saved-views__chip.active {
-        border-width: 2px;
     }
 
     .modern-layout__nav .fa,

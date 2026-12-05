@@ -1,0 +1,48 @@
+// PhaseChip: a phase as a tinted pill. The status pair (`--status-*-soft`
+// background, `--status-*-text` label and dot) comes from
+// `shared/theme-tokens.scss`; this file holds shape only.
+
+.phase-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: var(--radius-pill);
+    background: var(--status-neutral-soft);
+    color: var(--status-neutral-text);
+    font-size: var(--text-2xs);
+    font-weight: 600;
+    line-height: 1.6;
+    white-space: nowrap;
+
+    &__dot {
+        width: 7px;
+        height: 7px;
+        flex: 0 0 7px;
+        border-radius: 50%;
+        background: currentColor;
+    }
+
+    &--running {
+        background: var(--status-running-soft);
+        color: var(--status-running-text);
+    }
+
+    &--pending {
+        background: var(--status-pending-soft);
+        color: var(--status-pending-text);
+    }
+
+    &--succeeded {
+        background: var(--status-succeeded-soft);
+        color: var(--status-succeeded-text);
+    }
+
+    &--failed {
+        background: var(--status-failed-soft);
+        color: var(--status-failed-text);
+    }
+}
+
+// In forced colors the tinted fill disappears; the token layer's
+// `forced-colors` block redraws the pill with a system outline.

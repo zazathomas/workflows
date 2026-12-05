@@ -1,13 +1,16 @@
-// PageHero: Curio-feel teal header band with container-query adaptive layout.
-// All colours, radii, type sizes and spacing come from `shared/theme-tokens.scss`.
+// PageHero: the Curio hero band that opens the primary console pages. A soft
+// accent wash fades into the canvas behind a large page title, a one-line lead,
+// metadata pills and optional actions. All colours, radii, type sizes and
+// spacing come from `shared/theme-tokens.scss`.
 
 .page-hero {
     container-type: inline-size;
-    border-bottom: 1px solid var(--border);
-    background: linear-gradient(180deg, var(--hero-wash) 0%, var(--canvas) 100%);
+    // The wash fades out towards the bottom edge and the band has no border of
+    // its own, so it reads as the top of the page rather than as a card.
+    background: linear-gradient(180deg, color-mix(in srgb, var(--accent-soft) 55%, transparent) 0%, transparent 100%);
 
     &__inner {
-        padding: var(--space-5) var(--space-5) var(--space-5);
+        padding: var(--space-5);
     }
 
     &__pills {
@@ -26,8 +29,8 @@
         border-radius: var(--radius-pill);
         background: var(--surface);
         color: var(--text-secondary);
-        font-size: var(--text-xs);
-        font-weight: 500;
+        font-size: var(--text-2xs);
+        font-weight: 600;
         line-height: 1.5;
 
         &--mono {
@@ -38,35 +41,30 @@
             border-color: var(--accent);
             background: var(--accent-soft);
             color: var(--accent-soft-text);
-            font-weight: 600;
         }
 
         &--running {
             border-color: var(--status-running-mark);
             background: var(--status-running-soft);
             color: var(--status-running-text);
-            font-weight: 600;
         }
 
         &--succeeded {
             border-color: var(--status-succeeded-mark);
             background: var(--status-succeeded-soft);
             color: var(--status-succeeded-text);
-            font-weight: 600;
         }
 
         &--failed {
             border-color: var(--status-failed-mark);
             background: var(--status-failed-soft);
             color: var(--status-failed-text);
-            font-weight: 600;
         }
 
         &--pending {
             border-color: var(--status-pending-mark);
             background: var(--status-pending-soft);
             color: var(--status-pending-text);
-            font-weight: 600;
         }
     }
 
@@ -86,18 +84,18 @@
     &__title {
         margin: 0;
         color: var(--text-strong);
-        font-size: var(--text-2xl);
+        font-size: var(--text-3xl);
         font-weight: 700;
-        letter-spacing: -0.02em;
-        line-height: 1.2;
+        letter-spacing: -0.025em;
+        line-height: 1.15;
     }
 
     &__subtitle {
         max-width: 46rem;
-        margin: var(--space-1) 0 0;
+        margin: var(--space-2) 0 0;
         color: var(--text-secondary);
         font-size: var(--text-md);
-        line-height: 1.55;
+        line-height: 1.6;
     }
 
     &__actions {
@@ -112,12 +110,13 @@
     }
 }
 
+// A narrow container (a side panel, a phone) steps the title down one size.
 @container (max-width: 640px) {
     .page-hero__inner {
         padding: var(--space-4);
     }
 
     .page-hero__title {
-        font-size: var(--text-xl);
+        font-size: var(--text-2xl);
     }
 }

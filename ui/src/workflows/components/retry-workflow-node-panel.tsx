@@ -6,8 +6,8 @@ import {getValueFromParameter, ParametersInput} from '../../shared/components/pa
 import {Tooltip} from '../../shared/components/tooltip';
 import {Context} from '../../shared/context';
 import {Parameter, RetryOpts, Workflow} from '../../shared/models';
-import {showReplaceWarning} from '../../shared/replace-warning';
 import {services} from '../../shared/services';
+import {showReplaceWarning} from './submit-workflow-panel';
 
 interface Props {
     nodeId: string;

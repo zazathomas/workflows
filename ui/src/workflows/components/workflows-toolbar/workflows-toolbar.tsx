@@ -4,10 +4,10 @@ import {useContext, useMemo} from 'react';
 
 import {Context} from '../../../shared/context';
 import {isArchivedWorkflow, isWorkflowInCluster, Workflow} from '../../../shared/models';
-import {showReplaceWarning} from '../../../shared/replace-warning';
 import {services} from '../../../shared/services';
 import * as Actions from '../../../shared/workflow-operations-map';
 import {WorkflowOperation, WorkflowOperationAction, WorkflowOperationName} from '../../../shared/workflow-operations-map';
+import {showReplaceWarning} from '../submit-workflow-panel';
 
 import './workflows-toolbar.scss';
 

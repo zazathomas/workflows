@@ -11,10 +11,9 @@ import {Context} from '../../shared/context';
 import {exampleWorkflow} from '../../shared/examples';
 import {ClusterWorkflowTemplate, Workflow, WorkflowTemplate} from '../../shared/models';
 import * as nsUtils from '../../shared/namespaces';
-import {showReplaceWarning} from '../../shared/replace-warning';
 import {services} from '../../shared/services';
 import {useEditableObject} from '../../shared/use-editable-object';
-import {SubmitWorkflowPanel} from './submit-workflow-panel';
+import {showReplaceWarning, SubmitWorkflowPanel} from './submit-workflow-panel';
 import {WorkflowEditor} from './workflow-editor';
 
 import './workflow-creator.scss';

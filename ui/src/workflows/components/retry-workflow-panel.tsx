@@ -6,8 +6,8 @@ import {ErrorNotice} from '../../shared/components/error-notice';
 import {getValueFromParameter, ParametersInput} from '../../shared/components/parameters-input';
 import {Context} from '../../shared/context';
 import {Parameter, RetryOpts, Workflow} from '../../shared/models';
-import {showReplaceWarning} from '../../shared/replace-warning';
 import {services} from '../../shared/services';
+import {showReplaceWarning} from './submit-workflow-panel';
 
 interface Props {
     workflow: Workflow;

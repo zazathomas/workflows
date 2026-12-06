@@ -265,43 +265,54 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
 
                 {!forbidden && fleet && fleet.configured && pools.length > 0 && (
                     <>
-                        <div className='runner-fleet__pools' aria-label='Pool health summary'>
-                            {filteredPools.map(p => (
-                                <section key={`${p.namespace}/${p.pool}`} className='runner-fleet__pool-card'>
-                                    <div className='runner-fleet__pool-header'>
-                                        <div>
-                                            <div className='runner-fleet__pool-eyebrow'>{p.namespace}</div>
-                                            <div className='runner-fleet__pool-name'>{p.pool}</div>
-                                        </div>
-                                        <span className={`runner-fleet__status runner-fleet__status--${p.health.status}`}>{capitalize(p.health.status)}</span>
-                                    </div>
-                                    {p.error && <div className='runner-fleet__pool-error'>{p.error}</div>}
-                                    <div className='runner-fleet__metrics'>
-                                        <div className='runner-fleet__metric'>
-                                            <div className='runner-fleet__metric-label'>Workers</div>
-                                            <div className='runner-fleet__metric-value'>
-                                                {p.health.onlineWorkers} / {p.health.enrolledWorkers}
+                        <section className='runner-fleet__section' aria-label='Pool health summary'>
+                            <div className='runner-fleet__section-header'>
+                                <div>
+                                    <p className='ui-eyebrow'>Health</p>
+                                    <h3 className='ui-section-title'>Pools</h3>
+                                </div>
+                                <span className='runner-fleet__section-count'>
+                                    {filteredPools.length} {filteredPools.length === 1 ? 'pool' : 'pools'}
+                                </span>
+                            </div>
+                            <div className='runner-fleet__pools'>
+                                {filteredPools.map(p => (
+                                    <section key={`${p.namespace}/${p.pool}`} className='runner-fleet__pool-card'>
+                                        <div className='runner-fleet__pool-header'>
+                                            <div>
+                                                <p className='ui-eyebrow'>{p.namespace}</p>
+                                                <h4 className='ui-section-title'>{p.pool}</h4>
                                             </div>
-                                            <div className='runner-fleet__metric-sub'>
-                                                {p.health.drainingWorkers} draining · {p.health.revokedWorkers} revoked
+                                            <span className={`runner-fleet__status runner-fleet__status--${p.health.status}`}>{capitalize(p.health.status)}</span>
+                                        </div>
+                                        {p.error && <div className='runner-fleet__pool-error'>{p.error}</div>}
+                                        <div className='runner-fleet__metrics'>
+                                            <div className='runner-fleet__metric'>
+                                                <div className='runner-fleet__metric-label'>Workers</div>
+                                                <div className='runner-fleet__metric-value'>
+                                                    {p.health.onlineWorkers} / {p.health.enrolledWorkers}
+                                                </div>
+                                                <div className='runner-fleet__metric-sub'>
+                                                    {p.health.drainingWorkers} draining · {p.health.revokedWorkers} revoked
+                                                </div>
+                                            </div>
+                                            <div className='runner-fleet__metric'>
+                                                <div className='runner-fleet__metric-label'>Active jobs</div>
+                                                <div className='runner-fleet__metric-value'>
+                                                    {p.health.activeJobs} / {p.health.concurrency || p.concurrency}
+                                                </div>
+                                                <div className='runner-fleet__metric-sub'>pool concurrency</div>
+                                            </div>
+                                            <div className='runner-fleet__metric'>
+                                                <div className='runner-fleet__metric-label'>Queued</div>
+                                                <div className='runner-fleet__metric-value'>{p.health.queuedJobs}</div>
+                                                <div className='runner-fleet__metric-sub'>waiting for worker</div>
                                             </div>
                                         </div>
-                                        <div className='runner-fleet__metric'>
-                                            <div className='runner-fleet__metric-label'>Active jobs</div>
-                                            <div className='runner-fleet__metric-value'>
-                                                {p.health.activeJobs} / {p.health.concurrency || p.concurrency}
-                                            </div>
-                                            <div className='runner-fleet__metric-sub'>pool concurrency</div>
-                                        </div>
-                                        <div className='runner-fleet__metric'>
-                                            <div className='runner-fleet__metric-label'>Queued</div>
-                                            <div className='runner-fleet__metric-value'>{p.health.queuedJobs}</div>
-                                            <div className='runner-fleet__metric-sub'>waiting for worker</div>
-                                        </div>
-                                    </div>
-                                </section>
-                            ))}
-                        </div>
+                                    </section>
+                                ))}
+                            </div>
+                        </section>
 
                         <div className='runner-fleet__controls' aria-label='Runner fleet filters'>
                             <input
@@ -340,7 +351,7 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                             <label className='runner-fleet__toggle'>
                                 <input type='checkbox' checked={autoRefresh} onChange={e => setAutoRefresh(e.target.checked)} /> Auto-refresh (10s)
                             </label>
-                            <button type='button' className='argo-button argo-button--base-o' onClick={() => loadFleet()}>
+                            <button type='button' className='argo-button argo-button--base-o argo-button--sm' onClick={() => loadFleet()}>
                                 <i className='fa fa-sync' aria-hidden='true' /> Refresh
                             </button>
                         </div>
@@ -348,7 +359,10 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                         <div className='credential-panel-layout'>
                             <section className='runner-fleet__section'>
                                 <div className='runner-fleet__section-header'>
-                                    <h3 className='runner-fleet__section-title'>Enrolled workers</h3>
+                                    <div>
+                                        <p className='ui-eyebrow'>Fleet</p>
+                                        <h3 className='ui-section-title'>Enrolled workers</h3>
+                                    </div>
                                     <span className='runner-fleet__section-count'>{workerRows.length} shown</span>
                                 </div>
                                 <div className='runner-fleet__table-wrap'>
@@ -422,14 +436,14 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                                                                     <div className='runner-fleet__actions'>
                                                                         <button
                                                                             type='button'
-                                                                            className='argo-button argo-button--base-o'
+                                                                            className='argo-button argo-button--base-o argo-button--sm'
                                                                             disabled={isBusy}
                                                                             onClick={() => handleDrainToggle(row)}>
                                                                             {worker.draining ? 'Resume' : 'Drain'}
                                                                         </button>
                                                                         <button
                                                                             type='button'
-                                                                            className='argo-button argo-button--base-o'
+                                                                            className='argo-button argo-button--base-o argo-button--sm'
                                                                             disabled={isBusy}
                                                                             onClick={() => handleRevoke(row)}>
                                                                             Revoke
@@ -457,7 +471,10 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
 
                         <section className='runner-fleet__section'>
                             <div className='runner-fleet__section-header'>
-                                <h3 className='runner-fleet__section-title'>Active and queued jobs</h3>
+                                <div>
+                                    <p className='ui-eyebrow'>Jobs</p>
+                                    <h3 className='ui-section-title'>Active and queued jobs</h3>
+                                </div>
                                 <span className='runner-fleet__section-count'>{jobRows.length} total</span>
                             </div>
                             <div className='runner-fleet__table-wrap'>

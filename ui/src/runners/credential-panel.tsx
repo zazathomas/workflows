@@ -275,10 +275,10 @@ export function CredentialPanel({namespace, pool}: Props) {
         <section className='credential-panel' aria-label={`Credentials for ${poolLabel}`}>
             <div className='credential-panel__header'>
                 <div>
-                    <div className='credential-panel__eyebrow'>{poolLabel}</div>
-                    <h3 className='runner-fleet__section-title'>Credentials</h3>
+                    <p className='ui-eyebrow'>{poolLabel}</p>
+                    <h3 className='ui-section-title'>Credentials</h3>
                 </div>
-                <button type='button' className='argo-button argo-button--base-o' disabled={loading} aria-busy={loading} onClick={() => load()}>
+                <button type='button' className='argo-button argo-button--base-o argo-button--sm' disabled={loading} aria-busy={loading} onClick={() => load()}>
                     <i className='fa fa-sync' aria-hidden='true' /> Refresh credentials
                 </button>
             </div>
@@ -339,7 +339,7 @@ export function CredentialPanel({namespace, pool}: Props) {
                                         <td>
                                             <button
                                                 type='button'
-                                                className='argo-button argo-button--base-o'
+                                                className='argo-button argo-button--base-o argo-button--sm'
                                                 disabled={deleting !== null}
                                                 aria-busy={deleting === credential.name}
                                                 onClick={() => handleDelete(credential)}>

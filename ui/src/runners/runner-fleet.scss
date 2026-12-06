@@ -1,3 +1,9 @@
+// Runner Fleet. Flat bordered surfaces: pool cards, the filter bar and the
+// native tables are separated from the canvas by a 1px border, never a
+// shadow. A table follows the Curio divided-row list: a sunken uppercase
+// head, hairline row dividers and a hover tint. Colours, radii and type sizes
+// are tokens from `shared/theme-tokens.scss`.
+
 .runner-fleet {
   display: flex;
   flex-direction: column;
@@ -12,7 +18,6 @@
     background-color: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
-    box-shadow: var(--shadow-card);
   }
 
   &__search {
@@ -48,29 +53,17 @@
     background-color: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
-    box-shadow: var(--shadow-card);
   }
 
   &__pool-header {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     justify-content: space-between;
     gap: var(--space-3);
   }
 
-  &__pool-eyebrow {
-    font-size: var(--text-2xs);
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--text-muted);
-  }
-
-  &__pool-name {
-    font-size: var(--text-lg);
-    font-weight: 600;
-    color: var(--text-strong);
-  }
-
+  // Summary tiles inside a pool card: the same uppercase micro-label over a
+  // bold value as the hero stat tiles, on a sunken inset.
   &__metrics {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -86,16 +79,18 @@
 
   &__metric-label {
     font-size: var(--text-2xs);
+    font-weight: 700;
+    letter-spacing: 0.07em;
     text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--text-muted);
+    color: var(--text-secondary);
   }
 
   &__metric-value {
+    margin-top: 2px;
     font-size: var(--text-lg);
     font-weight: 600;
+    font-variant-numeric: tabular-nums;
     color: var(--text-strong);
-    margin-top: 2px;
   }
 
   &__metric-sub {
@@ -117,18 +112,13 @@
     gap: var(--space-3);
   }
 
+  // The eyebrow and the title stack on the left; the count sits on the right,
+  // on the title's line.
   &__section-header {
     display: flex;
-    align-items: baseline;
+    align-items: flex-end;
     justify-content: space-between;
     gap: var(--space-3);
-  }
-
-  &__section-title {
-    margin: 0;
-    font-size: var(--text-md);
-    font-weight: 600;
-    color: var(--text-strong);
   }
 
   &__section-count {
@@ -136,12 +126,13 @@
     color: var(--text-muted);
   }
 
+  // `overflow-x: auto` clips the sunken head to the rounded corners and
+  // still lets a wide table scroll when its container is narrow.
   &__table-wrap {
     overflow-x: auto;
     background-color: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
-    box-shadow: var(--shadow-card);
   }
 
   &__table {
@@ -150,15 +141,15 @@
     font-size: var(--text-sm);
 
     th {
-      text-align: left;
       padding: var(--space-3) var(--space-4);
-      font-size: var(--text-2xs);
-      font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 0.06em;
-      color: var(--text-secondary);
-      background-color: var(--surface-sunken);
       border-bottom: 1px solid var(--border);
+      background-color: var(--surface-sunken);
+      color: var(--text-secondary);
+      font-size: var(--text-2xs);
+      font-weight: 700;
+      letter-spacing: 0.07em;
+      text-align: left;
+      text-transform: uppercase;
       white-space: nowrap;
     }
 
@@ -167,10 +158,12 @@
       border-bottom: 1px solid var(--border);
       color: var(--text-primary);
       vertical-align: middle;
+      transition: background-color var(--duration-fast) var(--ease);
     }
 
+    // The last row's divider would sit on the wrapper's own border.
     tbody tr:last-child td {
-      border-bottom: none;
+      border-bottom: 0;
     }
 
     tbody tr:hover td {
@@ -207,15 +200,27 @@
     font-size: var(--text-2xs);
   }
 
+  // A worker, job or pool state as a tinted pill with a status dot, the same
+  // shape as a phase chip.
   &__status {
     display: inline-flex;
     align-items: center;
-    gap: var(--space-1);
-    padding: 2px var(--space-3);
+    gap: 5px;
+    padding: 2px 8px;
     border-radius: var(--radius-pill);
-    font-size: var(--text-xs);
+    font-size: var(--text-2xs);
     font-weight: 600;
+    line-height: 1.6;
     white-space: nowrap;
+
+    &::before {
+      content: '';
+      width: 7px;
+      height: 7px;
+      flex: 0 0 7px;
+      border-radius: 50%;
+      background: currentColor;
+    }
 
     &--healthy,
     &--online {

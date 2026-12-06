@@ -11,6 +11,7 @@ import {RouteComponentProps} from 'react-router-dom';
 import {uiUrl} from '../shared/base';
 import {ErrorNotice} from '../shared/components/error-notice';
 import {InfoIcon} from '../shared/components/fa-icons';
+import {PageHero, PageHeroPill} from '../shared/components/page-hero';
 import {ZeroState} from '../shared/components/zero-state';
 import {Context} from '../shared/context';
 import {formatDuration} from '../shared/duration';
@@ -156,6 +157,14 @@ export function Reports({match, location, history}: RouteComponentProps<any>) {
 
     useCollectEvent('openedReports');
 
+    // Both charts describe the same completed runs, so the first one's label
+    // count is the size of the whole report.
+    const runCount = charts ? charts[0].data.labels.length : undefined;
+    const heroPills: PageHeroPill[] = [{label: namespace ? `ns/${namespace}` : 'all namespaces', mono: true}];
+    if (runCount !== undefined) {
+        heroPills.push({label: `${runCount} ${runCount === 1 ? 'run' : 'runs'}`});
+    }
+
     return (
         <Page
             title='Reports'
@@ -165,7 +174,7 @@ export function Reports({match, location, history}: RouteComponentProps<any>) {
                     {title: namespace, path: uiUrl('reports/' + namespace)}
                 ]
             }}>
-            <h1 className='modern-visually-hidden'>Workflow reports</h1>
+            <PageHero title='Reports' subtitle='Compare runtimes and resource consumption across your most recently completed runs.' pills={heroPills} />
             <div>
                 <ReportFilters namespace={namespace} labels={labels} onChange={onChange} />
                 <div className='filter-bar__results'>
@@ -191,8 +200,9 @@ export function Reports({match, location, history}: RouteComponentProps<any>) {
                                     <section key={chart.data.name} className={`reports-chart-card reports-chart-card--${chart.data.name}`}>
                                         <header className='reports-chart-card__header'>
                                             <div>
+                                                <p className='ui-eyebrow'>{isResourcesChart ? 'Resources' : 'Runtime'}</p>
                                                 <h2>{isResourcesChart ? 'Resource consumption' : 'Workflow duration'}</h2>
-                                                <p>
+                                                <p className='reports-chart-card__description'>
                                                     {isResourcesChart
                                                         ? 'CPU, memory, and storage usage across completed workflows.'
                                                         : 'Compare completed workflow runtimes and spot outliers quickly.'}

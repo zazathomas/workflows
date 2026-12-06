@@ -1,11 +1,15 @@
+// Chart cards on the Reports page. Flat like every other surface: a 1px
+// `--border` edge under a 3px accent cap, with no shadow. Colours, radii and
+// type steps come from `shared/theme-tokens.scss`; the eyebrow above each chart
+// title is the token layer's `.ui-eyebrow`.
+
 .reports-chart-card {
     position: relative;
     overflow: hidden;
     margin-bottom: var(--space-5);
     border: 1px solid var(--border);
-    border-radius: var(--radius-xl);
+    border-radius: var(--radius-lg);
     background: var(--surface);
-    box-shadow: var(--shadow-card);
 
     &::before {
         position: absolute;
@@ -25,15 +29,6 @@
         padding: var(--space-5) var(--space-5) var(--space-3);
     }
 
-    &__eyebrow {
-        margin-bottom: var(--space-1);
-        color: var(--accent);
-        font-size: var(--text-2xs);
-        font-weight: 600;
-        letter-spacing: 0.08em;
-        text-transform: uppercase;
-    }
-
     h2 {
         margin: 0;
         color: var(--text-strong);
@@ -42,7 +37,7 @@
         letter-spacing: -0.01em;
     }
 
-    p {
+    &__description {
         max-width: 600px;
         margin: var(--space-1) 0 0;
         color: var(--text-secondary);
@@ -88,9 +83,16 @@
         }
     }
 
+    // The numbers behind the chart, laid out like every other list in the
+    // console (`.argo-table-list`): one bordered surface, a sunken strip of
+    // uppercase column labels and hairline-divided rows that tint on hover. The
+    // last row has no divider, so it does not double the surface's own border.
     &__table-wrapper {
         overflow-x: auto;
-        padding-bottom: var(--space-2);
+        margin-bottom: var(--space-2);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-lg);
+        background: var(--surface);
 
         table {
             width: 100%;
@@ -100,18 +102,44 @@
 
         th,
         td {
-            padding: 9px 10px;
-            border-bottom: 1px solid var(--border);
+            padding: 11px 14px;
             text-align: left;
         }
 
         thead th {
+            border-bottom: 1px solid var(--border);
             background: var(--surface-sunken);
             color: var(--text-secondary);
             font-size: var(--text-2xs);
-            font-weight: 600;
-            letter-spacing: 0.04em;
+            font-weight: 700;
+            letter-spacing: 0.07em;
             text-transform: uppercase;
+            white-space: nowrap;
+        }
+
+        tbody th,
+        tbody td {
+            line-height: 1.5;
+        }
+
+        tbody tr:not(:last-child) th,
+        tbody tr:not(:last-child) td {
+            border-bottom: 1px solid var(--border);
+        }
+
+        tbody th {
+            color: var(--text-strong);
+            font-weight: 600;
+        }
+
+        // Durations and resource values line up down the column.
+        tbody td {
+            color: var(--text-primary);
+            font-variant-numeric: tabular-nums;
+        }
+
+        tbody tr:hover {
+            background: var(--surface-hover);
         }
     }
 

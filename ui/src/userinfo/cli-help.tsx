@@ -2,7 +2,6 @@ import * as React from 'react';
 import {useState} from 'react';
 
 import {copyText} from '../shared/clipboard';
-import {Notice} from '../shared/components/notice';
 
 export function CliHelp() {
     const argoSecure = document.location.protocol === 'https:';
@@ -26,38 +25,39 @@ argo list`;
 
     const [copied, setCopied] = useState(false);
     return (
-        <>
-            <Notice>
-                <h4>Using Your Login With The CLI</h4>
-                <p>
-                    Download the{' '}
-                    <a href='https://github.com/argoproj/argo-workflows/releases/latest' target='_blank' rel='noreferrer'>
-                        latest CLI
-                    </a>{' '}
-                    before you start.
-                </p>
-                <div style={{fontFamily: 'monospace', whiteSpace: 'pre', margin: 20}}>{text}</div>
-                <p>For help with options such as ARGO_INSECURE_SKIP_VERIFY, ARGO_NAMESPACE and ARGO_INSTANCEID, run: `argo --help`.</p>
-                <div>
-                    <button
-                        type='button'
-                        className='argo-button argo-button--base-o'
-                        disabled={copied}
-                        onClick={async () => {
-                            setCopied(await copyText(text));
-                        }}>
-                        {copied ? (
-                            <>
-                                <i className='fa fa-check' /> Copied to clipboard
-                            </>
-                        ) : (
-                            <>
-                                <i className='fa fa-copy' /> Copy to clipboard
-                            </>
-                        )}
-                    </button>
-                </div>
-            </Notice>
-        </>
+        <section className='user-info__card' aria-labelledby='cli-help-heading'>
+            <p className='ui-eyebrow'>CLI</p>
+            <h2 id='cli-help-heading' className='user-info__title'>
+                Use your login with the CLI
+            </h2>
+            <p>
+                Download the{' '}
+                <a href='https://github.com/argoproj/argo-workflows/releases/latest' target='_blank' rel='noreferrer'>
+                    latest CLI
+                </a>{' '}
+                before you start.
+            </p>
+            <pre className='user-info__code'>{text}</pre>
+            <p>
+                For help with options such as <code>ARGO_INSECURE_SKIP_VERIFY</code>, <code>ARGO_NAMESPACE</code> and <code>ARGO_INSTANCEID</code>, run <code>argo --help</code>.
+            </p>
+            <button
+                type='button'
+                className='argo-button argo-button--base-o'
+                disabled={copied}
+                onClick={async () => {
+                    setCopied(await copyText(text));
+                }}>
+                {copied ? (
+                    <>
+                        <i className='fa fa-check' aria-hidden='true' /> Copied to clipboard
+                    </>
+                ) : (
+                    <>
+                        <i className='fa fa-copy' aria-hidden='true' /> Copy to clipboard
+                    </>
+                )}
+            </button>
+        </section>
     );
 }

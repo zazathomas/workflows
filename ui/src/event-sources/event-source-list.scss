@@ -1,1 +1,4 @@
-@import 'node_modules/argo-ui/src/styles/config';
+// The namespace filter is a `.filter-bar` card, like the filter bars on the
+// Jobs, Schedules and Reports pages; its stylesheet is shared, so import it
+// here rather than restating the card.
+@import '../shared/components/filter-bar';

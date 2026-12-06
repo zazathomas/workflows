@@ -1,22 +1,32 @@
-@import 'node_modules/argo-ui/src/styles/config';
+// Help page: three flat `surface` cards, each an illustration, an eyebrow naming
+// what the card is for, a title and the outline buttons that leave the console.
+// Colours, radii and type steps come from `shared/theme-tokens.scss`.
+
+// Three cards side by side, two on a medium screen and one per row on a phone.
+.help-page {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-4);
+    padding: 0 var(--space-4) var(--space-5);
+}
 
 .help-box {
+    display: flex;
     min-height: 530px;
-    margin: var(--space-5) 10px;
-    padding: 80px 40px;
+    flex-direction: column;
+    align-items: center;
+    padding: 72px 40px 80px;
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
     background-color: var(--surface);
-    box-shadow: var(--shadow-card);
     color: var(--text-primary);
     text-align: center;
 
     &__ico {
         width: 180px;
         height: 180px;
-        margin: 0 auto;
+        margin: 0 auto var(--space-5);
         background-size: 100%;
-        opacity: 0.5;
 
         &--manual {
             background-image: url('assets/images/User-Manual-200.png');
@@ -31,33 +41,42 @@
         }
     }
 
-    &__docker-logo {
-        width: 23px;
-        height: 23px;
-        vertical-align: baseline;
-    }
-
+    // The eyebrow comes straight after the illustration; the title keeps the
+    // room it had below it for the actions.
     h3 {
-        margin: var(--space-6) 0;
+        margin: 0 0 var(--space-5);
         color: var(--text-strong);
         font-size: var(--text-xl);
         font-weight: 600;
+        letter-spacing: -0.02em;
     }
 
-    a {
-        font-size: var(--text-lg);
-        font-weight: 600;
+    &__links {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: var(--space-2);
+    }
+}
+
+@media (max-width: 1100px) {
+    .help-page {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 640px) {
+    .help-page {
+        grid-template-columns: minmax(0, 1fr);
     }
 
-    &__link {
-        display: block;
-    }
+    .help-box {
+        min-height: 0;
+        padding: var(--space-6) var(--space-5);
 
-    &__download {
-        i {
-            width: 30px;
-            font-size: var(--text-xl);
-            text-align: center;
+        .help-box__ico {
+            width: 120px;
+            height: 120px;
         }
     }
 }

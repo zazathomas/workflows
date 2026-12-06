@@ -51,6 +51,7 @@ export function ReportFilters({namespace, labels, onChange}: ReportFiltersProps)
         <section className='filter-bar' aria-labelledby='report-filters-heading'>
             <div className='filter-bar__header'>
                 <div className='filter-bar__heading-group'>
+                    <p className='ui-eyebrow filter-bar__eyebrow'>Report</p>
                     <h2 id='report-filters-heading' className='filter-bar__heading'>
                         Filters
                     </h2>

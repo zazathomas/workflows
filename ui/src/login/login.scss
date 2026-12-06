@@ -12,6 +12,8 @@
     background: var(--canvas);
     color: var(--text-primary);
 
+    // Flat like every other card: the 1px `--border` edge is the whole
+    // elevation, even here on the bare canvas.
     &__card {
         width: 100%;
         max-width: 420px;
@@ -19,7 +21,6 @@
         border: 1px solid var(--border);
         border-radius: var(--radius-xl);
         background: var(--surface);
-        box-shadow: var(--shadow-card);
         text-align: center;
     }
 

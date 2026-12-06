@@ -16,6 +16,7 @@ import {Node} from '../shared/components/graph/types';
 import {Links} from '../shared/components/links';
 import {NamespaceFilter} from '../shared/components/namespace-filter';
 import {SerializingObjectEditor} from '../shared/components/object-editor';
+import {PageHero, PageHeroPill} from '../shared/components/page-hero';
 import {ZeroState} from '../shared/components/zero-state';
 import {Context} from '../shared/context';
 import {Footnote} from '../shared/footnote';
@@ -219,6 +220,15 @@ export function EventFlowPage({history, location, match}: RouteComponentProps<an
     })();
 
     const emptyGraph = graph.nodes.size === 0;
+
+    const heroPills: PageHeroPill[] = [{label: namespace ? `ns/${namespace}` : 'all namespaces', mono: true}];
+    if (eventSources) {
+        heroPills.push({label: `${eventSources.length} ${eventSources.length === 1 ? 'event source' : 'event sources'}`});
+    }
+    if (sensors) {
+        heroPills.push({label: `${sensors.length} ${sensors.length === 1 ? 'sensor' : 'sensors'}`});
+    }
+
     return (
         <Page
             title='Event Flow'
@@ -260,6 +270,7 @@ export function EventFlowPage({history, location, match}: RouteComponentProps<an
                     ]
                 }
             }}>
+            <PageHero title='Event Flow' subtitle='Trace events from event sources through sensors to the workflows they trigger.' pills={heroPills} />
             <div className='events-page'>
                 <div className='filter-bar events-page__filters'>
                     <label className='filter-bar__title' htmlFor='event-flow-filter-namespace'>

@@ -12,6 +12,7 @@ import {Graph} from '../shared/components/graph/types';
 import {Loading} from '../shared/components/loading';
 import {NamespaceFilter} from '../shared/components/namespace-filter';
 import {SerializingObjectEditor} from '../shared/components/object-editor';
+import {PageHero} from '../shared/components/page-hero';
 import {ZeroState} from '../shared/components/zero-state';
 import {Context} from '../shared/context';
 import {Footnote} from '../shared/footnote';
@@ -22,6 +23,8 @@ import {services} from '../shared/services';
 import {useCollectEvent} from '../shared/use-collect-event';
 import {useQueryParams} from '../shared/use-query-params';
 import {ID} from './id';
+
+import './workflow-event-bindings.scss';
 
 const introductionText = (
     <>
@@ -106,6 +109,14 @@ export function WorkflowEventBindings({match, location, history}: RouteComponent
                     {title: namespace, path: uiUrl('workflow-event-bindings/' + namespace)}
                 ]
             }}>
+            <PageHero
+                title='Workflow Event Bindings'
+                subtitle='Route incoming webhook events to the workflows they should launch.'
+                pills={[
+                    {label: namespace ? `ns/${namespace}` : 'all namespaces', mono: true},
+                    ...(workflowEventBindings ? [{label: `${workflowEventBindings.length} shown`}] : [])
+                ]}
+            />
             <div className='events-page'>
                 <div className='filter-bar events-page__filters'>
                     <label className='filter-bar__title' htmlFor='workflow-event-binding-filter-namespace'>

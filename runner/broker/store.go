@@ -12,11 +12,20 @@ import (
 )
 
 const (
-	leaseSeconds     = api.LeaseDurationSeconds
-	interestSeconds  = 120
-	maxQueued        = 512
-	maxInlineBytes   = 256 << 10
-	maxArtifactBytes = 256 << 10
+	leaseSeconds = api.LeaseDurationSeconds
+	// DefaultInterestSeconds is how long a job outlives Argo's last poll when
+	// BROKER_INTEREST_SECONDS is unset. It is long enough for a controller
+	// upgrade or leader election without failing every running remote step.
+	DefaultInterestSeconds = 900
+	maxQueued              = 512
+	maxInlineBytes         = 256 << 10
+	maxArtifactBytes       = 256 << 10
+	// maxLogBytes caps the log one job attempt accumulates, and so the bytes
+	// one log read can return before the caller paginates.
+	maxLogBytes = 1 << 20
+	// maxLogReadBytes is the most one JobLogs call returns, so a viewer's
+	// poll stays small on a long log.
+	maxLogReadBytes = 256 << 10
 )
 
 var (
@@ -71,6 +80,11 @@ CREATE TABLE IF NOT EXISTS runner_broker_credentials (
   created_by text NOT NULL DEFAULT '', updated_by text NOT NULL DEFAULT '',
   created timestamptz NOT NULL DEFAULT clock_timestamp(), updated timestamptz NOT NULL DEFAULT clock_timestamp(),
   PRIMARY KEY(scope, name)
+);
+CREATE TABLE IF NOT EXISTS runner_broker_log_chunks (
+  job_id text NOT NULL REFERENCES runner_broker_jobs(id) ON DELETE CASCADE,
+  attempt int NOT NULL, offset_bytes bigint NOT NULL, data bytea NOT NULL,
+  PRIMARY KEY(job_id, attempt, offset_bytes)
 );`
 
 // Migrate initializes the broker tables in a dedicated PostgreSQL database.
@@ -121,6 +135,10 @@ func (s *Server) expire(ctx context.Context, tx *sql.Tx) error {
 	return err
 }
 
+// submit records a submission or refreshes the interest of an identical one.
+// The plugin polls it every few seconds for every running remote node, so the
+// frequent refresh path locks only its own row: expiry is Maintain's job, and
+// the scope-wide advisory lock is taken only when a new job is inserted.
 func (s *Server) submit(ctx context.Context, in submission) (outcome, error) {
 	id := api.HashToken(fmt.Sprintf("%s\x00%s\x00%s\x00%d", s.scope, in.Workflow.UID, in.Node, in.Retry))
 	raw, err := json.Marshal(in)
@@ -132,16 +150,19 @@ func (s *Server) submit(ctx context.Context, in submission) (outcome, error) {
 		return outcome{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := s.lock(ctx, tx); err != nil {
-		return outcome{}, err
-	}
-	if err := s.expire(ctx, tx); err != nil {
-		return outcome{}, err
-	}
+	const selectJob = `SELECT fingerprint,result,attempt FROM runner_broker_jobs WHERE id=$1 AND scope=$2 FOR UPDATE`
 	var result []byte
 	var fingerprint string
 	var attempt int
-	err = tx.QueryRowContext(ctx, `SELECT fingerprint,result,attempt FROM runner_broker_jobs WHERE id=$1 AND scope=$2 FOR UPDATE`, id, s.scope).Scan(&fingerprint, &result, &attempt)
+	err = tx.QueryRowContext(ctx, selectJob, id, s.scope).Scan(&fingerprint, &result, &attempt)
+	if errors.Is(err, sql.ErrNoRows) {
+		// A concurrent submit may be inserting this very job: it holds the
+		// scope lock until it commits, so look again once the lock is ours.
+		if err := s.lock(ctx, tx); err != nil {
+			return outcome{}, err
+		}
+		err = tx.QueryRowContext(ctx, selectJob, id, s.scope).Scan(&fingerprint, &result, &attempt)
+	}
 	hash := api.BodyHash(raw)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
@@ -153,11 +174,13 @@ func (s *Server) submit(ctx context.Context, in submission) (outcome, error) {
 			return outcome{}, errCapacity
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO runner_broker_jobs(id,scope,request,fingerprint,capabilities,deadline,interest)
-		VALUES($1,$2,$3,$4,$5,clock_timestamp()+make_interval(secs=>$6),clock_timestamp()+make_interval(secs=>$7))`, id, s.scope, string(raw), hash, textArray(in.Capabilities), in.TimeoutSeconds, interestSeconds)
-	case err == nil && fingerprint != hash:
+		VALUES($1,$2,$3,$4,$5,clock_timestamp()+make_interval(secs=>$6),clock_timestamp()+make_interval(secs=>$7))`, id, s.scope, string(raw), hash, textArray(in.Capabilities), in.TimeoutSeconds, s.interestSeconds)
+	case err != nil:
+		return outcome{}, err
+	case fingerprint != hash:
 		return outcome{}, errConflict
-	case err == nil && len(result) == 0:
-		_, err = tx.ExecContext(ctx, `UPDATE runner_broker_jobs SET interest=clock_timestamp()+make_interval(secs=>$2) WHERE id=$1`, id, interestSeconds)
+	case len(result) == 0:
+		_, err = tx.ExecContext(ctx, `UPDATE runner_broker_jobs SET interest=clock_timestamp()+make_interval(secs=>$2) WHERE id=$1`, id, s.interestSeconds)
 	}
 	if err != nil {
 		return outcome{}, err
@@ -267,6 +290,9 @@ func (s *Server) claim(ctx context.Context, worker string) (*api.JobSpec, error)
 	if _, err := tx.ExecContext(ctx, `DELETE FROM runner_broker_outputs WHERE job=$1 AND attempt<$2`, job.ID, job.Attempt); err != nil {
 		return nil, err
 	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM runner_broker_log_chunks WHERE job_id=$1 AND attempt<$2`, job.ID, job.Attempt); err != nil {
+		return nil, err
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
@@ -298,6 +324,105 @@ func (s *Server) failQueued(ctx context.Context, tx *sql.Tx, jobID string, attem
 const live = `scope=$1 AND id=$2 AND worker=$3 AND token=$4 AND result IS NULL AND lease>clock_timestamp()
 AND deadline>clock_timestamp() AND interest>clock_timestamp()
 AND EXISTS (SELECT 1 FROM runner_broker_workers WHERE id=$3 AND scope=$1 AND active)`
+
+// appendLog stores one ordered chunk of a live job attempt's log in
+// runner_broker_log_chunks. A chunk extends the log (its offset equals the
+// bytes stored so far) or repeats, byte for byte, a chunk already stored at
+// that offset, so a retried request never duplicates output. A gap, a
+// diverging retry or a log past maxLogBytes is a conflict. The job row is
+// locked first, which keeps the stored length consistent with the insert.
+func (s *Server) appendLog(ctx context.Context, job, worker, token string, offset int64, data []byte) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var attempt int
+	var legacyLen int64
+	err = tx.QueryRowContext(ctx, `SELECT attempt,octet_length(logs) FROM runner_broker_jobs WHERE `+live+` FOR UPDATE`, s.scope, job, worker, api.HashToken(token)).Scan(&attempt, &legacyLen)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errConflict
+	}
+	if err != nil {
+		return err
+	}
+	var total int64
+	if err := tx.QueryRowContext(ctx, `SELECT coalesce(sum(octet_length(data)),0) FROM runner_broker_log_chunks WHERE job_id=$1 AND attempt=$2`, job, attempt).Scan(&total); err != nil {
+		return err
+	}
+	if total == 0 && legacyLen > 0 {
+		// An attempt that started before the chunk table existed keeps its log
+		// in the legacy column; move it so the table is the single source.
+		var legacy []byte
+		if err := tx.QueryRowContext(ctx, `SELECT logs FROM runner_broker_jobs WHERE id=$1`, job).Scan(&legacy); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO runner_broker_log_chunks(job_id,attempt,offset_bytes,data) VALUES($1,$2,0,$3)`, job, attempt, legacy); err != nil {
+			return err
+		}
+		total = int64(len(legacy))
+	}
+	switch {
+	case offset == total:
+		if total+int64(len(data)) > maxLogBytes {
+			return errConflict
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO runner_broker_log_chunks(job_id,attempt,offset_bytes,data) VALUES($1,$2,$3,$4)`, job, attempt, offset, data)
+	case offset < total:
+		var stored []byte
+		err = tx.QueryRowContext(ctx, `SELECT data FROM runner_broker_log_chunks WHERE job_id=$1 AND attempt=$2 AND offset_bytes=$3`, job, attempt, offset).Scan(&stored)
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && !bytes.Equal(stored, data)) {
+			return errConflict
+		}
+	default:
+		return errConflict
+	}
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// logRange reads up to limit bytes of a job attempt's log starting at from,
+// and the log's total length. An attempt that began before the chunk table
+// existed and has not logged since keeps its log in the legacy column.
+func (s *Server) logRange(ctx context.Context, job string, attempt int, from, limit int64) ([]byte, int64, error) {
+	var total int64
+	if err := s.db.QueryRowContext(ctx, `SELECT coalesce(sum(octet_length(data)),0) FROM runner_broker_log_chunks WHERE job_id=$1 AND attempt=$2`, job, attempt).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	if total == 0 {
+		var legacy []byte
+		err := s.db.QueryRowContext(ctx, `SELECT substring(logs FROM ($2::int + 1) FOR $3::int), octet_length(logs) FROM runner_broker_jobs WHERE id=$1 AND scope=$4`, job, from, limit, s.scope).Scan(&legacy, &total)
+		return legacy, total, err
+	}
+	if from >= total {
+		return nil, total, nil
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT offset_bytes, data FROM runner_broker_log_chunks
+	WHERE job_id=$1 AND attempt=$2 AND offset_bytes < $3 AND offset_bytes + octet_length(data) > $4 ORDER BY offset_bytes`, job, attempt, from+limit, from)
+	if err != nil {
+		return nil, total, err
+	}
+	defer func() { _ = rows.Close() }()
+	var data []byte
+	for rows.Next() {
+		var start int64
+		var chunk []byte
+		if err := rows.Scan(&start, &chunk); err != nil {
+			return nil, total, err
+		}
+		if start < from {
+			chunk = chunk[from-start:]
+		}
+		// The last chunk selected may reach past the page: cut it at the limit.
+		if room := limit - int64(len(data)); int64(len(chunk)) > room {
+			chunk = chunk[:room]
+		}
+		data = append(data, chunk...)
+	}
+	return data, total, rows.Err()
+}
 
 func (s *Server) heartbeat(ctx context.Context, worker string, in api.HeartbeatRequest) (bool, error) {
 	r, err := s.db.ExecContext(ctx, `UPDATE runner_broker_jobs SET lease=LEAST(deadline,clock_timestamp()+make_interval(secs=>$5)) WHERE `+live, s.scope, in.JobID, worker, api.HashToken(in.Token), leaseSeconds)

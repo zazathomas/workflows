@@ -86,15 +86,24 @@ type DrainRequest struct {
 	Draining *bool `json:"draining,omitempty"`
 }
 
-// LogChunkResponse is returned by GET /v1/admin/logs.
+// LogChunkResponse is returned by GET /v1/admin/logs. Data is the page as
+// UTF-8 text and Raw the same bytes (base64 in JSON): Data serves readers
+// that predate Raw, such as an argo-server rolling upgrade, and Raw carries
+// exact bytes. Both end on a character boundary whenever more of the log is
+// still to come.
 type LogChunkResponse struct {
 	Data       string `json:"data"`
+	Raw        []byte `json:"raw,omitempty"`
 	Offset     int64  `json:"offset"`
 	NextOffset int64  `json:"nextOffset"`
 	Finished   bool   `json:"finished"`
 	Phase      string `json:"phase,omitempty"`
 	WorkerID   string `json:"workerID,omitempty"`
 }
+
+// fleetCacheTTL is how long one computed snapshot serves every viewer of the
+// pool; worker mutations invalidate it at once.
+const fleetCacheTTL = 3 * time.Second
 
 var errNotFound = errors.New("not found")
 
@@ -310,8 +319,42 @@ func (s *Server) serveAdminLogs(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, chunk)
 }
 
-// Fleet returns the current workers, active/queued jobs, and pool health for this broker's scope.
+// Fleet returns the current workers, active/queued jobs, and pool health for
+// this broker's scope. Snapshots are shared for fleetCacheTTL because every
+// open Runner Fleet page polls this endpoint.
 func (s *Server) Fleet(ctx context.Context) (FleetSnapshot, error) {
+	if snap, ok := s.cachedFleet(); ok {
+		return snap, nil
+	}
+	snap, err := s.computeFleet(ctx)
+	if err != nil {
+		return snap, err
+	}
+	s.fleetMu.Lock()
+	s.fleetSnap = &snap
+	s.fleetExpiry = time.Now().Add(fleetCacheTTL)
+	s.fleetMu.Unlock()
+	return snap, nil
+}
+
+func (s *Server) cachedFleet() (FleetSnapshot, bool) {
+	s.fleetMu.Lock()
+	defer s.fleetMu.Unlock()
+	if s.fleetSnap == nil || !time.Now().Before(s.fleetExpiry) {
+		return FleetSnapshot{}, false
+	}
+	return *s.fleetSnap, true
+}
+
+// invalidateFleet drops the cached snapshot after a change the next Runner
+// Fleet poll must show.
+func (s *Server) invalidateFleet() {
+	s.fleetMu.Lock()
+	s.fleetSnap = nil
+	s.fleetMu.Unlock()
+}
+
+func (s *Server) computeFleet(ctx context.Context) (FleetSnapshot, error) {
 	now := time.Now().UTC()
 	snap := FleetSnapshot{
 		Namespace:   s.namespace,
@@ -322,7 +365,11 @@ func (s *Server) Fleet(ctx context.Context) (FleetSnapshot, error) {
 		ServerTime:  now,
 	}
 
-	jobRows, err := s.db.QueryContext(ctx, `SELECT id, request, capabilities, created, deadline, attempt, worker, lease
+	// Only the identity of each job is projected: the request also holds
+	// inline input artifacts, which a fleet view has no use for.
+	jobRows, err := s.db.QueryContext(ctx, `SELECT id, coalesce(request->'workflow'->>'uid',''), coalesce(request->'workflow'->>'name',''),
+		coalesce(request->'workflow'->>'namespace',''), coalesce(request->>'node',''), coalesce((request->>'retry')::int, 0),
+		capabilities, created, deadline, attempt, worker, lease
 		FROM runner_broker_jobs
 		WHERE scope=$1 AND result IS NULL AND deadline>clock_timestamp() AND interest>clock_timestamp()
 		ORDER BY created, id`, s.scope)
@@ -334,28 +381,25 @@ func (s *Server) Fleet(ctx context.Context) (FleetSnapshot, error) {
 	workerActiveJob := map[string]ActiveJob{}
 	for jobRows.Next() {
 		var (
-			id, worker string
-			rawReq     []byte
-			caps       pq.StringArray
-			created    time.Time
-			deadline   time.Time
-			attempt    int
-			lease      sql.NullTime
+			id, worker     string
+			uid, name, ns  string
+			node           string
+			caps           pq.StringArray
+			created        time.Time
+			deadline       time.Time
+			retry, attempt int
+			lease          sql.NullTime
 		)
-		if err := jobRows.Scan(&id, &rawReq, &caps, &created, &deadline, &attempt, &worker, &lease); err != nil {
-			return snap, err
-		}
-		var sub submission
-		if err := json.Unmarshal(rawReq, &sub); err != nil {
+		if err := jobRows.Scan(&id, &uid, &name, &ns, &node, &retry, &caps, &created, &deadline, &attempt, &worker, &lease); err != nil {
 			return snap, err
 		}
 		job := ActiveJob{
 			ID:           id,
-			WorkflowUID:  sub.Workflow.UID,
-			WorkflowName: sub.Workflow.Name,
-			Namespace:    sub.Workflow.Namespace,
-			NodeName:     sub.Node,
-			Retry:        sub.Retry,
+			WorkflowUID:  uid,
+			WorkflowName: name,
+			Namespace:    ns,
+			NodeName:     node,
+			Retry:        retry,
 			Attempt:      attempt,
 			Capabilities: []string(caps),
 			CreatedAt:    created.UTC(),
@@ -488,6 +532,7 @@ func (s *Server) setWorkerDraining(ctx context.Context, id string, draining bool
 		ws.LastHeartbeat = &t
 	}
 	ws.State = computeWorkerState(ws, time.Now().UTC())
+	s.invalidateFleet()
 	return ws, nil
 }
 
@@ -518,45 +563,95 @@ func (s *Server) revokeWorker(ctx context.Context, id string) (WorkerStatus, err
 		ws.LastHeartbeat = &t
 	}
 	ws.State = computeWorkerState(ws, time.Now().UTC())
+	s.invalidateFleet()
 	return ws, nil
 }
 
-// JobLogs reads remote step logs starting at byte offset for one workflow node attempt.
+// JobLogs reads one bounded chunk of remote step logs starting at byte offset
+// for one workflow node attempt. Chunks live in runner_broker_log_chunks; an
+// attempt that began before that table existed falls back to the legacy
+// logs column until its next chunk arrives.
 func (s *Server) JobLogs(ctx context.Context, workflowUID, node string, retry int, offset int64) (LogChunkResponse, error) {
 	id := api.HashToken(fmt.Sprintf("%s\x00%s\x00%s\x00%d", s.scope, workflowUID, node, retry))
 	var (
-		chunk     []byte
-		totalLen  int64
-		rawResult []byte
-		worker    string
+		attempt int
+		result  []byte
+		worker  string
 	)
-	err := s.db.QueryRowContext(ctx, `SELECT substring(logs FROM ($3::int + 1)), octet_length(logs), result, worker
-		FROM runner_broker_jobs
-		WHERE id=$1 AND scope=$2`, id, s.scope, int(offset)).
-		Scan(&chunk, &totalLen, &rawResult, &worker)
+	// The job row is read first: a finished job's chunks all committed before
+	// its result, so the tail of a finished log is never held back.
+	err := s.db.QueryRowContext(ctx, `SELECT attempt, result, worker FROM runner_broker_jobs WHERE id=$1 AND scope=$2`, id, s.scope).
+		Scan(&attempt, &result, &worker)
 	if errors.Is(err, sql.ErrNoRows) {
 		return LogChunkResponse{}, errNotFound
 	}
 	if err != nil {
 		return LogChunkResponse{}, err
 	}
-	nextOffset := offset + int64(len(chunk))
-	if totalLen < offset {
-		// A newer attempt reset logs to empty; rewind so the caller can resync.
-		nextOffset = totalLen
+	data, total, err := s.logRange(ctx, id, attempt, offset, maxLogReadBytes)
+	if err != nil {
+		return LogChunkResponse{}, err
 	}
-	resp := LogChunkResponse{
-		Data:       string(chunk),
-		Offset:     offset,
-		NextOffset: nextOffset,
-		Finished:   len(rawResult) > 0,
-		WorkerID:   worker,
-	}
-	if len(rawResult) > 0 {
+	finished := len(result) > 0
+	resp := logPage(offset, data, total, finished)
+	resp.WorkerID = worker
+	if finished {
 		var res api.Result
-		if json.Unmarshal(rawResult, &res) == nil {
+		if json.Unmarshal(result, &res) == nil {
 			resp.Phase = res.Phase
 		}
 	}
 	return resp, nil
+}
+
+// logPage shapes one read of a job's log. More output may follow while the
+// job is running, or when the page stopped at maxLogReadBytes short of a
+// finished log's end; in either case a multi-byte character split at the page
+// boundary is held back for the next read, so Data and Raw never end inside
+// one. The last page of a finished log is delivered as it is.
+func logPage(offset int64, data []byte, total int64, finished bool) LogChunkResponse {
+	if !finished || offset+int64(len(data)) < total {
+		data = trimIncompleteUTF8(data)
+	}
+	if len(data) == 0 {
+		data = nil
+	}
+	next := offset + int64(len(data))
+	if total < offset {
+		// A newer attempt started with an empty log; rewind so the caller resyncs.
+		next = total
+	}
+	return LogChunkResponse{Data: string(data), Raw: data, Offset: offset, NextOffset: next, Finished: finished}
+}
+
+// trimIncompleteUTF8 removes a trailing multi-byte sequence that a later chunk
+// completes, so a chunk never ends inside a rune. At most three bytes (the
+// longest sequence minus its lead byte) are held back; a complete rune, an
+// invalid lead byte or stray continuation bytes are left as they are.
+func trimIncompleteUTF8(data []byte) []byte {
+	for n := 1; n <= 3 && n <= len(data); n++ {
+		b := data[len(data)-n]
+		if b&0xC0 == 0x80 {
+			continue
+		}
+		if b&0x80 == 0 {
+			return data
+		}
+		var size int
+		switch {
+		case b&0xE0 == 0xC0:
+			size = 2
+		case b&0xF0 == 0xE0:
+			size = 3
+		case b&0xF8 == 0xF0:
+			size = 4
+		default:
+			return data
+		}
+		if n < size {
+			return data[:len(data)-n]
+		}
+		return data
+	}
+	return data
 }

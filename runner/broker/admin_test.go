@@ -1,7 +1,9 @@
 package broker
 
 import (
+	"bytes"
 	"database/sql"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,6 +12,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/argoproj/argo-workflows/v4/pkg/runner/api"
 )
 
 func TestComputeWorkerState(t *testing.T) {
@@ -35,6 +39,163 @@ func TestTrimMeta(t *testing.T) {
 	assert.Equal(t, "worker-01", trimMeta("  worker-01\n\t "))
 	assert.Equal(t, "ab", trimMeta("a\x00\x07b"))
 	assert.Len(t, trimMeta(strings.Repeat("x", 200)), 128)
+}
+
+// TestTrimIncompleteUTF8 covers the F4 fix: a chunk that ends inside a
+// multi-byte rune is held back to the rune's lead byte, so the next poll
+// delivers the whole rune instead of two U+FFFD halves.
+func TestTrimIncompleteUTF8(t *testing.T) {
+	const (
+		cjk    = "\u4e2d"     // 中: E4 B8 AD
+		emoji  = "\U0001F600" // 😀: F0 9F 98 80
+		eAcute = "\u00e9"     // é: C3 A9
+	)
+	for _, tc := range []struct {
+		name, in, want string
+	}{
+		{"empty", "", ""},
+		{"ascii only", "line one\nline two", "line one\nline two"},
+		{"complete runes kept", "a" + cjk + emoji + eAcute + "!", "a" + cjk + emoji + eAcute + "!"},
+		{"3-byte rune missing one byte", "ab" + cjk[:2], "ab"},
+		{"3-byte rune missing two bytes", "ab" + cjk[:1], "ab"},
+		{"4-byte rune missing one byte", "x" + emoji[:3], "x"},
+		{"4-byte rune missing three bytes", "x" + emoji[:1], "x"},
+		{"2-byte rune missing one byte", "x" + eAcute[:1], "x"},
+		{"complete 4-byte rune at the end is not trimmed", emoji[:3] + emoji, emoji[:3] + emoji},
+		{"stray continuation bytes are left alone", "ab\x80\x80", "ab\x80\x80"},
+		{"invalid lead byte is left alone", "ab\xf8", "ab\xf8"},
+		{"lone lead byte", cjk[:1], ""},
+		{"complete then split", cjk + " " + emoji[:2], cjk + " "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, string(trimIncompleteUTF8([]byte(tc.in))))
+		})
+	}
+	// Reading the stream through a two-byte window reassembles it exactly: a
+	// window ending inside a rune yields nothing until more output arrives.
+	stream := "log " + cjk + emoji + " end"
+	var got []byte
+	for at, window := 0, 2; at < len(stream); {
+		piece := trimIncompleteUTF8([]byte(stream[at:min(at+window, len(stream))]))
+		got = append(got, piece...)
+		at += len(piece)
+		if len(piece) == 0 {
+			window++
+		}
+	}
+	assert.Equal(t, stream, string(got))
+}
+
+// TestLogChunkResponseJSON pins the F4 wire shape: Data is UTF-8 text for
+// readers that predate Raw, Raw the same bytes in base64, and an empty page
+// omits Raw.
+func TestLogChunkResponseJSON(t *testing.T) {
+	raw, err := json.Marshal(LogChunkResponse{Data: "\u4e2d\n", Raw: []byte("\u4e2d\n"), Offset: 0, NextOffset: 4, Finished: false, WorkerID: "r-x"})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"data":"\u4e2d\n","raw":"5LitCg==","offset":0,"nextOffset":4,"finished":false,"workerID":"r-x"}`, string(raw))
+
+	raw, err = json.Marshal(LogChunkResponse{Offset: 5, NextOffset: 5, Finished: true, Phase: "Succeeded"})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"data":"","offset":5,"nextOffset":5,"finished":true,"phase":"Succeeded"}`, string(raw))
+
+	// Both generations of reader decode the same response.
+	var back LogChunkResponse
+	require.NoError(t, json.Unmarshal([]byte(`{"data":"\u4e2d\n","raw":"5LitCg=="}`), &back))
+	assert.Equal(t, "\u4e2d\n", back.Data)
+	assert.Equal(t, "\u4e2d\n", string(back.Raw))
+	back = LogChunkResponse{}
+	require.NoError(t, json.Unmarshal([]byte(`{"data":"legacy"}`), &back))
+	assert.Equal(t, "legacy", back.Data)
+	assert.Nil(t, back.Raw, "a broker without Raw still serves Data")
+}
+
+// TestLogPage covers the F4 boundary rule: a page ending inside a multi-byte
+// character is held back whenever more of the log is still to come, which
+// includes a page of a finished log that stopped at the page limit.
+func TestLogPage(t *testing.T) {
+	const page = int64(maxLogReadBytes)
+	lead := "x\u4e2d" // a complete rune after one ASCII byte
+	for _, tc := range []struct {
+		name           string
+		data           []byte
+		total          int64
+		finished       bool
+		wantData       string
+		wantNextOffset int64
+	}{
+		{"last page of a finished log is delivered as is", []byte("y\xe4"), 19, true, "y\xe4", 19},
+		{"running log holds back a split rune", []byte("y\xe4"), 19, false, "y", 18},
+		{"finished log with more pages holds back a split rune", []byte("y\xe4"), 25, true, "y", 18},
+		{"a rune completing on the page is kept when more follows", []byte(lead), 25, true, lead, 21},
+		{"empty page", nil, 19, false, "", 17},
+		{"reader past a restarted attempt is rewound", nil, 0, false, "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := logPage(17, tc.data, tc.total, tc.finished)
+			assert.Equal(t, tc.wantData, got.Data)
+			assert.Equal(t, tc.wantData, string(got.Raw))
+			assert.Equal(t, int64(17), got.Offset)
+			assert.Equal(t, tc.wantNextOffset, got.NextOffset)
+			assert.Equal(t, tc.finished, got.Finished)
+		})
+	}
+	// A full page of a finished log that ends inside a 3-byte rune is cut
+	// back to the page's last complete character; the next page carries the rune whole.
+	full := append(bytes.Repeat([]byte("a"), int(page)-1), "\u4e2d"...)
+	first := logPage(0, full[:page], int64(len(full)), true)
+	assert.Equal(t, page-1, int64(len(first.Raw)))
+	assert.Equal(t, page-1, first.NextOffset)
+	second := logPage(first.NextOffset, full[first.NextOffset:], int64(len(full)), true)
+	assert.Equal(t, "\u4e2d", second.Data)
+	assert.Equal(t, int64(len(full)), second.NextOffset)
+	assert.Equal(t, full, append(append([]byte{}, first.Raw...), second.Raw...))
+}
+
+// TestAdminSlotsIsolatedFromWorkerSlots covers the P2 fix: admin traffic is
+// admitted from its own pool, so neither kind of request can starve the other.
+func TestAdminSlotsIsolatedFromWorkerSlots(t *testing.T) {
+	// No admin token: the admin route answers 404 before it touches the
+	// database, which lets the test observe slot acquisition alone.
+	s, err := NewServer(&sql.DB{}, Config{Namespace: "builds", Pool: "build", PluginToken: strings.Repeat("p", 40), Concurrency: 4})
+	require.NoError(t, err)
+	require.Equal(t, 64, cap(s.adminSlots))
+	require.Equal(t, 128, cap(s.slots))
+
+	fill := func(slots chan struct{}) {
+		for len(slots) < cap(slots) {
+			slots <- struct{}{}
+		}
+	}
+	drain := func(slots chan struct{}) {
+		for len(slots) > 0 {
+			<-slots
+		}
+	}
+	admin := func() int {
+		rec := httptest.NewRecorder()
+		s.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, AdminPathPrefix+"fleet", nil))
+		return rec.Code
+	}
+	// A POST to the artifact download endpoint is rejected on method before
+	// authentication, so it too never reaches the database.
+	worker := func() int {
+		rec := httptest.NewRecorder()
+		s.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, api.APIPathPrefix+api.ArtifactInputPath, nil))
+		return rec.Code
+	}
+
+	t.Run("worker slots exhausted still admits admin requests", func(t *testing.T) {
+		fill(s.slots)
+		defer drain(s.slots)
+		assert.Equal(t, http.StatusNotFound, admin(), "the admin route must not take a worker slot")
+		assert.Equal(t, http.StatusTooManyRequests, worker())
+	})
+	t.Run("admin slots exhausted still admits worker requests", func(t *testing.T) {
+		fill(s.adminSlots)
+		defer drain(s.adminSlots)
+		assert.Equal(t, http.StatusTooManyRequests, admin())
+		assert.Equal(t, http.StatusMethodNotAllowed, worker(), "a worker route must not take an admin slot")
+	})
 }
 
 func TestAdminDisabledWhenTokenUnset(t *testing.T) {

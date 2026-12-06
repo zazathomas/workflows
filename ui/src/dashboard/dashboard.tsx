@@ -1,4 +1,5 @@
 import {Page} from 'argo-ui/src/components/page/page';
+import classNames from 'classnames';
 import * as React from 'react';
 import {useEffect, useRef, useState} from 'react';
 import {Link, RouteComponentProps} from 'react-router-dom';
@@ -9,7 +10,7 @@ import {ErrorNotice} from '../shared/components/error-notice';
 import {Loading} from '../shared/components/loading';
 import {NamespaceFilter} from '../shared/components/namespace-filter';
 import {PageHero, PageHeroPill} from '../shared/components/page-hero';
-import {PhaseIcon} from '../shared/components/phase-icon';
+import {PhaseChip} from '../shared/components/phase-chip';
 import {Timestamp} from '../shared/components/timestamp';
 import {ZeroState} from '../shared/components/zero-state';
 import {ago, formatDuration, wfDuration} from '../shared/duration';
@@ -26,9 +27,40 @@ const RECENT_RUNS = 8;
 const UPCOMING_SCHEDULES = 5;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
+type StatTone = 'running' | 'pending' | 'succeeded';
+
+/** A hero stat tile: a 32px tinted square for the icon on the left, the uppercase micro-label over a bold tabular value on the right. */
+function StatTile({tone, icon, label, value}: {tone?: StatTone; icon: string; label: string; value: string | number}) {
+    return (
+        <div className={classNames('dashboard__kpi', tone && `dashboard__kpi--${tone}`)}>
+            <span className='dashboard__kpi-icon' aria-hidden='true'>
+                <i className={`fa fa-${icon}`} />
+            </span>
+            <span className='dashboard__kpi-text'>
+                <span className='dashboard__kpi-label'>{label}</span>
+                <span className='dashboard__kpi-value'>{value}</span>
+            </span>
+        </div>
+    );
+}
+
+/** A section heading in the Curio style: the uppercase eyebrow over the title, with optional actions on the right. */
+function SectionHeading({eyebrow, title, actions}: {eyebrow: string; title: React.ReactNode; actions?: React.ReactNode}) {
+    return (
+        <div className='dashboard__section-heading'>
+            <div>
+                <p className='ui-eyebrow'>{eyebrow}</p>
+                <h3 className='ui-section-title'>{title}</h3>
+            </div>
+            {actions}
+        </div>
+    );
+}
+
 /**
- * AWX-style dashboard: KPI cards, a runs-per-day chart, recent runs, upcoming
- * schedules and a \"needs attention\" strip.
+ * Operational overview: Curio stat tiles in the hero, a runs-per-day chart,
+ * recent runs, upcoming schedules and a "needs attention" strip, on flat
+ * bordered panels with hairline-divided rows.
  */
 export function Dashboard({match, history}: RouteComponentProps<any>) {
     const isFirstRender = useRef(true);
@@ -165,41 +197,11 @@ export function Dashboard({match, history}: RouteComponentProps<any>) {
                 }>
                 {workflows && (
                     <div className='dashboard__kpis'>
-                        <div className='dashboard__kpi dashboard__kpi--running'>
-                            <div className='dashboard__kpi-head'>
-                                <span className='dashboard__kpi-label'>Running now</span>
-                                <i className='fa fa-sync-alt dashboard__kpi-icon' aria-hidden='true' />
-                            </div>
-                            <span className='dashboard__kpi-value'>{active.length}</span>
-                        </div>
-                        <div className='dashboard__kpi dashboard__kpi--pending'>
-                            <div className='dashboard__kpi-head'>
-                                <span className='dashboard__kpi-label'>Pending</span>
-                                <i className='fa fa-clock dashboard__kpi-icon' aria-hidden='true' />
-                            </div>
-                            <span className='dashboard__kpi-value'>{pending.length}</span>
-                        </div>
-                        <div className='dashboard__kpi'>
-                            <div className='dashboard__kpi-head'>
-                                <span className='dashboard__kpi-label'>Runs today</span>
-                                <i className='fa fa-stream dashboard__kpi-icon' aria-hidden='true' />
-                            </div>
-                            <span className='dashboard__kpi-value'>{todayRuns.length}</span>
-                        </div>
-                        <div className='dashboard__kpi dashboard__kpi--succeeded'>
-                            <div className='dashboard__kpi-head'>
-                                <span className='dashboard__kpi-label'>Success (7d)</span>
-                                <i className='fa fa-check-circle dashboard__kpi-icon' aria-hidden='true' />
-                            </div>
-                            <span className='dashboard__kpi-value'>{successRate === undefined ? '-' : successRate + '%'}</span>
-                        </div>
-                        <div className='dashboard__kpi'>
-                            <div className='dashboard__kpi-head'>
-                                <span className='dashboard__kpi-label'>Avg duration (7d)</span>
-                                <i className='fa fa-stopwatch dashboard__kpi-icon' aria-hidden='true' />
-                            </div>
-                            <span className='dashboard__kpi-value'>{averageDuration === undefined ? '-' : formatDuration(averageDuration)}</span>
-                        </div>
+                        <StatTile tone='running' icon='sync-alt' label='Running now' value={active.length} />
+                        <StatTile tone='pending' icon='clock' label='Pending' value={pending.length} />
+                        <StatTile icon='stream' label='Runs today' value={todayRuns.length} />
+                        <StatTile tone='succeeded' icon='check-circle' label='Success (7d)' value={successRate === undefined ? '-' : successRate + '%'} />
+                        <StatTile icon='stopwatch' label='Avg duration (7d)' value={averageDuration === undefined ? '-' : formatDuration(averageDuration)} />
                     </div>
                 )}
             </PageHero>
@@ -219,13 +221,18 @@ export function Dashboard({match, history}: RouteComponentProps<any>) {
                         </div>
                         {needsAttention.length > 0 && (
                             <section className='dashboard__attention' aria-label='Needs attention'>
-                                <h3>
-                                    <i className='fa fa-exclamation-triangle' aria-hidden='true' /> Needs attention
-                                </h3>
+                                <SectionHeading
+                                    eyebrow='Last 24 hours'
+                                    title={
+                                        <>
+                                            <i className='fa fa-exclamation-triangle' aria-hidden='true' /> Needs attention
+                                        </>
+                                    }
+                                />
                                 <ul>
                                     {needsAttention.slice(0, 5).map(wf => (
                                         <li key={wf.metadata.uid}>
-                                            <PhaseIcon value={wf.status.phase} />{' '}
+                                            <PhaseChip phase={wf.status.phase} />{' '}
                                             <Link to={uiUrl(`workflows/${wf.metadata.namespace}/${wf.metadata.name}`)}>{wf.metadata.name}</Link>{' '}
                                             <span className='dashboard__muted'>{ago(new Date(wf.status.finishedAt))}</span>
                                         </li>
@@ -242,21 +249,24 @@ export function Dashboard({match, history}: RouteComponentProps<any>) {
                         )}
                         <div className='dashboard__grid'>
                             <section className='dashboard__panel' aria-label='Runs per day'>
-                                <h3>Runs per day (last {CHART_DAYS} days)</h3>
+                                <SectionHeading eyebrow='Activity' title={`Runs per day (last ${CHART_DAYS} days)`} />
                                 <RunsPerDayChart workflows={workflows || []} />
                             </section>
                             <section className='dashboard__panel' aria-label='Recent runs'>
-                                <h3>
-                                    Recent runs{' '}
-                                    <button
-                                        type='button'
-                                        className={`argo-button argo-button--base-o dashboard__failed-first ${failedFirst ? 'active' : ''}`}
-                                        aria-pressed={failedFirst}
-                                        title='Show failed runs first'
-                                        onClick={() => setFailedFirst(value => !value)}>
-                                        <i className='fa fa-exclamation-triangle' aria-hidden='true' /> Failed first
-                                    </button>
-                                </h3>
+                                <SectionHeading
+                                    eyebrow='Runs'
+                                    title='Recent runs'
+                                    actions={
+                                        <button
+                                            type='button'
+                                            className={classNames('argo-button argo-button--base-o argo-button--sm dashboard__failed-first', failedFirst && 'active')}
+                                            aria-pressed={failedFirst}
+                                            title='Show failed runs first'
+                                            onClick={() => setFailedFirst(value => !value)}>
+                                            <i className='fa fa-exclamation-triangle' aria-hidden='true' /> Failed first
+                                        </button>
+                                    }
+                                />
                                 {recentRuns.length === 0 ? (
                                     <ZeroState title='No runs yet'>
                                         <p>
@@ -267,8 +277,10 @@ export function Dashboard({match, history}: RouteComponentProps<any>) {
                                     <ul className='dashboard__runs'>
                                         {recentRuns.map(wf => (
                                             <li key={wf.metadata.uid}>
-                                                <PhaseIcon value={wf.status.phase} />{' '}
-                                                <Link to={uiUrl(`workflows/${wf.metadata.namespace}/${wf.metadata.name}?uid=${wf.metadata.uid}`)}>{wf.metadata.name}</Link>
+                                                <PhaseChip phase={wf.status.phase} />
+                                                <Link className='dashboard__row-name' to={uiUrl(`workflows/${wf.metadata.namespace}/${wf.metadata.name}?uid=${wf.metadata.uid}`)}>
+                                                    {wf.metadata.name}
+                                                </Link>
                                                 <span className='dashboard__muted'>{formatDuration(wfDuration(wf.status))}</span>
                                                 <span className='dashboard__muted'>
                                                     <Timestamp date={wf.status.startedAt} compact />
@@ -279,32 +291,34 @@ export function Dashboard({match, history}: RouteComponentProps<any>) {
                                 )}
                             </section>
                             <section className='dashboard__panel' aria-label='Most-run jobs'>
-                                <h3>Most-run jobs</h3>
+                                <SectionHeading eyebrow='Jobs' title='Most-run jobs' />
                                 {mostRunJobs.length === 0 ? (
                                     <p className='dashboard__muted'>No runs of jobs yet.</p>
                                 ) : (
                                     <ul className='dashboard__jobs'>
                                         {mostRunJobs.map(([job, stats]) => (
                                             <li key={job}>
-                                                <i className='fa fa-window-maximize' aria-hidden='true' />{' '}
-                                                <Link to={uiUrl('workflow-templates/' + (namespace || '') + (namespace ? '/' : '') + job)}>{job}</Link>
+                                                <Link className='dashboard__row-name' to={uiUrl('workflow-templates/' + (namespace || '') + (namespace ? '/' : '') + job)}>
+                                                    {job}
+                                                </Link>
                                                 <span className='dashboard__muted'>{stats.count} runs</span>
-                                                {stats.lastPhase && <PhaseIcon value={stats.lastPhase} />}
+                                                {stats.lastPhase && <PhaseChip phase={stats.lastPhase} />}
                                             </li>
                                         ))}
                                     </ul>
                                 )}
                             </section>
                             <section className='dashboard__panel' aria-label='Upcoming schedules'>
-                                <h3>Upcoming schedules</h3>
+                                <SectionHeading eyebrow='Schedules' title='Upcoming schedules' />
                                 {upcoming.length === 0 ? (
                                     <p className='dashboard__muted'>No active schedules.</p>
                                 ) : (
                                     <ul className='dashboard__schedules'>
                                         {upcoming.map(({cron, next}) => (
                                             <li key={`${cron.metadata.namespace}/${cron.metadata.name}`}>
-                                                <i className='fa fa-clock' aria-hidden='true' />{' '}
-                                                <Link to={uiUrl(`cron-workflows/${cron.metadata.namespace}/${cron.metadata.name}`)}>{cron.metadata.name}</Link>
+                                                <Link className='dashboard__row-name' to={uiUrl(`cron-workflows/${cron.metadata.namespace}/${cron.metadata.name}`)}>
+                                                    {cron.metadata.name}
+                                                </Link>
                                                 <span className='dashboard__muted'>
                                                     <Timestamp date={next} />
                                                 </span>

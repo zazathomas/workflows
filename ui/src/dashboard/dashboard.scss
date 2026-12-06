@@ -1,3 +1,7 @@
+// Overview dashboard: Curio stat tiles in the hero and flat bordered panels
+// whose lists are divided by hairlines. Every colour, radius, shadow and type
+// size is a token from `shared/theme-tokens.scss`; this file holds layout only.
+
 .dashboard {
     padding: var(--space-4) var(--space-5) var(--space-6);
 }
@@ -32,6 +36,11 @@
     }
 }
 
+// Stat tiles ---------------------------------------------------------------
+// A horizontal tile: a 32px tinted square holding the icon on the left, the
+// uppercase micro-label over a bold tabular value on the right. Like every
+// other surface it is flat; the 1px border is the whole elevation.
+
 .dashboard__kpis {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -44,7 +53,8 @@
     }
 }
 
-@container (min-width: 820px) {
+// Five across only once each tile has room for its label on one line.
+@container (min-width: 1000px) {
     .dashboard__kpis {
         grid-template-columns: repeat(5, minmax(0, 1fr));
     }
@@ -52,95 +62,69 @@
 
 .dashboard__kpi {
     display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
-    padding: var(--space-3) var(--space-4);
+    flex-direction: row;
+    align-items: center;
+    gap: var(--space-3);
+    min-width: 0;
+    padding: var(--space-3);
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
     background: var(--surface);
-    box-shadow: var(--shadow-card);
-}
-
-.dashboard__kpi-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-2);
 }
 
 .dashboard__kpi-icon {
-    color: var(--accent);
-    font-size: var(--text-sm);
+    display: inline-flex;
+    width: 32px;
+    height: 32px;
+    flex: 0 0 32px;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius-md);
+    background: var(--accent-soft);
+    color: var(--accent-soft-text);
+    font-size: var(--text-md);
 }
 
-.dashboard__kpi--running .dashboard__kpi-icon,
-.dashboard__kpi--running .dashboard__kpi-value {
+.dashboard__kpi--running .dashboard__kpi-icon {
+    background: var(--status-running-soft);
     color: var(--status-running-text);
 }
 
-.dashboard__kpi--pending .dashboard__kpi-icon,
-.dashboard__kpi--pending .dashboard__kpi-value {
+.dashboard__kpi--pending .dashboard__kpi-icon {
+    background: var(--status-pending-soft);
     color: var(--status-pending-text);
 }
 
-.dashboard__kpi--succeeded .dashboard__kpi-icon,
-.dashboard__kpi--succeeded .dashboard__kpi-value {
+.dashboard__kpi--succeeded .dashboard__kpi-icon {
+    background: var(--status-succeeded-soft);
     color: var(--status-succeeded-text);
 }
 
-.dashboard__kpi-value {
-    color: var(--text-strong);
-    font-size: var(--text-xl);
-    font-variant-numeric: tabular-nums;
-    font-weight: 700;
-    line-height: 1.15;
+.dashboard__kpi-text {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
 }
 
 .dashboard__kpi-label {
     color: var(--text-secondary);
-    font-size: var(--text-xs);
-    font-weight: 500;
+    font-size: var(--text-2xs);
+    font-weight: 700;
+    letter-spacing: 0.09em;
+    line-height: 1.4;
+    text-transform: uppercase;
 }
 
-.dashboard__attention {
-    margin-bottom: var(--space-4);
-    padding: var(--space-2) var(--space-4) var(--space-3);
-    border: 1px solid var(--status-failed-text);
-    border-radius: var(--radius-lg);
-    background: var(--status-failed-soft);
-
-    h3 {
-        color: var(--status-failed-text);
-    }
-
-    a {
-        color: var(--status-failed-text);
-        text-decoration: underline;
-    }
+.dashboard__kpi-value {
+    color: var(--text-strong);
+    font-size: var(--text-2xl);
+    font-variant-numeric: tabular-nums;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    line-height: 1.15;
 }
 
-.dashboard__attention ul,
-.dashboard__runs,
-.dashboard__schedules {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-}
-
-.dashboard__attention li,
-.dashboard__runs li,
-.dashboard__schedules li {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-}
-
-.dashboard__muted {
-    color: var(--text-muted);
-}
+// Panels -------------------------------------------------------------------
 
 .dashboard__grid {
     display: flex;
@@ -151,22 +135,117 @@
 .dashboard__panel {
     min-width: 300px;
     flex: 1 1 340px;
-    padding: var(--space-3) var(--space-4);
+    padding: var(--space-4);
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
     background: var(--surface);
-    box-shadow: var(--shadow-card);
+}
 
-    h3 {
+// The eyebrow and the title stack on the left; a panel action sits on the
+// right, aligned with the title.
+.dashboard__section-heading {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: var(--space-3);
+    margin-bottom: var(--space-3);
+}
+
+// A failed run is an alert, so this strip keeps the failed tint instead of
+// the plain surface the panels use.
+.dashboard__attention {
+    margin-bottom: var(--space-4);
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--status-failed-text);
+    border-radius: var(--radius-lg);
+    background: var(--status-failed-soft);
+
+    .ui-eyebrow {
+        color: var(--status-failed-text);
+    }
+
+    .ui-section-title {
         display: flex;
         align-items: center;
         gap: var(--space-2);
-        margin: 0 0 var(--space-3);
-        color: var(--text-strong);
-        font-size: var(--text-md);
-        font-weight: 600;
+        color: var(--status-failed-text);
+    }
+
+    a {
+        color: var(--status-failed-text);
+        text-decoration: underline;
+    }
+
+    ul {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+    }
+
+    li {
+        display: flex;
+        align-items: center;
+        gap: var(--space-2);
     }
 }
+
+// Lists --------------------------------------------------------------------
+// Rows divided by hairlines. The name link takes the remaining width and
+// truncates; the muted metadata stays on the right. The last row has no
+// divider, so it does not double the panel's own edge.
+
+.dashboard__runs,
+.dashboard__schedules,
+.dashboard__jobs {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+
+    li {
+        display: flex;
+        align-items: center;
+        gap: var(--space-3);
+        padding: var(--space-2) 0;
+        border-bottom: 1px solid var(--border);
+
+        &:last-child {
+            border-bottom: 0;
+        }
+    }
+
+    .dashboard__muted {
+        flex: 0 0 auto;
+        font-size: var(--text-xs);
+        white-space: nowrap;
+    }
+}
+
+.dashboard__row-name {
+    min-width: 0;
+    flex: 1 1 auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.dashboard__muted {
+    color: var(--text-muted);
+}
+
+// The pressed state of the "Failed first" toggle: the accent-soft fill and
+// the accent ring of an outline button's hover state, kept while pressed.
+.dashboard__failed-first {
+    &.active {
+        background-color: var(--accent-soft);
+        color: var(--accent-soft-text);
+        box-shadow: inset 0 0 0 1px var(--accent);
+    }
+}
+
+// Chart --------------------------------------------------------------------
 
 .dashboard__chart {
     display: flex;
@@ -211,34 +290,4 @@
     margin-top: var(--space-1);
     color: var(--text-muted);
     font-size: var(--text-2xs);
-}
-
-.dashboard__failed-first {
-    margin-left: var(--space-2);
-    padding: 2px 8px;
-    font-size: var(--text-2xs);
-
-    &.active {
-        border-color: var(--accent);
-        background: var(--accent-soft);
-        color: var(--accent-soft-text);
-        font-weight: 600;
-    }
-}
-
-.dashboard__jobs {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-
-    li {
-        display: flex;
-        align-items: center;
-        gap: var(--space-2);
-        padding: 3px 0;
-    }
-
-    .argo-icon- {
-        color: var(--text-muted);
-    }
 }

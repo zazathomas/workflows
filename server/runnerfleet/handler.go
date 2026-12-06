@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"time"
 	"unicode"
 
+	"golang.org/x/sync/errgroup"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -24,6 +26,7 @@ import (
 	"github.com/argoproj/argo-workflows/v4/runner/broker"
 	"github.com/argoproj/argo-workflows/v4/server/auth"
 	authutil "github.com/argoproj/argo-workflows/v4/util/auth"
+	"github.com/argoproj/argo-workflows/v4/workflow/hydrator"
 )
 
 const (
@@ -31,12 +34,22 @@ const (
 	PathPrefix = "/api/v1/extensions/runner-fleet"
 	// actorHeader records who made a change in the broker's audit metadata.
 	actorHeader = "X-Argo-Actor"
+	// maxLogStreamsEnv bounds how many remote log streams one argo-server replica serves at once.
+	maxLogStreamsEnv = "ARGO_SERVER_MAX_REMOTE_LOG_STREAMS"
+	// DefaultMaxLogStreams is the stream cap used when maxLogStreamsEnv is unset.
+	DefaultMaxLogStreams = 64
 	// maxActorBytes caps the actor header the same way the broker caps the value it stores.
 	maxActorBytes        = 128
 	maxBrokerResponse    = 2 << 20
 	maxCredentialRequest = 512 << 10
 	defaultPollInterval  = time.Second
+	// maxPollInterval caps the delay an idle log stream waits between two polls.
+	maxPollInterval      = 5 * time.Second
 	maxMissingJobRetries = 30
+	// defaultFleetTimeout bounds one broker fleet request, so a slow broker delays the
+	// Runner Fleet page by at most this long; fleetConcurrency brokers are asked at once.
+	defaultFleetTimeout = 4 * time.Second
+	defaultFleetFetches = 16
 )
 
 // PoolSnapshot extends broker.FleetSnapshot with an optional connectivity error so one
@@ -61,18 +74,81 @@ type Handler struct {
 	canOperate       func(ctx context.Context, namespace string) (bool, error)
 	// canManageCredentials gates credential writes in addition to canOperate.
 	canManageCredentials func(ctx context.Context, namespace string) (bool, error)
-	pollInterval         time.Duration
+	// hydrator expands compressed and offloaded node status before a Workflow is read; nil
+	// leaves the Workflow as fetched.
+	hydrator hydrator.Interface
+	// pollInterval is the delay between two log polls once the log is caught up, and
+	// maxPollInterval the delay that empty polls back off to.
+	pollInterval    time.Duration
+	maxPollInterval time.Duration
+	// logStreams admits at most cap remote log streams at a time.
+	logStreams chan struct{}
+	// fleetTimeout bounds each broker request made for the fleet, and fleetConcurrency
+	// limits how many brokers are asked at once.
+	fleetTimeout     time.Duration
+	fleetConcurrency int
 }
 
-// NewHandler constructs a Runner Fleet HTTP handler backed by the configured broker endpoints.
-func NewHandler(brokers []BrokerEndpoint, managedNamespace string) *Handler {
+// Option tunes a Handler. The defaults suit production; the options exist so tests can
+// shrink delays and limits.
+type Option func(*Handler)
+
+// WithMaxLogStreams bounds how many remote log streams the handler serves at once.
+// A value of zero or less selects DefaultMaxLogStreams.
+func WithMaxLogStreams(n int) Option {
+	return func(h *Handler) {
+		if n > 0 {
+			h.logStreams = make(chan struct{}, n)
+		}
+	}
+}
+
+// WithPollInterval sets the delay between two log polls once the log is caught up and
+// the delay that empty polls back off to. Values of zero or less are ignored.
+func WithPollInterval(base, max time.Duration) Option {
+	return func(h *Handler) {
+		if base > 0 {
+			h.pollInterval = base
+		}
+		if max > 0 {
+			h.maxPollInterval = max
+		}
+	}
+}
+
+// WithFleetTimeout bounds each broker request made for the fleet.
+func WithFleetTimeout(d time.Duration) Option {
+	return func(h *Handler) {
+		if d > 0 {
+			h.fleetTimeout = d
+		}
+	}
+}
+
+// MaxLogStreamsFromEnv reads the per-replica cap on remote log streams.
+func MaxLogStreamsFromEnv() (int, error) {
+	raw := strings.TrimSpace(os.Getenv(maxLogStreamsEnv))
+	if raw == "" {
+		return DefaultMaxLogStreams, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n <= 0 {
+		return 0, fmt.Errorf("%s must be a positive integer; got %q", maxLogStreamsEnv, raw)
+	}
+	return n, nil
+}
+
+// NewHandler constructs a Runner Fleet HTTP handler backed by the configured broker
+// endpoints. The hydrator expands compressed and offloaded node status before a
+// Workflow is read and may be nil.
+func NewHandler(brokers []BrokerEndpoint, managedNamespace string, hydrator hydrator.Interface, opts ...Option) *Handler {
 	byKey := make(map[string]BrokerEndpoint, len(brokers))
 	copied := make([]BrokerEndpoint, len(brokers))
 	copy(copied, brokers)
 	for _, ep := range copied {
 		byKey[ep.Namespace+"/"+ep.Pool] = ep
 	}
-	return &Handler{
+	h := &Handler{
 		brokers:          copied,
 		byKey:            byKey,
 		managedNamespace: managedNamespace,
@@ -83,8 +159,17 @@ func NewHandler(brokers []BrokerEndpoint, managedNamespace string) *Handler {
 			// auth.CanI checks the argoproj.io group; secrets are a core resource.
 			return authutil.CanI(ctx, auth.GetKubeClient(ctx), []string{"update"}, "", namespace, "secrets")
 		},
-		pollInterval: defaultPollInterval,
+		hydrator:         hydrator,
+		pollInterval:     defaultPollInterval,
+		maxPollInterval:  maxPollInterval,
+		fleetTimeout:     defaultFleetTimeout,
+		fleetConcurrency: defaultFleetFetches,
+		logStreams:       make(chan struct{}, DefaultMaxLogStreams),
 	}
+	for _, opt := range opts {
+		opt(h)
+	}
+	return h
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -159,26 +244,49 @@ func (h *Handler) handleFleet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	pools := make([]PoolSnapshot, 0, len(authorized))
-	for _, ep := range authorized {
-		snap, err := fetchFleet(r.Context(), ep)
-		if err != nil {
-			pools = append(pools, PoolSnapshot{
-				FleetSnapshot: broker.FleetSnapshot{
-					Namespace:  ep.Namespace,
-					Pool:       ep.Pool,
-					Health:     broker.PoolHealth{Status: "offline"},
-					Workers:    []broker.WorkerStatus{},
-					ActiveJobs: []broker.ActiveJob{},
-					ServerTime: time.Now().UTC(),
-				},
-				Error: err.Error(),
-			})
-			continue
-		}
-		pools = append(pools, PoolSnapshot{FleetSnapshot: snap})
+	pools := make([]PoolSnapshot, len(authorized))
+	// Every broker is asked at once, up to fleetConcurrency at a time, and each answer
+	// lands at its pool's position so the response keeps the configured order.
+	group, groupCtx := errgroup.WithContext(r.Context())
+	group.SetLimit(h.fleetConcurrency)
+	for i, ep := range authorized {
+		group.Go(func() error {
+			pools[i] = h.fleetSnapshot(groupCtx, ep)
+			return nil
+		})
 	}
+	// A broker that cannot be reached is reported in its own pool, not as a failed request.
+	_ = group.Wait()
 	writeJSON(w, http.StatusOK, FleetResponse{Configured: true, Pools: pools})
+}
+
+// fleetSnapshot fetches one pool's snapshot with a bounded wait. A broker that is down,
+// unhealthy, or slow is reported as an offline pool carrying the reason, so that it
+// neither blocks the other pools nor hides which broker is affected.
+func (h *Handler) fleetSnapshot(ctx context.Context, ep BrokerEndpoint) PoolSnapshot {
+	offline := func(reason string) PoolSnapshot {
+		return PoolSnapshot{
+			FleetSnapshot: broker.FleetSnapshot{
+				Namespace:  ep.Namespace,
+				Pool:       ep.Pool,
+				Health:     broker.PoolHealth{Status: "offline"},
+				Workers:    []broker.WorkerStatus{},
+				ActiveJobs: []broker.ActiveJob{},
+				ServerTime: time.Now().UTC(),
+			},
+			Error: reason,
+		}
+	}
+	callCtx, cancel := context.WithTimeout(ctx, h.fleetTimeout)
+	defer cancel()
+	snap, err := fetchFleet(callCtx, ep)
+	if err != nil {
+		if errors.Is(callCtx.Err(), context.DeadlineExceeded) {
+			return offline("runner broker did not respond in time")
+		}
+		return offline(err.Error())
+	}
+	return PoolSnapshot{FleetSnapshot: snap}
 }
 
 func (h *Handler) handleWorkerAction(w http.ResponseWriter, r *http.Request, rest string) {
@@ -197,14 +305,16 @@ func (h *Handler) handleWorkerAction(w http.ResponseWriter, r *http.Request, res
 		writeJSONError(w, http.StatusBadRequest, "invalid worker action")
 		return
 	}
-	// Unlike the credential routes below, worker actions validate the worker ID and
-	// resolve the pool before the RBAC check, so a malformed ID fails fast.
+	// The request is validated first, so a malformed ID fails fast with 400. The caller is
+	// then authorized before the pool is resolved, as on the credential routes: a 404 for
+	// an unconfigured pool would otherwise reveal which pools exist to someone without
+	// the operator permission.
+	if !h.authorize(w, r, h.canOperate, namespace, "update workflowtasksets") {
+		return
+	}
 	ep, ok := h.byKey[namespace+"/"+pool]
 	if !ok {
 		writeJSONError(w, http.StatusNotFound, "runner pool is not configured")
-		return
-	}
-	if !h.authorize(w, r, h.canOperate, namespace, "update workflowtasksets") {
 		return
 	}
 
@@ -228,7 +338,7 @@ func (h *Handler) handleWorkerAction(w http.ResponseWriter, r *http.Request, res
 		writeJSONError(w, http.StatusInternalServerError, "could not construct broker request")
 		return
 	}
-	req.Header.Set("Authorization", "Bearer "+ep.Token)
+	req.Header.Set("Authorization", "Bearer "+ep.tokenFor(http.MethodPost))
 	if len(body) > 0 {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -240,15 +350,7 @@ func (h *Handler) handleWorkerAction(w http.ResponseWriter, r *http.Request, res
 	defer func() { _ = res.Body.Close() }()
 	raw, _ := io.ReadAll(io.LimitReader(res.Body, maxBrokerResponse))
 	if res.StatusCode != http.StatusOK {
-		status := res.StatusCode
-		if status >= 500 {
-			status = http.StatusBadGateway
-		}
-		msg := strings.TrimSpace(string(raw))
-		if msg == "" {
-			msg = http.StatusText(res.StatusCode)
-		}
-		writeJSONError(w, status, msg)
+		writeBrokerError(w, res.StatusCode, raw)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -350,7 +452,7 @@ func (h *Handler) proxyCredentials(w http.ResponseWriter, r *http.Request, ep Br
 		writeJSONError(w, http.StatusInternalServerError, "could not construct broker request")
 		return
 	}
-	req.Header.Set("Authorization", "Bearer "+ep.Token)
+	req.Header.Set("Authorization", "Bearer "+ep.tokenFor(r.Method))
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -377,15 +479,41 @@ func (h *Handler) proxyCredentials(w http.ResponseWriter, r *http.Request, ep Br
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(res.StatusCode)
 		_, _ = w.Write(raw)
-	case res.StatusCode == http.StatusServiceUnavailable || (res.StatusCode >= 400 && res.StatusCode < 500):
-		msg := strings.TrimSpace(string(raw))
-		if msg == "" {
-			msg = http.StatusText(res.StatusCode)
-		}
-		writeJSONError(w, res.StatusCode, msg)
 	default:
-		writeJSONError(w, http.StatusBadGateway, "runner broker unreachable")
+		writeBrokerError(w, res.StatusCode, raw)
 	}
+}
+
+// writeBrokerError relays a failed broker admin reply to the caller. The broker never
+// authenticates the caller, so a 401 or 403 means argo-server's own admin token was
+// rejected or lacks the scope for the call: both become a 502 that names the cause
+// without the broker's body, as a 401 passed through would send the UI to the login
+// page. 5xx replies other than 503 are hidden the same way, since they describe an
+// upstream fault rather than anything the caller did.
+func writeBrokerError(w http.ResponseWriter, status int, body []byte) {
+	msg := strings.TrimSpace(string(body))
+	if reason, refused := brokerRefusal(status); refused {
+		status, msg = http.StatusBadGateway, reason
+	} else if status >= 500 && status != http.StatusServiceUnavailable {
+		status, msg = http.StatusBadGateway, "runner broker unreachable"
+	}
+	if msg == "" {
+		msg = http.StatusText(status)
+	}
+	writeJSONError(w, status, msg)
+}
+
+// brokerRefusal explains a 401 or 403 from the broker. The broker authenticates only
+// argo-server's admin token, never the caller, so either status is a server-side token
+// problem; refused is false for every other status.
+func brokerRefusal(status int) (reason string, refused bool) {
+	switch status {
+	case http.StatusUnauthorized:
+		return "runner broker rejected the admin token configured on this server", true
+	case http.StatusForbidden:
+		return "the admin token configured on this server is not allowed to do that on the runner broker", true
+	}
+	return "", false
 }
 
 // limitedBody wraps a PUT body's MaxBytesReader so a body that exceeds the limit is
@@ -462,6 +590,17 @@ func (h *Handler) handleLogs(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Refuse the stream before any Kubernetes or broker call when this replica is already
+	// serving its cap.
+	select {
+	case h.logStreams <- struct{}{}:
+		defer func() { <-h.logStreams }()
+	default:
+		w.Header().Set("Retry-After", "5")
+		writeJSONError(w, http.StatusTooManyRequests, "too many remote log streams are open on this server, retry shortly")
+		return
+	}
+
 	wfClient := auth.GetWfClient(r.Context())
 	if wfClient == nil {
 		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
@@ -479,6 +618,14 @@ func (h *Handler) handleLogs(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSONError(w, http.StatusBadGateway, "could not fetch workflow")
 		return
+	}
+	// The controller compresses large node status and offloads what is still too big;
+	// the node only exists in the Workflow once either has been expanded.
+	if h.hydrator != nil {
+		if err := h.hydrator.Hydrate(r.Context(), wf); err != nil {
+			writeJSONError(w, http.StatusBadGateway, "could not read workflow node status")
+			return
+		}
 	}
 
 	node, ok := findNode(wf, nodeID)
@@ -515,16 +662,22 @@ func (h *Handler) handleLogs(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var offset int64
-	var pending string
+	// pending holds the bytes of the line being assembled. Lines are cut on the newline
+	// byte, which can never occur inside a multi-byte UTF-8 sequence, so a character split
+	// across two polls is written whole once its remaining bytes arrive.
+	var pending []byte
 	missingCount := 0
+	// delay is how long the loop sleeps before the next poll: the base interval while
+	// output arrives, doubling up to maxPollInterval while the broker has nothing new.
+	delay := h.pollInterval
 
-	emitLine := func(line string) {
-		if grepRe != nil && !grepRe.MatchString(line) {
+	emitLine := func(line []byte) {
+		if grepRe != nil && !grepRe.Match(line) {
 			return
 		}
 		payload, err := json.Marshal(map[string]any{
 			"result": map[string]string{
-				"content": line,
+				"content": string(line),
 				"podName": displayName,
 			},
 		})
@@ -556,38 +709,52 @@ func (h *Handler) handleLogs(w http.ResponseWriter, r *http.Request) {
 
 		if chunk.NextOffset < offset {
 			// Attempt restarted and cleared logs; reset buffer and rewind.
-			pending = ""
-			offset = chunk.NextOffset
-		} else {
-			offset = chunk.NextOffset
+			pending = nil
 		}
+		offset = chunk.NextOffset
 
-		if chunk.Data != "" {
-			pending += chunk.Data
+		data := chunkBytes(chunk)
+		if len(data) > 0 {
+			delay = h.pollInterval
+			pending = append(pending, data...)
 			for {
-				idx := strings.IndexByte(pending, '\n')
+				idx := bytes.IndexByte(pending, '\n')
 				if idx == -1 {
 					break
 				}
-				line := strings.TrimSuffix(pending[:idx], "\r")
+				line := bytes.TrimSuffix(pending[:idx], []byte("\r"))
 				pending = pending[idx+1:]
 				emitLine(line)
 			}
 		}
 
 		if chunk.Finished {
-			if pending != "" {
-				emitLine(strings.TrimSuffix(pending, "\r"))
+			if len(pending) > 0 {
+				emitLine(bytes.TrimSuffix(pending, []byte("\r")))
 			}
 			_, _ = fmt.Fprint(w, "event: done\ndata: {}\n\n")
 			flusher.Flush()
 			return
 		}
 
-		if !sleepContext(r.Context(), h.pollInterval) {
+		if !sleepContext(r.Context(), delay) {
 			return
 		}
+		if len(data) == 0 {
+			// Nothing new: wait longer next time, up to maxPollInterval.
+			delay = min(delay*2, h.maxPollInterval)
+		}
 	}
+}
+
+// chunkBytes returns one log page as the exact bytes the runner wrote. Current brokers
+// send them in Raw; Data is the same bytes as text for older readers and is all a broker
+// predating Raw sends.
+func chunkBytes(chunk broker.LogChunkResponse) []byte {
+	if len(chunk.Raw) > 0 {
+		return chunk.Raw
+	}
+	return []byte(chunk.Data)
 }
 
 func findNode(wf *wfv1.Workflow, nodeID string) (wfv1.NodeStatus, bool) {
@@ -651,13 +818,16 @@ func fetchFleet(ctx context.Context, ep BrokerEndpoint) (broker.FleetSnapshot, e
 	if err != nil {
 		return broker.FleetSnapshot{}, err
 	}
-	req.Header.Set("Authorization", "Bearer "+ep.Token)
+	req.Header.Set("Authorization", "Bearer "+ep.tokenFor(http.MethodGet))
 	res, err := ep.Client.Do(req)
 	if err != nil {
 		return broker.FleetSnapshot{}, errors.New("runner broker unreachable")
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != http.StatusOK {
+		if reason, refused := brokerRefusal(res.StatusCode); refused {
+			return broker.FleetSnapshot{}, errors.New(reason)
+		}
 		return broker.FleetSnapshot{}, fmt.Errorf("broker returned status %d", res.StatusCode)
 	}
 	var snap broker.FleetSnapshot
@@ -677,7 +847,7 @@ func fetchLogChunk(ctx context.Context, ep BrokerEndpoint, workflowUID, node str
 	if err != nil {
 		return broker.LogChunkResponse{}, 0, err
 	}
-	req.Header.Set("Authorization", "Bearer "+ep.Token)
+	req.Header.Set("Authorization", "Bearer "+ep.tokenFor(http.MethodGet))
 	res, err := ep.Client.Do(req)
 	if err != nil {
 		return broker.LogChunkResponse{}, 0, err

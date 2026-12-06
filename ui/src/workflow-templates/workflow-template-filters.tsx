@@ -41,8 +41,9 @@ export function WorkflowTemplateFilters({
         <section className='filter-bar' aria-labelledby='workflow-template-filters-heading'>
             <div className='filter-bar__header'>
                 <div className='filter-bar__heading-group'>
+                    <p className='ui-eyebrow filter-bar__eyebrow'>Filters</p>
                     <h2 id='workflow-template-filters-heading' className='filter-bar__heading'>
-                        Filters
+                        Narrow the list
                     </h2>
                     {activeFilterCount > 0 && <span className='filter-bar__count'>{activeFilterCount} active</span>}
                 </div>
@@ -111,7 +112,7 @@ export function WorkflowTemplateFilters({
                     />
                 </div>
                 <div className='filter-bar__field'>
-                    <label className='filter-bar__title' htmlFor='workflow-template-filter-mode'>
+                    <label className='filter-bar__title' htmlFor='workflow-template-filter-input-mode'>
                         Search by
                     </label>
                     <SearchModeFilter

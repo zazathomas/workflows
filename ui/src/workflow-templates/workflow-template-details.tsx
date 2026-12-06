@@ -214,11 +214,16 @@ export function WorkflowTemplateDetails({history, location, match}: RouteCompone
                         <p> You can create new workflow templates here or using the CLI. </p>
                     </ZeroState>
                 ) : (
-                    <>
-                        <h5>Recent runs</h5>
+                    <section className='job-recent-runs' aria-labelledby='job-recent-runs-heading'>
+                        <div className='job-recent-runs__header'>
+                            <p className='ui-eyebrow'>Job activity</p>
+                            <h2 id='job-recent-runs-heading' className='ui-section-title'>
+                                Recent runs
+                            </h2>
+                        </div>
                         <JobRunStats workflows={workflows} />
                         <WorkflowDetailsList workflows={workflows} columns={columns} />
-                    </>
+                    </section>
                 )}
             </>
         </Page>

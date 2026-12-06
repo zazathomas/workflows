@@ -1,24 +1,17 @@
 @import 'node_modules/argo-ui/src/styles/config';
 
-.argo-table-list {
-    margin: var(--space-4);
-}
+// The Jobs list is one flat bordered surface with divided rows. The token
+// layer's `.argo-table-list` rules carry that, so this page adds no margins,
+// borders or per-row gaps of its own: the table sits in `.filter-bar__results`
+// and so shares the filter bar's left edge and width.
 
-.workflow-templates-list {
-    padding: var(--space-4);
-
-    &__row-container {
-        a {
-            color: var(--text-primary);
-        }
-
-        a:hover {
-            color: var(--accent);
-        }
+.workflow-templates-list__row-container {
+    a {
+        color: var(--text-primary);
     }
 
-    .row {
-        min-width: 0;
+    a:hover {
+        color: var(--accent);
     }
 }
 
@@ -72,8 +65,4 @@
 
 .job-template-editor {
     padding-top: var(--space-6);
-}
-
-.row.pt-60 {
-    padding-top: 60px;
 }

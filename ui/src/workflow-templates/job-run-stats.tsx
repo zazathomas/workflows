@@ -34,20 +34,20 @@ export function JobRunStats({workflows}: {workflows: Workflow[]}) {
     return (
         <div className='job-run-stats' role='group' aria-label='Job statistics from recent runs'>
             <span className='job-run-stats__tile'>
-                <span className='job-run-stats__value'>{stats.total}</span>
                 <span className='job-run-stats__label'>Runs</span>
+                <span className='job-run-stats__value'>{stats.total}</span>
             </span>
             <span className='job-run-stats__tile'>
-                <span className='job-run-stats__value'>{stats.successRate === undefined ? '-' : stats.successRate + '%'}</span>
                 <span className='job-run-stats__label'>Success rate</span>
+                <span className='job-run-stats__value'>{stats.successRate === undefined ? '-' : stats.successRate + '%'}</span>
             </span>
             <span className='job-run-stats__tile'>
-                <span className='job-run-stats__value'>{stats.averageDuration === undefined ? '-' : formatDuration(stats.averageDuration)}</span>
                 <span className='job-run-stats__label'>Avg duration</span>
+                <span className='job-run-stats__value'>{stats.averageDuration === undefined ? '-' : formatDuration(stats.averageDuration)}</span>
             </span>
             <span className='job-run-stats__tile'>
-                <span className='job-run-stats__value'>{stats.lastStatus || '-'}</span>
                 <span className='job-run-stats__label'>Last run</span>
+                <span className='job-run-stats__value'>{stats.lastStatus || '-'}</span>
             </span>
         </div>
     );

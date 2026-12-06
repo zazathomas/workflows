@@ -42,8 +42,9 @@ export function CronWorkflowFilters({
         <section className='filter-bar' aria-labelledby='cron-workflow-filters-heading'>
             <div className='filter-bar__header'>
                 <div className='filter-bar__heading-group'>
+                    <p className='ui-eyebrow filter-bar__eyebrow'>Filters</p>
                     <h2 id='cron-workflow-filters-heading' className='filter-bar__heading'>
-                        Filters
+                        Narrow the list
                     </h2>
                     {activeFilterCount > 0 && <span className='filter-bar__count'>{activeFilterCount} active</span>}
                 </div>
@@ -74,7 +75,7 @@ export function CronWorkflowFilters({
                     />
                 </div>
                 <div className='filter-bar__field'>
-                    <label className='filter-bar__title' htmlFor='cron-workflow-filter-name'>
+                    <label className='filter-bar__title' htmlFor='cron-workflow-filter-name-mode'>
                         Search by
                     </label>
                     <SearchModeFilter

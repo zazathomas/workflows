@@ -1,29 +1,15 @@
-@import 'node_modules/argo-ui/src/styles/config';
+// The Schedules list is one flat bordered surface with divided rows. The token
+// layer's `.argo-table-list` rules carry that (a sunken head, hairline
+// dividers, a `--surface-hover` tint on hover), so this page adds no margins,
+// borders or per-row gaps of its own: the table sits in `.filter-bar__results`
+// and so shares the filter bar's left edge and width.
 
-.argo-table-list {
-  &__row:hover {
-    border-color: var(--border-strong);
-  }
-}
-
-.cron-workflows-list {
-  padding: 1em;
-
-  &__row-container {
+.cron-workflows-list__row-container {
     a {
-      color: $argo-color-gray-6;
+        color: var(--text-primary);
     }
 
     a:hover {
-      color: $argo-color-teal-5;
+        color: var(--accent);
     }
-  }
-
-  .row {
-    min-width: 0;
-  }
-}
-
-.row.pt-60 {
-  padding-top: 60px;
 }

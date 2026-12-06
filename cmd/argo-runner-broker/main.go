@@ -26,23 +26,20 @@ import (
 )
 
 const usage = "usage: argo-runner-broker serve | plugin | migrate | mint [ttl] | drain RUNNER_ID | revoke RUNNER_ID | " +
-	"credential list [--json] | credential set NAME (--from-env FILE | --entry KEY=VALUE)... | " +
-	"credential import FILE [--name NAME] | credential delete NAME | credential rekey --new-key-file FILE | credential keygen"
+	"credential list [--json] | credential set NAME (--from-env FILE | --entry KEY=VALUE)... [--allow-service-account SA]... [--allow-template NAME]... | " +
+	"credential import FILE [--name NAME] | credential delete NAME | credential rekey | credential keygen"
 
-const credentialUsage = "usage: argo-runner-broker credential list [--json] | set NAME (--from-env FILE | --entry KEY=VALUE)... | " +
-	"import FILE [--name NAME] | delete NAME | rekey --new-key-file FILE | keygen"
+const credentialUsage = "usage: argo-runner-broker credential list [--json] | set NAME (--from-env FILE | --entry KEY=VALUE)... " +
+	"[--allow-service-account SA]... [--allow-template NAME]... | import FILE [--name NAME] | delete NAME | rekey | keygen"
 
 const (
-	// credentialKeyBytes is the AES-256 key length the broker's credential store requires.
+	// credentialKeyBytes is the AES-256 key length of every key in the broker's credential keyring.
 	credentialKeyBytes = 32
 	// maxCredentialName is the longest credential name: a DNS label, as the broker requires.
 	maxCredentialName = 32
 )
 
-var (
-	errCredentialKey   = errors.New("credential key must be 32 bytes, base64 or raw")
-	errNoCredentialKey = errors.New("runner credentials are not configured on this broker: set BROKER_CREDENTIAL_KEY_FILE or BROKER_CREDENTIAL_KEY")
-)
+var errNoCredentialKey = errors.New("runner credentials are not configured on this broker: set BROKER_CREDENTIAL_KEY_FILE, BROKER_CREDENTIAL_KEY or BROKER_CREDENTIAL_KMS")
 
 func main() {
 	log.SetFlags(0)
@@ -77,7 +74,9 @@ func run() error {
 			token = strings.TrimSpace(string(raw))
 		}
 	}
-	if mode == "serve" {
+	if mode == "serve" && os.Getenv("BROKER_ADMIN_TOKENS_FILE") == "" {
+		// BROKER_ADMIN_TOKENS_FILE, a list of scoped tokens the broker reloads
+		// on SIGHUP, replaces the single all-powerful token.
 		if path := os.Getenv("BROKER_ADMIN_TOKEN_FILE"); path != "" {
 			raw, err := os.ReadFile(path)
 			if err != nil {
@@ -96,10 +95,16 @@ func run() error {
 		fmt.Println(base64.StdEncoding.EncodeToString(key))
 		return nil
 	}
-	var credentialKey []byte
+	var keys *broker.Keyring
+	var kms broker.KeyWrapper
 	if mode == "serve" || credentials {
 		var err error
-		if credentialKey, err = loadCredentialKey(); err != nil {
+		// The CLI seals with the same keyring and KMS as the server, so what
+		// it stores the server can read.
+		if keys, err = loadKeyring(); err != nil {
+			return err
+		}
+		if kms, err = broker.NewKeyWrapper(ctx, os.Getenv("BROKER_CREDENTIAL_KMS")); err != nil {
 			return err
 		}
 	}
@@ -152,12 +157,18 @@ func run() error {
 			return errors.New("invalid BROKER_INTEREST_SECONDS: must be a positive number of seconds")
 		}
 	}
-	b, err := broker.NewServer(db, broker.Config{Namespace: namespace, Pool: pool, PluginToken: token, AdminToken: adminToken, Concurrency: limit, InterestSeconds: interest, CredentialKey: credentialKey})
+	var admin *broker.AdminAuthorizer
+	if mode == "serve" {
+		if admin, err = broker.NewAdminAuthorizer(broker.AdminConfig{TokensFile: os.Getenv("BROKER_ADMIN_TOKENS_FILE"), Token: adminToken}); err != nil {
+			return err
+		}
+	}
+	b, err := broker.NewServer(db, broker.Config{Namespace: namespace, Pool: pool, PluginToken: token, Admin: admin, Concurrency: limit, InterestSeconds: interest, CredentialKeys: keys, CredentialKMS: kms})
 	if err != nil {
 		return err
 	}
 	if credentials {
-		return runCredential(ctx, b, os.Args[2:], credentialKey, os.Stdout)
+		return runCredential(ctx, b, os.Args[2:], keys, kms, os.Stdout)
 	}
 	if mode == "mint" {
 		ttl := 15 * time.Minute
@@ -199,6 +210,25 @@ func run() error {
 	if err := b.Maintain(startup); err != nil {
 		return errors.New("broker schema is not usable; run migrate first")
 	}
+	// SIGHUP re-reads the admin tokens file and the keyring file, so tokens
+	// and keys rotate without a restart; the handler also keeps the default
+	// action (termination) from applying to a stray signal.
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP)
+	defer signal.Stop(hup)
+	refresh := reloader{broker: b, admin: admin, keyFile: os.Getenv("BROKER_CREDENTIAL_KEY_FILE")}
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-hup:
+				if err := refresh.reload(); err != nil {
+					log.Printf("broker reload: %v", err)
+				}
+			}
+		}
+	}()
 	go func() {
 		ticker := time.NewTicker(30 * time.Second)
 		defer ticker.Stop()
@@ -218,53 +248,71 @@ func run() error {
 	return serve(ctx, ":8443", b, cert, key)
 }
 
-// loadCredentialKey returns the key the broker encrypts credentials with, or
-// nil when none is configured and the credential features stay disabled.
-// BROKER_CREDENTIAL_KEY_FILE takes precedence over BROKER_CREDENTIAL_KEY. The
-// key is never logged and never appears in an error.
-func loadCredentialKey() ([]byte, error) {
+// reloader re-reads the broker's reloadable configuration on SIGHUP.
+type reloader struct {
+	broker  *broker.Server
+	admin   *broker.AdminAuthorizer
+	keyFile string
+}
+
+// reload re-reads the admin tokens file and the keyring file. Each keeps its
+// last good content when the new one is invalid, and the errors say why
+// without a token or a key.
+func (r reloader) reload() error {
+	var errs []error
+	if r.admin != nil {
+		if err := r.admin.Reload(); err != nil {
+			errs = append(errs, fmt.Errorf("admin tokens unchanged: %w", err))
+		}
+	}
+	if r.keyFile != "" {
+		raw, err := os.ReadFile(r.keyFile)
+		if err != nil {
+			errs = append(errs, errors.New("credential keys unchanged: could not read BROKER_CREDENTIAL_KEY_FILE"))
+		} else if keys, err := broker.ParseKeyring(string(raw)); err != nil {
+			errs = append(errs, fmt.Errorf("credential keys unchanged: %w", err))
+		} else if err = r.broker.ReloadCredentialKeys(keys); err != nil {
+			errs = append(errs, fmt.Errorf("credential keys unchanged: %w", err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// loadKeyring returns the keys the broker encrypts credentials with, or nil
+// when none is configured and the credential features stay disabled.
+// BROKER_CREDENTIAL_KEY_FILE takes precedence over BROKER_CREDENTIAL_KEY and
+// may hold a multi-key keyring (see broker.ParseKeyring); a single key is
+// the legacy format. Keys are never logged and never appear in an error.
+func loadKeyring() (*broker.Keyring, error) {
 	if path := os.Getenv("BROKER_CREDENTIAL_KEY_FILE"); path != "" {
 		raw, err := os.ReadFile(path)
 		if err != nil {
 			return nil, errors.New("could not read BROKER_CREDENTIAL_KEY_FILE")
 		}
-		return decodeCredentialKey(string(raw))
+		return broker.ParseKeyring(string(raw))
 	}
 	if key := os.Getenv("BROKER_CREDENTIAL_KEY"); key != "" {
-		return decodeCredentialKey(key)
+		return broker.ParseKeyring(key)
 	}
 	return nil, nil
-}
-
-// decodeCredentialKey accepts the standard base64 encoding of 32 bytes, or 32
-// raw bytes, ignoring surrounding whitespace. Anything else is rejected,
-// including an empty value: an empty key file is a misconfiguration that must
-// not silently disable the credential store.
-func decodeCredentialKey(raw string) ([]byte, error) {
-	raw = strings.TrimSpace(raw)
-	if decoded, err := base64.StdEncoding.DecodeString(raw); err == nil && len(decoded) == credentialKeyBytes {
-		return decoded, nil
-	}
-	if len(raw) == credentialKeyBytes {
-		return []byte(raw), nil
-	}
-	return nil, errCredentialKey
 }
 
 // credentialFlags lists the flags each credential subcommand accepts. Every
 // flag takes a value except --json.
 var credentialFlags = map[string][]string{
 	"list":   {"json"},
-	"set":    {"from-env", "entry"},
-	"import": {"from-env", "entry", "name"},
+	"set":    {"from-env", "entry", "allow-service-account", "allow-template"},
+	"import": {"from-env", "entry", "name", "allow-service-account", "allow-template"},
 	"delete": {},
-	"rekey":  {"new-key-file"},
+	"rekey":  {},
 }
 
 // runCredential dispatches `argo-runner-broker credential SUBCOMMAND`. Every
 // subcommand other than keygen works on the database, and fails closed
-// without a configured key just as the broker's admin API does.
-func runCredential(ctx context.Context, b *broker.Server, args []string, key []byte, out io.Writer) error {
+// without a configured key or KMS, just as the broker's admin API does: a
+// broker in pure envelope mode (BROKER_CREDENTIAL_KMS alone) stores and
+// rekeys credentials like one with a keyring.
+func runCredential(ctx context.Context, b *broker.Server, args []string, keys *broker.Keyring, kms broker.KeyWrapper, out io.Writer) error {
 	if len(args) == 0 {
 		return errors.New(credentialUsage)
 	}
@@ -272,7 +320,7 @@ func runCredential(ctx context.Context, b *broker.Server, args []string, key []b
 	if _, ok := credentialFlags[sub]; !ok {
 		return errors.New(credentialUsage)
 	}
-	if key == nil {
+	if keys == nil && kms == nil {
 		return errNoCredentialKey
 	}
 	positional, flags, err := parseFlags(rest, credentialFlags[sub])
@@ -291,7 +339,7 @@ func runCredential(ctx context.Context, b *broker.Server, args []string, key []b
 		if flags["json"] != nil {
 			return json.NewEncoder(out).Encode(list.Credentials)
 		}
-		fmt.Fprintln(out, "NAME\tVERSION\tKEYS\tUPDATED\tUPDATED_BY")
+		fmt.Fprintln(out, "NAME\tVERSION\tKEYS\tUPDATED\tUPDATED_BY\tSERVICE_ACCOUNTS\tTEMPLATES")
 		for _, c := range list.Credentials {
 			writeCredential(out, c)
 		}
@@ -301,8 +349,12 @@ func runCredential(ctx context.Context, b *broker.Server, args []string, key []b
 		if err != nil {
 			return err
 		}
-		meta, err := b.PutCredential(ctx, put.name, put.entries, credentialActor())
+		meta, err := b.PutCredential(ctx, put.name, put.req, credentialActor())
 		if err != nil {
+			// A validation error names the rule broken (names and limits only).
+			if errors.Is(err, broker.ErrInvalidCredential) {
+				return err
+			}
 			return errors.New("could not store credential (names must be unique, with at most 128 entries of 128 KiB each)")
 		}
 		fmt.Fprintf(out, "stored %s version %d (keys: %s)\n", meta.Name, meta.Version, strings.Join(meta.Keys, ", "))
@@ -320,28 +372,18 @@ func runCredential(ctx context.Context, b *broker.Server, args []string, key []b
 		fmt.Fprintf(out, "deleted %s\n", positional[0])
 		return nil
 	case "rekey":
-		if len(positional) != 0 || len(flags["new-key-file"]) != 1 {
-			return errors.New("rekey requires --new-key-file FILE")
+		if len(positional) != 0 {
+			return errors.New("rekey takes no arguments")
 		}
-		raw, err := os.ReadFile(flags["new-key-file"][0])
+		// Credentials are re-sealed under the keyring's current key (or the
+		// KMS), in batches while the broker keeps serving. The broker must
+		// know that key: send it SIGHUP if it started before the keyring changed.
+		moved, err := b.RekeyCredentials(ctx)
 		if err != nil {
-			return errors.New("could not read the new key file")
+			return fmt.Errorf("could not re-encrypt credentials: %w", err)
 		}
-		newKey, err := decodeCredentialKey(string(raw))
-		if err != nil {
-			return fmt.Errorf("new key file: %w", err)
-		}
-		// RotateCredentialKey reports no count. It runs under the scope lock, so
-		// the list taken just before is what it re-encrypted.
-		list, err := b.ListCredentials(ctx)
-		if err != nil {
-			return errors.New("could not list credentials")
-		}
-		if err := b.RotateCredentialKey(ctx, newKey); err != nil {
-			return errors.New("could not re-encrypt credentials")
-		}
-		fmt.Fprintf(out, "re-encrypted %d credentials\n", len(list.Credentials))
-		fmt.Fprintln(out, "restart the broker with the new key: a running broker keeps the key it started with")
+		fmt.Fprintf(out, "re-encrypted %d credentials\n", moved)
+		fmt.Fprintln(out, "keys no longer named by any credential can be removed from the keyring")
 		return nil
 	}
 	return errors.New(credentialUsage)
@@ -349,8 +391,8 @@ func runCredential(ctx context.Context, b *broker.Server, args []string, key []b
 
 // credentialPut is a parsed `credential set` or `credential import`.
 type credentialPut struct {
-	name    string
-	entries []api.EnvVar
+	name string
+	req  broker.PutCredentialRequest
 }
 
 // parseCredentialPut validates the name and assembles the entries of a
@@ -381,7 +423,11 @@ func parseCredentialPut(sub string, positional []string, flags map[string][]stri
 	if err := validateCredentialName(name); err != nil {
 		return nil, err
 	}
+	// The allowlists restrict which workflows may request the credential; the
+	// broker validates their entries.
+	req := broker.PutCredentialRequest{AllowedServiceAccounts: flags["allow-service-account"], AllowedTemplates: flags["allow-template"]}
 	if len(fromEnv) == 0 && len(flags["entry"]) == 0 {
+
 		return nil, errors.New(sub + " requires --from-env FILE or --entry KEY=VALUE")
 	}
 	entries, err := credentialEntries(fromEnv, flags["entry"])
@@ -391,7 +437,8 @@ func parseCredentialPut(sub string, positional []string, flags map[string][]stri
 	if len(entries) > api.MaxEnvVars {
 		return nil, fmt.Errorf("a credential defines at most %d entries, got %d", api.MaxEnvVars, len(entries))
 	}
-	return &credentialPut{name: name, entries: entries}, nil
+	req.Entries = entries
+	return &credentialPut{name: name, req: req}, nil
 }
 
 // credentialEntries merges the .env files (in order) with the --entry values
@@ -496,7 +543,7 @@ func credentialActor() string {
 }
 
 func writeCredential(out io.Writer, c broker.CredentialMetadata) {
-	fmt.Fprintf(out, "%s\t%d\t%s\t%s\t%s\n", c.Name, c.Version, strings.Join(c.Keys, ","), c.UpdatedAt.UTC().Format(time.RFC3339), c.UpdatedBy)
+	fmt.Fprintf(out, "%s\t%d\t%s\t%s\t%s\t%s\t%s\n", c.Name, c.Version, strings.Join(c.Keys, ","), c.UpdatedAt.UTC().Format(time.RFC3339), c.UpdatedBy, strings.Join(c.AllowedServiceAccounts, ","), strings.Join(c.AllowedTemplates, ","))
 }
 
 func serve(ctx context.Context, address string, handler http.Handler, cert, key string) error {

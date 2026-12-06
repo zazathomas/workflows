@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lib/pq"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -52,9 +54,12 @@ func TestPluginAuthAndRouting(t *testing.T) {
 	}
 }
 
-// TestPluginForwardsCredentialNames checks that validated credential names
-// travel with the submission. The plugin holds no values, so none can.
-func TestPluginForwardsCredentialNames(t *testing.T) {
+// TestPluginForwardsCredentialsAndIdentity checks that validated credential
+// names travel with the submission together with the workflow identity a
+// credential allowlist is matched against: the service account, the template
+// that started the workflow and the creator. The plugin holds no values, so
+// none can leak.
+func TestPluginForwardsCredentialsAndIdentity(t *testing.T) {
 	var forwarded submission
 	h := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		require.Equal(t, SubmitPath, r.URL.Path)
@@ -67,14 +72,39 @@ func TestPluginForwardsCredentialNames(t *testing.T) {
 	ca := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: h.Certificate().Raw}))
 	p, err := NewPlugin(h.URL, strings.Repeat("x", 40), tokenFile, "builds", "build", ca)
 	require.NoError(t, err)
-	body := `{"workflow":{"metadata":{"namespace":"builds","uid":"wf","name":"workflow"}},"template":{"plugin":{"runner":{"pool":"build","image":"` + testImage + `","node":"workflow.remote","credentials":["registry","prod-api"]}}}}`
-	req := httptest.NewRequest(http.MethodPost, PluginPath, strings.NewReader(body))
-	req.Header.Set("Authorization", "Bearer argo-secret")
-	w := httptest.NewRecorder()
-	p.ServeHTTP(w, req)
-	require.Equal(t, 200, w.Code, w.Body.String())
-	require.Equal(t, []string{"registry", "prod-api"}, forwarded.Credentials)
-	require.Equal(t, "workflow.remote", forwarded.Node)
+	runner := `,"node":"workflow.remote","credentials":["registry","prod-api"]`
+	for name, tc := range map[string]struct {
+		workflow         string
+		sa, tpl, creator string
+	}{
+		"labels and service account": {`"metadata":{"namespace":"builds","uid":"wf","name":"workflow","labels":{"workflows.argoproj.io/workflow-template":"deploy","workflows.argoproj.io/creator":"alice"}},"spec":{"serviceAccountName":"build-bot"}`, "build-bot", "deploy", "alice"},
+		"cron workflow label":        {`"metadata":{"namespace":"builds","uid":"wf","name":"workflow","labels":{"workflows.argoproj.io/cron-workflow":"nightly","workflows.argoproj.io/cluster-workflow-template":"release","workflows.argoproj.io/creator":"bob"}},"spec":{"serviceAccountName":"default"}`, "default", "release", "bob"},
+		"nothing forwarded":          {`"metadata":{"namespace":"builds","uid":"wf","name":"workflow"}`, "", "", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			body := `{"workflow":{` + tc.workflow + `},"template":{"plugin":{"runner":{"pool":"build","image":"` + testImage + `"` + runner + `}}}}`
+			req := httptest.NewRequest(http.MethodPost, PluginPath, strings.NewReader(body))
+			req.Header.Set("Authorization", "Bearer argo-secret")
+			w := httptest.NewRecorder()
+			forwarded = submission{}
+			p.ServeHTTP(w, req)
+			require.Equal(t, 200, w.Code, w.Body.String())
+			require.NotContains(t, w.Body.String(), `"phase":"Error"`, body)
+			require.Equal(t, []string{"registry", "prod-api"}, forwarded.Credentials)
+			require.Equal(t, "workflow.remote", forwarded.Node)
+			assert.Equal(t, tc.sa, forwarded.ServiceAccount)
+			assert.Equal(t, tc.tpl, forwarded.Template)
+			assert.Equal(t, tc.creator, forwarded.Creator)
+		})
+	}
+	// A payload with trailing data or no workflow is refused before the broker sees it.
+	for _, body := range []string{`{"workflow":{}} {"template":{}}`, `{"template":{}}`} {
+		req := httptest.NewRequest(http.MethodPost, PluginPath, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer argo-secret")
+		w := httptest.NewRecorder()
+		p.ServeHTTP(w, req)
+		require.Equal(t, http.StatusBadRequest, w.Code, body)
+	}
 }
 
 func TestPostgresBrokerLifecycle(t *testing.T) {
@@ -217,14 +247,15 @@ func TestPostgresCredentials(t *testing.T) {
 	const pool = "build"
 	namespace := "creds-" + api.RandomHex(6)
 	pluginToken, adminToken := api.RandomHex(32), api.RandomHex(32)
-	newServer := func(key []byte) (*Server, *httptest.Server) {
-		s, err := NewServer(db, Config{Namespace: namespace, Pool: pool, PluginToken: pluginToken, AdminToken: adminToken, Concurrency: 4, CredentialKey: key})
+	adminAuth := mustAdmin(t, AdminConfig{Token: adminToken})
+	newServer := func(keys *Keyring) (*Server, *httptest.Server) {
+		s, err := NewServer(db, Config{Namespace: namespace, Pool: pool, PluginToken: pluginToken, Admin: adminAuth, Concurrency: 4, CredentialKeys: keys})
 		require.NoError(t, err)
 		h := httptest.NewTLSServer(s)
 		t.Cleanup(h.Close)
 		return s, h
 	}
-	keyed, h1 := newServer(testCredentialKey(7))
+	keyed, h1 := newServer(testKeyring(t, "k7", 7))
 	plain, h2 := newServer(nil)
 	// enroll returns a signed client plus the runner ID, for store-level claims.
 	enroll := func(mint *Server, h *httptest.Server) (*runner.Client, string) {
@@ -327,7 +358,7 @@ func TestPostgresCredentials(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	var meta CredentialMetadata
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &meta))
-	require.Equal(t, CredentialMetadata{Name: "registry", Keys: []string{"DOCKER_USER", "DOCKER_PASSWORD"}, Version: 1, CreatedBy: "alice", UpdatedBy: "alice", CreatedAt: meta.CreatedAt, UpdatedAt: meta.UpdatedAt}, meta)
+	require.Equal(t, CredentialMetadata{Name: "registry", Keys: []string{"DOCKER_USER", "DOCKER_PASSWORD"}, Version: 1, KeyID: "k7", CreatedBy: "alice", UpdatedBy: "alice", CreatedAt: meta.CreatedAt, UpdatedAt: meta.UpdatedAt, AllowedServiceAccounts: []string{}, AllowedTemplates: []string{}}, meta)
 	require.False(t, meta.CreatedAt.IsZero())
 	created := meta.CreatedAt
 	meta = put(keyed, "registry", `{"entries":[{"name":"DOCKER_PASSWORD","value":"rotated-value"}]}`, "bob")
@@ -442,25 +473,97 @@ func TestPostgresCredentials(t *testing.T) {
 	rejected(keyed, aID)
 	failed("deleted", `credential "registry" is not registered for this pool`)
 
-	// Rotation re-seals every credential under the new key. The old key then
-	// fails to decrypt, which leaves the job queued rather than failing it,
-	// and a broker holding the new key hands it out.
-	put(keyed, "rot", `{"entries":[{"name":"TOKEN","value":"after-rotation"}]}`, "")
-	require.NoError(t, keyed.RotateCredentialKey(ctx, testCredentialKey(8)))
+	// An allowlist restricts a credential to workflows with a matching
+	// identity. The plugin forwards the workflow's service account and
+	// template labels, a mismatch is rejected at submit time with a reason
+	// for the node message, and nothing is queued for it.
+	put(keyed, "scoped", `{"entries":[{"name":"TOKEN","value":"scoped-value"}],"allowedServiceAccounts":["build-bot"],"allowedTemplates":["deploy"]}`, "")
+	for _, path := range []string{"credentials", "credentials/scoped"} {
+		rec = admin(keyed, http.MethodGet, path, "", "")
+		require.Contains(t, rec.Body.String(), `"allowedServiceAccounts":["build-bot"],"allowedTemplates":["deploy"]`)
+	}
+	identity := func(sa, tpl string) map[string]any {
+		return map[string]any{"metadata": map[string]any{"namespace": namespace, "uid": "wf-creds", "name": "workflow", "labels": map[string]string{"workflows.argoproj.io/workflow-template": tpl}}, "spec": map[string]any{"serviceAccountName": sa}}
+	}
+	pluginBody := func(node string) json.RawMessage {
+		return json.RawMessage(string(mustJSON(t, map[string]any{"runner": map[string]any{"pool": pool, "image": testImage, "node": "workflow." + node, "credentials": []string{"scoped"}}})))
+	}
+	for _, tc := range []struct {
+		node, sa, tpl, want string
+	}{
+		{"other-sa", "other-bot", "deploy", `credential "scoped" may only be requested by workflows running as one of its allowed service accounts`},
+		{"other-tpl", "build-bot", "release", `credential "scoped" may only be requested by workflows started from one of its allowed templates`},
+		{"anonymous", "", "", `credential "scoped" may only be requested by workflows running as one of its allowed service accounts`},
+	} {
+		payloads[tc.node] = string(mustJSON(t, map[string]any{"workflow": identity(tc.sa, tc.tpl), "template": map[string]any{"plugin": pluginBody(tc.node)}}))
+		out := post(tc.node)
+		require.Equal(t, wfv1.NodeError, out.Node.Phase, tc.node)
+		require.Equal(t, "broker rejected the remote step: "+tc.want, out.Node.Message)
+		var queued int
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM runner_broker_jobs WHERE scope=$1 AND request->>'node'=$2`, keyed.scope, "workflow."+tc.node).Scan(&queued))
+		require.Zero(t, queued, "a rejected submission is never queued")
+	}
+	// A matching identity is queued, with the identity in the request row,
+	// and receives the values at claim time.
+	payloads["allowed"] = string(mustJSON(t, map[string]any{"workflow": identity("build-bot", "deploy"), "template": map[string]any{"plugin": pluginBody("allowed")}}))
+	require.Equal(t, "Running", string(post("allowed").Node.Phase))
+	var queuedIdentity submission
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT request FROM runner_broker_jobs WHERE scope=$1 AND request->>'node'='workflow.allowed'`, keyed.scope).Scan(&raw))
+	require.NoError(t, json.Unmarshal(raw, &queuedIdentity))
+	require.Equal(t, "build-bot", queuedIdentity.ServiceAccount)
+	require.Equal(t, "deploy", queuedIdentity.Template)
+	job = claim(a)
+	require.NotNil(t, job)
+	require.Equal(t, "workflow.allowed", job.NodeID)
+	require.Equal(t, []api.EnvVar{{Name: "TOKEN", Value: "scoped-value", Secret: true, Credential: "scoped"}}, job.Task.Env)
+	require.NoError(t, a.Result(ctx, job.ID, job.Token, api.Result{Phase: api.PhaseSucceeded}))
+	require.Equal(t, wfv1.NodeSucceeded, post("allowed").Node.Phase)
+
+	// Key rotation is online: the keyring gains k8 as its current key and
+	// keeps k7, the running broker picks it up without a restart, rekey moves
+	// every row under k8 in batches, and only then can k7 leave the ring.
+	// The scope is full again once the scoped credential gives way to rot.
+	require.Equal(t, http.StatusNoContent, admin(keyed, http.MethodDelete, "credentials/scoped", "", "").Code)
+	require.Equal(t, "k7", put(keyed, "rot", `{"entries":[{"name":"TOKEN","value":"after-rotation"}]}`, "").KeyID)
+	require.NoError(t, keyed.ReloadCredentialKeys(testKeyring(t, "k8", 8, 7)))
 	submit("rotated", []string{"rot"}, nil)
-	_, err = a.Claim(ctx)
-	require.Error(t, err)
+	require.Equal(t, "Running", string(post("rotated").Node.Phase), "the submission check reads rows sealed under the previous key")
+	moved, err := keyed.RekeyCredentials(ctx)
+	require.NoError(t, err)
+	require.Equal(t, api.MaxCredentialsPerScope, moved, "every stored credential moves to the current key")
+	moved, err = keyed.RekeyCredentials(ctx)
+	require.NoError(t, err)
+	require.Zero(t, moved)
+	var keyIDs []string
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT array_agg(DISTINCT key_id) FROM runner_broker_credentials WHERE scope=$1`, keyed.scope).Scan(pq.Array(&keyIDs)))
+	require.Equal(t, []string{"k8"}, keyIDs)
+	var wrapped [][]byte
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT array_agg(wrapped_dek) FROM runner_broker_credentials WHERE scope=$1`, keyed.scope).Scan(pq.Array(&wrapped)))
+	for _, w := range wrapped {
+		require.Empty(t, w, "local mode stores no wrapped data key")
+	}
+	// A broker still holding only k7 can no longer open the rekeyed rows and
+	// leaves the job queued, while one that has reloaded k8 (retiring k7)
+	// hands it out.
+	_, h3 := newServer(testKeyring(t, "k7", 7))
+	c, _ := enroll(keyed, h3)
+	_, err = c.Claim(ctx)
+	require.Error(t, err, "a broker without the current key cannot read rekeyed rows")
 	var queued int
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM runner_broker_jobs WHERE scope=$1 AND request->>'node'='workflow.rotated' AND result IS NULL AND attempt=0`, keyed.scope).Scan(&queued))
-	require.Equal(t, 1, queued)
-	err = keyed.RotateCredentialKey(ctx, testCredentialKey(8))
-	require.Error(t, err, "the running broker still holds the old key")
-	_, h3 := newServer(testCredentialKey(8))
-	c, _ := enroll(keyed, h3)
-	job = claim(c)
+	require.Equal(t, 1, queued, "the unreadable job stays queued")
+	require.NoError(t, keyed.ReloadCredentialKeys(testKeyring(t, "k8", 8)))
+	job = claim(a)
 	require.NotNil(t, job)
 	require.Equal(t, []api.EnvVar{{Name: "TOKEN", Value: "after-rotation", Secret: true, Credential: "rot"}}, job.Task.Env)
 	require.NoError(t, a.Result(ctx, job.ID, job.Token, api.Result{Phase: api.PhaseSucceeded}))
+	require.Equal(t, wfv1.NodeSucceeded, post("rotated").Node.Phase)
+	// A row sealed under a key that left the ring can be neither read nor
+	// rekeyed, and the rekey says which credential and key.
+	_, err = db.ExecContext(ctx, `UPDATE runner_broker_credentials SET key_id='gone' WHERE scope=$1 AND name='rot'`, keyed.scope)
+	require.NoError(t, err)
+	_, err = keyed.RekeyCredentials(ctx)
+	require.ErrorContains(t, err, `credential "rot": key "gone" is not in the credential keyring`)
 }
 
 func testServer(t *testing.T) *Server {
@@ -712,7 +815,7 @@ func postgresDB(t *testing.T) (*sql.DB, context.Context) {
 // postgresServer is one pool on the test database with an admin token.
 func postgresServer(t *testing.T, db *sql.DB, prefix string) *Server {
 	t.Helper()
-	s, err := NewServer(db, Config{Namespace: prefix + api.RandomHex(6), Pool: "build", PluginToken: api.RandomHex(32), AdminToken: api.RandomHex(32), Concurrency: 2})
+	s, err := NewServer(db, Config{Namespace: prefix + api.RandomHex(6), Pool: "build", PluginToken: api.RandomHex(32), Admin: mustAdmin(t, AdminConfig{Token: api.RandomHex(32)}), Concurrency: 2})
 	require.NoError(t, err)
 	return s
 }
@@ -1050,4 +1153,71 @@ func TestPostgresFleetSnapshotCache(t *testing.T) {
 	after := fleet()
 	assert.Len(t, after.Workers, 2, "enrolment invalidates the snapshot")
 	assert.Contains(t, []string{after.Workers[0].ID, after.Workers[1].ID}, second)
+}
+
+// TestPostgresEnvelopeRekey covers the migration to envelope encryption:
+// rows sealed under a keyring key are rekeyed under a KMS in batches, a
+// broker holding both reads either kind meanwhile, and afterwards a broker
+// with the KMS alone serves them. Re-encrypting a second time is a no-op.
+func TestPostgresEnvelopeRekey(t *testing.T) {
+	db, ctx := postgresDB(t)
+	namespace := "envelope-" + api.RandomHex(6)
+	kms := &fakeWrapper{id: "vault:transit/keys/broker"}
+	local, err := NewServer(db, Config{Namespace: namespace, Pool: "build", PluginToken: api.RandomHex(32), Concurrency: 2, CredentialKeys: testKeyring(t, "k7", 7)})
+	require.NoError(t, err)
+	both, err := NewServer(db, Config{Namespace: namespace, Pool: "build", PluginToken: api.RandomHex(32), Concurrency: 2, CredentialKeys: testKeyring(t, "k7", 7), CredentialKMS: kms})
+	require.NoError(t, err)
+	kmsOnly, err := NewServer(db, Config{Namespace: namespace, Pool: "build", PluginToken: api.RandomHex(32), Concurrency: 2, CredentialKMS: kms})
+	require.NoError(t, err)
+	// a is written by the KMS-only broker and b by one holding both keys and
+	// the KMS (envelope rows); c is written by the local-only broker (a direct
+	// row under k7).
+	for _, tc := range []struct {
+		name string
+		s    *Server
+	}{{"a", kmsOnly}, {"b", both}, {"c", local}} {
+		_, err := tc.s.PutCredential(ctx, tc.name, PutCredentialRequest{Entries: []api.EnvVar{{Name: "TOKEN", Value: tc.name}}}, "")
+		require.NoError(t, err)
+	}
+	meta, err := local.GetCredential(ctx, "a")
+	require.NoError(t, err)
+	require.Equal(t, "vault:transit/keys/broker", meta.KeyID, "the last writer was the KMS-only broker")
+	var wrapped, direct int
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE wrapped_dek IS NOT NULL), count(*) FILTER (WHERE wrapped_dek IS NULL) FROM runner_broker_credentials WHERE scope=$1`, local.scope).Scan(&wrapped, &direct))
+	require.Equal(t, 2, wrapped)
+	require.Equal(t, 1, direct)
+
+	// Reading through any of the three brokers works, since every row is
+	// either direct under k7 or wrapped by the KMS both of them hold.
+	list, err := local.ListCredentials(ctx)
+	require.NoError(t, err)
+	require.Len(t, list.Credentials, 3)
+	// Rekey moves the remaining direct row and leaves envelope rows alone.
+	before := kms.wraps
+	moved, err := both.RekeyCredentials(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 1, moved, "only row c was still sealed under a keyring key")
+	require.Equal(t, before+1, kms.wraps)
+	moved, err = kmsOnly.RekeyCredentials(ctx)
+	require.NoError(t, err)
+	require.Zero(t, moved, "nothing is left to move")
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE wrapped_dek IS NOT NULL), count(*) FILTER (WHERE key_id='vault:transit/keys/broker') FROM runner_broker_credentials WHERE scope=$1`, local.scope).Scan(&wrapped, &direct))
+	require.Equal(t, 3, wrapped)
+	require.Equal(t, 3, direct)
+	for _, s := range []*Server{both, kmsOnly} {
+		list, err := s.ListCredentials(ctx)
+		require.NoError(t, err)
+		require.Len(t, list.Credentials, 3)
+	}
+	// A local-only broker reports that the rows need a KMS rather than
+	// misreading them as direct rows.
+	_, err = local.RekeyCredentials(ctx)
+	require.ErrorContains(t, err, "no BROKER_CREDENTIAL_KMS is configured")
+	// A broker configured with another KMS key sees every row as stale, and
+	// its rekey fails on the first row it cannot unwrap, naming the credential.
+	other := &fakeWrapper{id: "vault:transit/keys/previous", refuse: errors.New("not the key that wrapped this blob")}
+	older, err := NewServer(db, Config{Namespace: namespace, Pool: "build", PluginToken: api.RandomHex(32), Concurrency: 2, CredentialKMS: other})
+	require.NoError(t, err)
+	_, err = older.RekeyCredentials(ctx)
+	require.ErrorContains(t, err, `unwrap data key of credential "a"`)
 }

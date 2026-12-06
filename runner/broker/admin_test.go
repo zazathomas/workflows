@@ -219,20 +219,22 @@ func TestAdminAuthAndValidation(t *testing.T) {
 		Namespace:   "builds",
 		Pool:        "build",
 		PluginToken: strings.Repeat("p", 40),
-		AdminToken:  adminToken,
+		Admin:       mustAdmin(t, AdminConfig{Token: adminToken}),
 		Concurrency: 4,
 	})
 	require.NoError(t, err)
 
-	t.Run("rejects missing or wrong bearer token", func(t *testing.T) {
-		for _, auth := range []string{"", "Bearer wrong", "Bearer " + strings.Repeat("p", 40)} {
+	t.Run("rejects missing or wrong bearer token with 401", func(t *testing.T) {
+		for _, auth := range []string{"", "Bearer wrong", "Bearer " + strings.Repeat("p", 40), "Basic " + adminToken} {
 			req := httptest.NewRequest(http.MethodGet, AdminPathPrefix+"fleet", nil)
 			if auth != "" {
 				req.Header.Set("Authorization", auth)
 			}
 			rec := httptest.NewRecorder()
 			s.ServeHTTP(rec, req)
-			assert.Equal(t, http.StatusForbidden, rec.Code)
+			assert.Equal(t, http.StatusUnauthorized, rec.Code, auth)
+			assert.Equal(t, "Bearer", rec.Header().Get("WWW-Authenticate"), auth)
+			assert.Contains(t, rec.Body.String(), "unauthorized")
 		}
 	})
 
@@ -267,28 +269,43 @@ func adminRequest(adminToken, method, path, body string) *http.Request {
 
 func TestAdminCredentialsWithoutKey(t *testing.T) {
 	adminToken := strings.Repeat("a", 40)
-	s, err := NewServer(&sql.DB{}, Config{Namespace: "builds", Pool: "build", PluginToken: strings.Repeat("p", 40), AdminToken: adminToken, Concurrency: 4})
+	s, err := NewServer(&sql.DB{}, Config{Namespace: "builds", Pool: "build", PluginToken: strings.Repeat("p", 40), Admin: mustAdmin(t, AdminConfig{Token: adminToken}), Concurrency: 4})
 	require.NoError(t, err)
-	require.Nil(t, s.cipher)
-	// Every method fails closed before it touches the database or the body.
-	for _, tc := range []struct{ method, path, body string }{
-		{http.MethodGet, "credentials", ""},
-		{http.MethodPost, "credentials", ""},
-		{http.MethodGet, "credentials/registry", ""},
-		{http.MethodPut, "credentials/registry", `{"entries":[{"name":"TOKEN","value":"v"}]}`},
-		{http.MethodDelete, "credentials/registry", ""},
+	_, err = s.credentialCipher()
+	require.ErrorIs(t, err, errCredentialsUnavailable)
+	// Every supported method fails closed before it touches the database or
+	// the body; a wrong method is answered before that.
+	for _, tc := range []struct {
+		method, path, body string
+		code               int
+	}{
+		{http.MethodGet, "credentials", "", http.StatusServiceUnavailable},
+		{http.MethodPost, "credentials", "", http.StatusMethodNotAllowed},
+		{http.MethodGet, "credentials/registry", "", http.StatusServiceUnavailable},
+		{http.MethodPut, "credentials/registry", `{"entries":[{"name":"TOKEN","value":"v"}]}`, http.StatusServiceUnavailable},
+		{http.MethodDelete, "credentials/registry", "", http.StatusServiceUnavailable},
 	} {
 		rec := httptest.NewRecorder()
 		s.ServeHTTP(rec, adminRequest(adminToken, tc.method, tc.path, tc.body))
-		assert.Equal(t, http.StatusServiceUnavailable, rec.Code, tc.method+" "+tc.path)
-		assert.Contains(t, rec.Body.String(), "runner credentials are not configured on this broker")
+		assert.Equal(t, tc.code, rec.Code, tc.method+" "+tc.path)
+		if tc.code == http.StatusServiceUnavailable {
+			assert.Contains(t, rec.Body.String(), "runner credentials are not configured on this broker")
+		}
 	}
+}
+
+func mustAdmin(t *testing.T, cfg AdminConfig) *AdminAuthorizer {
+	t.Helper()
+	a, err := NewAdminAuthorizer(cfg)
+	require.NoError(t, err)
+	require.NotNil(t, a)
+	return a
 }
 
 func TestAdminCredentialAuthAndValidation(t *testing.T) {
 	adminToken := strings.Repeat("a", 40)
-	withKey := func(token string) *Server {
-		s, err := NewServer(&sql.DB{}, Config{Namespace: "builds", Pool: "build", PluginToken: strings.Repeat("p", 40), AdminToken: token, Concurrency: 4, CredentialKey: testCredentialKey(7)})
+	withKey := func(cfg AdminConfig) *Server {
+		s, err := NewServer(&sql.DB{}, Config{Namespace: "builds", Pool: "build", PluginToken: strings.Repeat("p", 40), Admin: mustAdmin(t, cfg), Concurrency: 4, CredentialKeys: testKeyring(t, "k7", 7)})
 		require.NoError(t, err)
 		return s
 	}
@@ -296,12 +313,14 @@ func TestAdminCredentialAuthAndValidation(t *testing.T) {
 
 	t.Run("no admin token configured hides the endpoints", func(t *testing.T) {
 		rec := httptest.NewRecorder()
-		withKey("").ServeHTTP(rec, adminRequest("", http.MethodGet, "credentials", ""))
+		s, err := NewServer(&sql.DB{}, Config{Namespace: "builds", Pool: "build", PluginToken: strings.Repeat("p", 40), Concurrency: 4, CredentialKeys: testKeyring(t, "k7", 7)})
+		require.NoError(t, err)
+		s.ServeHTTP(rec, adminRequest("", http.MethodGet, "credentials", ""))
 		assert.Equal(t, http.StatusNotFound, rec.Code)
 	})
 
-	t.Run("rejects missing or wrong bearer token", func(t *testing.T) {
-		s := withKey(adminToken)
+	t.Run("rejects missing or wrong bearer token with 401", func(t *testing.T) {
+		s := withKey(AdminConfig{Token: adminToken})
 		for _, auth := range []string{"", "Bearer wrong", "Bearer " + strings.Repeat("p", 40)} {
 			req := adminRequest("", http.MethodGet, "credentials/registry", "")
 			if auth != "" {
@@ -309,12 +328,13 @@ func TestAdminCredentialAuthAndValidation(t *testing.T) {
 			}
 			rec := httptest.NewRecorder()
 			s.ServeHTTP(rec, req)
-			assert.Equal(t, http.StatusForbidden, rec.Code)
+			assert.Equal(t, http.StatusUnauthorized, rec.Code)
+			assert.Equal(t, "Bearer", rec.Header().Get("WWW-Authenticate"))
 		}
 	})
 
 	t.Run("rejects malformed requests before touching the database", func(t *testing.T) {
-		s := withKey(adminToken)
+		s := withKey(AdminConfig{Token: adminToken})
 		for _, tc := range []struct {
 			method, path, body string
 			code               int
@@ -330,6 +350,8 @@ func TestAdminCredentialAuthAndValidation(t *testing.T) {
 			{http.MethodPut, "credentials/registry", `{"entries":[]}`, http.StatusBadRequest, "between 1 and"},
 			{http.MethodPut, "credentials/registry", `{"entries":[{"name":"TOKEN","secretKeyRef":{"name":"s","key":"k"}}]}`, http.StatusBadRequest, "not secretKeyRef"},
 			{http.MethodPut, "credentials/Bad_Name", valid, http.StatusBadRequest, "not a DNS label"},
+			{http.MethodPut, "credentials/registry", `{"entries":[{"name":"TOKEN","value":"v"}],"allowedServiceAccounts":["bad_sa"]}`, http.StatusBadRequest, `invalid allowed service account "bad_sa"`},
+			{http.MethodPut, "credentials/registry", `{"entries":[{"name":"TOKEN","value":"v"}],"allowedTemplates":["a","a"]}`, http.StatusBadRequest, "twice"},
 		} {
 			rec := httptest.NewRecorder()
 			s.ServeHTTP(rec, adminRequest(adminToken, tc.method, tc.path, tc.body))
@@ -339,4 +361,59 @@ func TestAdminCredentialAuthAndValidation(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestAdminScopedTokens covers S5 over HTTP: a token from the tokens file
+// reaches only the routes its scopes allow, learning the scope it lacks,
+// while an unknown token is a 401 with WWW-Authenticate: Bearer.
+func TestAdminScopedTokens(t *testing.T) {
+	reader, writer := strings.Repeat("r", 40), strings.Repeat("w", 40)
+	s, err := NewServer(&sql.DB{}, Config{
+		Namespace:   "builds",
+		Pool:        "build",
+		PluginToken: strings.Repeat("p", 40),
+		Admin: mustAdmin(t, AdminConfig{TokensFile: testTokens(t,
+			AdminTokenEntry{Token: reader, Scopes: []Scope{ScopeCredentialsRead, ScopeLogsRead}},
+			AdminTokenEntry{Token: writer, Scopes: []Scope{ScopeFleetWrite}},
+		)}),
+		Concurrency: 4,
+	})
+	require.NoError(t, err)
+	// Without a credential key every credential route answers 503 once it is
+	// authorized, which is what tells an authorized request from a refused one.
+	for _, tc := range []struct {
+		token, method, path string
+		code                int
+		body                string
+	}{
+		{reader, http.MethodGet, "credentials", http.StatusServiceUnavailable, errCredentialsUnavailable.Error()},
+		{reader, http.MethodGet, "credentials/registry", http.StatusServiceUnavailable, ""},
+		{reader, http.MethodPut, "credentials/registry", http.StatusForbidden, "lacks the scope credentials:write"},
+		{reader, http.MethodDelete, "credentials/registry", http.StatusForbidden, "lacks the scope credentials:write"},
+		{reader, http.MethodGet, "logs", http.StatusBadRequest, "workflowUID and node are required"},
+		{reader, http.MethodGet, "fleet", http.StatusForbidden, "scope fleet:read"},
+		{reader, http.MethodPost, "workers/r-0123456789abcdef0123456789abcdef/drain", http.StatusForbidden, "scope fleet:write"},
+		{reader, http.MethodGet, "workers/r-0123456789abcdef0123456789abcdef/drain", http.StatusMethodNotAllowed, ""},
+		{reader, http.MethodGet, "nothing", http.StatusNotFound, ""},
+		{writer, http.MethodPost, "workers/bad-id/drain", http.StatusNotFound, ""},
+		{writer, http.MethodGet, "credentials", http.StatusForbidden, "scope credentials:read"},
+		{writer, http.MethodGet, "logs", http.StatusForbidden, "scope logs:read"},
+		{"", http.MethodGet, "fleet", http.StatusUnauthorized, ""},
+		{strings.Repeat("x", 40), http.MethodGet, "fleet", http.StatusUnauthorized, ""},
+	} {
+		rec := httptest.NewRecorder()
+		s.ServeHTTP(rec, adminRequest(tc.token, tc.method, tc.path, ""))
+		assert.Equal(t, tc.code, rec.Code, tc.method+" "+tc.path)
+		if tc.body != "" {
+			assert.Contains(t, rec.Body.String(), tc.body)
+		}
+		if tc.code == http.StatusForbidden {
+			assert.NotContains(t, rec.Body.String(), "reader", "a 403 names the scope, not the token")
+		}
+		if tc.code == http.StatusUnauthorized {
+			assert.Equal(t, "Bearer", rec.Header().Get("WWW-Authenticate"))
+		} else {
+			assert.Empty(t, rec.Header().Get("WWW-Authenticate"))
+		}
+	}
 }

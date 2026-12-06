@@ -79,8 +79,14 @@ CREATE TABLE IF NOT EXISTS runner_broker_credentials (
   nonce bytea NOT NULL, ciphertext bytea NOT NULL, keys text[] NOT NULL,
   created_by text NOT NULL DEFAULT '', updated_by text NOT NULL DEFAULT '',
   created timestamptz NOT NULL DEFAULT clock_timestamp(), updated timestamptz NOT NULL DEFAULT clock_timestamp(),
+  allowed_service_accounts text[] NOT NULL DEFAULT '{}', allowed_templates text[] NOT NULL DEFAULT '{}',
+  key_id text NOT NULL DEFAULT 'default', wrapped_dek bytea,
   PRIMARY KEY(scope, name)
 );
+ALTER TABLE runner_broker_credentials ADD COLUMN IF NOT EXISTS allowed_service_accounts text[] NOT NULL DEFAULT '{}';
+ALTER TABLE runner_broker_credentials ADD COLUMN IF NOT EXISTS allowed_templates text[] NOT NULL DEFAULT '{}';
+ALTER TABLE runner_broker_credentials ADD COLUMN IF NOT EXISTS key_id text NOT NULL DEFAULT 'default';
+ALTER TABLE runner_broker_credentials ADD COLUMN IF NOT EXISTS wrapped_dek bytea;
 CREATE TABLE IF NOT EXISTS runner_broker_log_chunks (
   job_id text NOT NULL REFERENCES runner_broker_jobs(id) ON DELETE CASCADE,
   attempt int NOT NULL, offset_bytes bigint NOT NULL, data bytea NOT NULL,
@@ -114,6 +120,14 @@ type submission struct {
 	// Credentials names the broker credentials to inject at claim time. Only
 	// the names travel with the submission; values never do.
 	Credentials []string `json:"credentials,omitempty"`
+	// ServiceAccount is the workflow's spec.serviceAccountName, Template the
+	// WorkflowTemplate, ClusterWorkflowTemplate or CronWorkflow that started
+	// the workflow and Creator the user who submitted it. The plugin forwards
+	// them so a credential can restrict itself to specific ones; an empty
+	// value (a plugin or controller that does not send it) matches nothing.
+	ServiceAccount string `json:"serviceAccount,omitempty"`
+	Template       string `json:"template,omitempty"`
+	Creator        string `json:"creator,omitempty"`
 }
 
 type outcome struct {

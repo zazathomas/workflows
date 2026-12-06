@@ -13,7 +13,9 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/lib/pq"
@@ -32,62 +34,55 @@ type Config struct {
 	Namespace   string
 	Pool        string
 	PluginToken string
-	AdminToken  string
-	Concurrency int
+	// Admin authenticates the admin API; nil disables it.
+	Admin *AdminAuthorizer
+	// CredentialKeys holds the local keys that seal the credential store
+	// (AES-256-GCM) and open the rows that name them. A broker without any
+	// key and without CredentialKMS serves no credentials and fails jobs that
+	// request them.
+	CredentialKeys *Keyring
+	// CredentialKMS switches writes to envelope encryption under this wrapper,
+	// which must also be set to read the rows it sealed.
+	CredentialKMS KeyWrapper
+	Concurrency   int
 	// InterestSeconds is how long after Argo's last poll a remote step may
 	// run before the broker fails it. Zero or less selects
 	// DefaultInterestSeconds.
 	InterestSeconds int
-	// CredentialKey encrypts the broker's credential store (AES-256-GCM). A
-	// broker without a key serves no credentials and fails jobs that request
-	// them.
-	CredentialKey []byte
 }
 
 // Server is one broker pool. The credential cipher is nil when the broker
 // runs without a key.
 type Server struct {
-	db                                              *sql.DB
-	scope, namespace, pool, pluginToken, adminToken string
-	cipher                                          *credentialCipher
-	concurrency                                     int
-	interestSeconds                                 int
-	slots                                           chan struct{}
-	claimSlots                                      chan struct{}
-	adminSlots                                      chan struct{}
-	enrolSlots                                      chan struct{}
-	enrolLimit                                      *rate.Limiter
-	fleetMu                                         sync.Mutex
-	fleetSnap                                       *FleetSnapshot
-	fleetExpiry                                     time.Time
+	db                                  *sql.DB
+	scope, namespace, pool, pluginToken string
+	admin                               *AdminAuthorizer
+	cipher                              atomic.Pointer[credentialCipher]
+	concurrency                         int
+	interestSeconds                     int
+	slots                               chan struct{}
+	claimSlots                          chan struct{}
+	adminSlots                          chan struct{}
+	enrolSlots                          chan struct{}
+	enrolLimit                          *rate.Limiter
+	fleetMu                             sync.Mutex
+	fleetSnap                           *FleetSnapshot
+	fleetExpiry                         time.Time
 }
 
 func NewServer(db *sql.DB, cfg Config) (*Server, error) {
-	if db == nil || len(validation.IsDNS1123Label(cfg.Namespace)) != 0 || len(validation.IsDNS1123Label(cfg.Pool)) != 0 || !validCredential(cfg.PluginToken) || (cfg.AdminToken != "" && !validCredential(cfg.AdminToken)) || cfg.Concurrency < 1 || cfg.Concurrency > 256 {
+	if db == nil || len(validation.IsDNS1123Label(cfg.Namespace)) != 0 || len(validation.IsDNS1123Label(cfg.Pool)) != 0 || !validCredential(cfg.PluginToken) || cfg.Concurrency < 1 || cfg.Concurrency > 256 {
 		return nil, errors.New("broker requires a database, DNS-label namespace and pool, random plugin token and concurrency between 1 and 256")
 	}
-	var cipher *credentialCipher
-	if len(cfg.CredentialKey) > 0 {
-		configured, err := newCredentialCipher(cfg.Namespace+"/"+cfg.Pool, cfg.CredentialKey)
-		if err != nil {
-			return nil, err
-		}
-		cipher = configured
-	}
-	interest := cfg.InterestSeconds
-	if interest <= 0 {
-		interest = DefaultInterestSeconds
-	}
-	return &Server{
+	s := &Server{
 		db:              db,
 		scope:           cfg.Namespace + "/" + cfg.Pool,
 		namespace:       cfg.Namespace,
 		pool:            cfg.Pool,
 		pluginToken:     cfg.PluginToken,
-		adminToken:      cfg.AdminToken,
-		cipher:          cipher,
+		admin:           cfg.Admin,
 		concurrency:     cfg.Concurrency,
-		interestSeconds: interest,
+		interestSeconds: interestSeconds(cfg.InterestSeconds),
 		slots:           make(chan struct{}, 128),
 		claimSlots:      make(chan struct{}, 80),
 		// Admin requests (fleet views and log tails) have their own slots, so
@@ -95,7 +90,44 @@ func NewServer(db *sql.DB, cfg Config) (*Server, error) {
 		adminSlots: make(chan struct{}, 64),
 		enrolSlots: make(chan struct{}, 8),
 		enrolLimit: rate.NewLimiter(rate.Limit(4), 16),
-	}, nil
+	}
+	if err := s.installCipher(cfg.CredentialKeys, cfg.CredentialKMS); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// installCipher builds the credential cipher from the keyring and the KMS
+// wrapper, and stores it. Both may be nil, which disables the credential store.
+func (s *Server) installCipher(keys *Keyring, kms KeyWrapper) error {
+	if keys == nil && kms == nil {
+		s.cipher.Store(nil)
+		return nil
+	}
+	c, err := newCredentialCipher(s.scope, keys, kms)
+	if err != nil {
+		return err
+	}
+	s.cipher.Store(c)
+	return nil
+}
+
+// ReloadCredentialKeys swaps the keyring the broker seals credentials with,
+// keeping the KMS wrapper: the broker's half of an online key rotation, once
+// the keyring file names the new current key. A failure leaves the current
+// cipher in place.
+func (s *Server) ReloadCredentialKeys(keys *Keyring) error {
+	if keys == nil {
+		return ErrCredentialKey
+	}
+	return s.installCipher(keys, s.kms())
+}
+
+func interestSeconds(configured int) int {
+	if configured <= 0 {
+		return DefaultInterestSeconds
+	}
+	return configured
 }
 
 func validCredential(token string) bool {
@@ -211,6 +243,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err := s.validate(in); err != nil {
 			writeError(w, err)
 			return
+		}
+		// A credential whose allowlists exclude this workflow is rejected now,
+		// before the job is queued, with the reason in the node message.
+		if len(in.Credentials) > 0 {
+			if err := s.checkCredentialAccess(ctx, &in); err != nil {
+				writeError(w, err)
+				return
+			}
 		}
 		out, err := s.submit(ctx, in)
 		if err != nil {
@@ -367,6 +407,12 @@ func (s *Server) validate(in submission) error {
 		return validationError{"timeoutSeconds must be between 1 and 3600"}
 	case !api.IsDigestPinned(in.Task.Image):
 		return validationError{"image must pin a digest"}
+	case len(in.ServiceAccount) > maxIdentityBytes || strings.ContainsFunc(in.ServiceAccount, unicode.IsControl):
+		return invalidf("serviceAccount must be at most %d bytes without control characters", maxIdentityBytes)
+	case len(in.Template) > maxIdentityBytes || strings.ContainsFunc(in.Template, unicode.IsControl):
+		return invalidf("template must be at most %d bytes without control characters", maxIdentityBytes)
+	case len(in.Creator) > maxIdentityBytes || strings.ContainsFunc(in.Creator, unicode.IsControl):
+		return invalidf("creator must be at most %d bytes without control characters", maxIdentityBytes)
 	}
 	// spec.Validate also checks the requested credential names (DNS labels,
 	// unique, at most api.MaxCredentialsPerJob). Its messages carry names and
@@ -662,7 +708,7 @@ func writeError(w http.ResponseWriter, err error) {
 		http.Error(w, "unauthorized runner", 401)
 	case errors.As(err, &invalid):
 		http.Error(w, invalid.Error(), http.StatusBadRequest)
-	case errors.Is(err, errInvalidCredential):
+	case errors.Is(err, ErrInvalidCredential):
 		// Validation messages carry names and limits only, never a value.
 		http.Error(w, err.Error(), http.StatusBadRequest)
 	case errors.Is(err, errCredentialLimit):

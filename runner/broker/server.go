@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -33,6 +34,10 @@ type Config struct {
 	PluginToken string
 	AdminToken  string
 	Concurrency int
+	// InterestSeconds is how long after Argo's last poll a remote step may
+	// run before the broker fails it. Zero or less selects
+	// DefaultInterestSeconds.
+	InterestSeconds int
 	// CredentialKey encrypts the broker's credential store (AES-256-GCM). A
 	// broker without a key serves no credentials and fails jobs that request
 	// them.
@@ -46,10 +51,15 @@ type Server struct {
 	scope, namespace, pool, pluginToken, adminToken string
 	cipher                                          *credentialCipher
 	concurrency                                     int
+	interestSeconds                                 int
 	slots                                           chan struct{}
 	claimSlots                                      chan struct{}
+	adminSlots                                      chan struct{}
 	enrolSlots                                      chan struct{}
 	enrolLimit                                      *rate.Limiter
+	fleetMu                                         sync.Mutex
+	fleetSnap                                       *FleetSnapshot
+	fleetExpiry                                     time.Time
 }
 
 func NewServer(db *sql.DB, cfg Config) (*Server, error) {
@@ -64,19 +74,27 @@ func NewServer(db *sql.DB, cfg Config) (*Server, error) {
 		}
 		cipher = configured
 	}
+	interest := cfg.InterestSeconds
+	if interest <= 0 {
+		interest = DefaultInterestSeconds
+	}
 	return &Server{
-		db:          db,
-		scope:       cfg.Namespace + "/" + cfg.Pool,
-		namespace:   cfg.Namespace,
-		pool:        cfg.Pool,
-		pluginToken: cfg.PluginToken,
-		adminToken:  cfg.AdminToken,
-		cipher:      cipher,
-		concurrency: cfg.Concurrency,
-		slots:       make(chan struct{}, 128),
-		claimSlots:  make(chan struct{}, 80),
-		enrolSlots:  make(chan struct{}, 8),
-		enrolLimit:  rate.NewLimiter(rate.Limit(4), 16),
+		db:              db,
+		scope:           cfg.Namespace + "/" + cfg.Pool,
+		namespace:       cfg.Namespace,
+		pool:            cfg.Pool,
+		pluginToken:     cfg.PluginToken,
+		adminToken:      cfg.AdminToken,
+		cipher:          cipher,
+		concurrency:     cfg.Concurrency,
+		interestSeconds: interest,
+		slots:           make(chan struct{}, 128),
+		claimSlots:      make(chan struct{}, 80),
+		// Admin requests (fleet views and log tails) have their own slots, so
+		// viewers can never crowd out worker heartbeats, claims and results.
+		adminSlots: make(chan struct{}, 64),
+		enrolSlots: make(chan struct{}, 8),
+		enrolLimit: rate.NewLimiter(rate.Limit(4), 16),
 	}, nil
 }
 
@@ -116,6 +134,7 @@ func (s *Server) Mint(ctx context.Context, ttl time.Duration) (string, error) {
 
 func (s *Server) Revoke(ctx context.Context, id string) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE runner_broker_workers SET active=false, draining=false WHERE id=$1 AND scope=$2`, id, s.scope)
+	s.invalidateFleet()
 	return err
 }
 
@@ -123,6 +142,7 @@ func (s *Server) Revoke(ctx context.Context, id string) error {
 // Draining workers cannot claim new jobs but may finish their current attempt.
 func (s *Server) Drain(ctx context.Context, id string, draining bool) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE runner_broker_workers SET draining=$3 WHERE id=$1 AND scope=$2 AND active`, id, s.scope, draining)
+	s.invalidateFleet()
 	return err
 }
 
@@ -149,6 +169,19 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.enrol(w, r.WithContext(ctx))
 		return
 	}
+	if strings.HasPrefix(r.URL.Path, AdminPathPrefix) {
+		select {
+		case s.adminSlots <- struct{}{}:
+			defer func() { <-s.adminSlots }()
+		default:
+			http.Error(w, "broker busy", 429)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+		defer cancel()
+		s.serveAdmin(w, r.WithContext(ctx))
+		return
+	}
 	select {
 	case s.slots <- struct{}{}:
 		defer func() { <-s.slots }()
@@ -169,8 +202,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var in submission
-		if !decode(w, r, &in) || s.validate(in) != nil {
+		if !decode(w, r, &in) {
 			http.Error(w, "invalid or unsupported remote step", 400)
+			return
+		}
+		// A validation failure names the rule broken (never a submitted value)
+		// so the template author can fix it from the node message alone.
+		if err := s.validate(in); err != nil {
+			writeError(w, err)
 			return
 		}
 		out, err := s.submit(ctx, in)
@@ -181,10 +220,6 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(w, 200, out)
 		return
 	}
-	if strings.HasPrefix(r.URL.Path, AdminPathPrefix) {
-		s.serveAdmin(w, r)
-		return
-	}
 	endpoint, ok := strings.CutPrefix(r.URL.Path, api.APIPathPrefix)
 	if !ok {
 		http.NotFound(w, r)
@@ -192,10 +227,6 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if (endpoint == api.ArtifactInputPath && r.Method != http.MethodGet) || (endpoint != api.ArtifactInputPath && r.Method != http.MethodPost) {
 		http.Error(w, "method not allowed", 405)
-		return
-	}
-	if endpoint == "/enrol" {
-		s.enrol(w, r)
 		return
 	}
 	worker, raw, err := s.authenticate(w, r)
@@ -271,9 +302,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "invalid rotation", 400)
 			return
 		}
-		key, err := api.DecodePublicKey(in.PublicKey)
+		key, err := verifyRotation(worker, in, time.Now())
+		if errors.Is(err, errInvalidRotation) {
+			http.Error(w, err.Error(), 400)
+			return
+		}
 		if err != nil {
-			http.Error(w, "invalid key", 400)
+			writeError(w, err)
 			return
 		}
 		res, err := s.db.ExecContext(ctx, `UPDATE runner_broker_workers SET key=$3 WHERE id=$1 AND scope=$2 AND active`, worker, s.scope, []byte(key))
@@ -301,33 +336,69 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// validationError names the submission rule that failed. It carries field and
+// artifact names and numeric limits only, never a submitted value: the plugin
+// copies it into the workflow node message, which anyone with access to the
+// Workflow can read.
+type validationError struct{ msg string }
+
+func (e validationError) Error() string { return e.msg }
+
+func invalidf(format string, args ...any) error {
+	return validationError{fmt.Sprintf(format, args...)}
+}
+
 func (s *Server) validate(in submission) error {
 	n := in.Workflow
-	if n.Namespace != s.namespace || len(validation.IsDNS1123Subdomain(n.Name)) != 0 || len(n.UID) == 0 || len(n.UID) > 128 || strings.ContainsRune(n.UID, 0) || len(in.Node) == 0 || len(in.Node) > 1024 || strings.ContainsRune(in.Node, 0) || (in.Node != n.Name && !strings.HasPrefix(in.Node, n.Name+".") && !strings.HasPrefix(in.Node, n.Name+"[")) || in.Retry < 0 || in.Retry > 1000 || in.TimeoutSeconds < 1 || in.TimeoutSeconds > 3600 || !api.IsDigestPinned(in.Task.Image) {
-		return errConflict
+	switch {
+	case n.Namespace != s.namespace:
+		return invalidf("workflow namespace must be %q", s.namespace)
+	case len(validation.IsDNS1123Subdomain(n.Name)) != 0:
+		return validationError{"workflow name must be a DNS subdomain"}
+	case len(n.UID) == 0 || len(n.UID) > 128 || strings.ContainsRune(n.UID, 0):
+		return validationError{"workflow UID must be 1 to 128 bytes without NUL"}
+	case len(in.Node) == 0 || len(in.Node) > 1024 || strings.ContainsRune(in.Node, 0):
+		return validationError{"node must be 1 to 1024 bytes without NUL"}
+	case in.Node != n.Name && !strings.HasPrefix(in.Node, n.Name+".") && !strings.HasPrefix(in.Node, n.Name+"["):
+		return validationError{"node must be the workflow name or a child of it"}
+	case in.Retry < 0 || in.Retry > 1000:
+		return validationError{"retry must be between 0 and 1000"}
+	case in.TimeoutSeconds < 1 || in.TimeoutSeconds > 3600:
+		return validationError{"timeoutSeconds must be between 1 and 3600"}
+	case !api.IsDigestPinned(in.Task.Image):
+		return validationError{"image must pin a digest"}
 	}
 	// spec.Validate also checks the requested credential names (DNS labels,
-	// unique, at most api.MaxCredentialsPerJob).
+	// unique, at most api.MaxCredentialsPerJob). Its messages carry names and
+	// limits only.
 	spec := api.RunnerTemplate{Pool: s.pool, Image: in.Task.Image, Command: in.Task.Command, Args: in.Task.Args, Env: in.Task.Env, Resources: in.Task.Resources, RunsOn: in.Capabilities, Credentials: in.Credentials}
 	if err := spec.Validate(); err != nil {
-		return err
+		return validationError{err.Error()}
 	}
 	for _, v := range in.Task.Env {
 		// Only the broker marks the values it injects; a submission must not
 		// pass off its own variables as credential-derived.
 		if v.SecretKeyRef != nil || v.Credential != "" {
-			return errConflict
+			return invalidf("env var %q must not set secretKeyRef or credential", v.Name)
 		}
 	}
-	if len(in.Task.Inputs.Artifacts)+len(in.Task.Outputs.Artifacts) > 4 || len(in.Task.Inputs.Artifacts) != len(in.Inputs) {
-		return errConflict
+	if len(in.Task.Inputs.Artifacts)+len(in.Task.Outputs.Artifacts) > 4 {
+		return validationError{"a job declares at most 4 artifacts"}
+	}
+	if len(in.Task.Inputs.Artifacts) != len(in.Inputs) {
+		return validationError{"every input artifact needs inline data, and nothing else may be supplied"}
 	}
 	var total int
 	for _, list := range [][]api.JobArtifact{in.Task.Inputs.Artifacts, in.Task.Outputs.Artifacts} {
 		seen := map[string]bool{}
 		for _, a := range list {
-			if seen[a.Name] || len(validation.IsDNS1123Label(a.Name)) != 0 || api.ValidateArtifactPath(a) != nil {
-				return errConflict
+			switch {
+			case seen[a.Name]:
+				return invalidf("artifact %q is declared twice", a.Name)
+			case len(validation.IsDNS1123Label(a.Name)) != 0:
+				return validationError{"artifact names must be DNS labels"}
+			case api.ValidateArtifactPath(a) != nil:
+				return invalidf("artifact %q has an invalid path", a.Name)
 			}
 			seen[a.Name] = true
 		}
@@ -335,17 +406,20 @@ func (s *Server) validate(in submission) error {
 	for _, a := range in.Task.Inputs.Artifacts {
 		data, ok := in.Inputs[a.Name]
 		if !ok {
-			return errConflict
+			return invalidf("input artifact %q has no data", a.Name)
 		}
 		total += len(data)
 	}
 	if total > maxInlineBytes {
-		return errConflict
+		return invalidf("inline input artifacts total at most %d bytes", maxInlineBytes)
 	}
 	seen := map[string]bool{}
 	for _, p := range in.Task.Outputs.Parameters {
-		if seen[p.Name] || api.ValidateOutputPath(p) != nil {
-			return errConflict
+		switch {
+		case seen[p.Name]:
+			return invalidf("output parameter %q is declared twice", p.Name)
+		case api.ValidateOutputPath(p) != nil:
+			return invalidf("output parameter %q has an invalid path", p.Name)
 		}
 		seen[p.Name] = true
 	}
@@ -392,10 +466,35 @@ func (s *Server) enrol(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	s.invalidateFleet()
 	reply(w, 200, api.EnrolResponse{RunnerID: id, Pool: s.pool, HeartbeatInterval: api.DefaultHeartbeatInterval.String()})
 }
 
-var errProof = errors.New("invalid runner proof")
+var (
+	errProof           = errors.New("invalid runner proof")
+	errInvalidRotation = errors.New("invalid rotation key")
+)
+
+// verifyRotation checks a key rotation before the new key is stored: a
+// well-formed key, a timestamp inside api.ProofTimestampWindow of now (so an
+// old request cannot be replayed) and a proof of possession made with the
+// new private key. The request itself is signed with the current key, so a
+// runner can neither lock itself out with an unusable key nor register one
+// that belongs to someone else.
+func verifyRotation(worker string, in api.RotateRequest, now time.Time) (ed25519.PublicKey, error) {
+	key, err := api.DecodePublicKey(in.PublicKey)
+	if err != nil {
+		return nil, errInvalidRotation
+	}
+	stamp, err := api.ParseProofTimestamp(in.Timestamp)
+	if err != nil || now.Sub(stamp) > api.ProofTimestampWindow || stamp.Sub(now) > api.ProofTimestampWindow {
+		return nil, errProof
+	}
+	if api.VerifyRotateProof(worker, key, stamp, in.Proof) != nil {
+		return nil, errProof
+	}
+	return key, nil
+}
 
 func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (string, []byte, error) {
 	id := r.Header.Get(api.RunnerIDHeader)
@@ -463,23 +562,12 @@ func (s *Server) transfer(w http.ResponseWriter, r *http.Request, worker, endpoi
 	args := []any{s.scope, job, worker, api.HashToken(token)}
 	if endpoint == api.LogsEndpoint {
 		var in api.LogChunkRequest
-		const logLimit = 1 << 20
-		if json.Unmarshal(raw, &in) != nil || in.Offset < 0 || in.Offset > logLimit || len(in.Data) > api.MaxLogChunkBytes || in.Offset+int64(len(in.Data)) > logLimit {
+		if json.Unmarshal(raw, &in) != nil || in.Offset < 0 || in.Offset > maxLogBytes || len(in.Data) > api.MaxLogChunkBytes || in.Offset+int64(len(in.Data)) > maxLogBytes {
 			http.Error(w, "invalid or oversized log chunk", 400)
 			return
 		}
-		result, err := s.db.ExecContext(ctx, `UPDATE runner_broker_jobs SET logs=CASE WHEN octet_length(logs)=$5 THEN logs||$6 ELSE logs END WHERE `+live+` AND (octet_length(logs)=$5 OR substring(logs FROM ($5::int+1) FOR octet_length($6::bytea))=$6)`, append(args, int(in.Offset), in.Data)...)
-		if err != nil {
+		if err := s.appendLog(ctx, job, worker, token, in.Offset, in.Data); err != nil {
 			writeError(w, err)
-			return
-		}
-		n, err := result.RowsAffected()
-		if err != nil {
-			writeError(w, err)
-			return
-		}
-		if n != 1 {
-			writeError(w, errConflict)
 			return
 		}
 		w.WriteHeader(204)
@@ -564,6 +652,7 @@ func reply(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 func writeError(w http.ResponseWriter, err error) {
+	var invalid validationError
 	switch {
 	case errors.Is(err, errCapacity):
 		http.Error(w, "broker capacity reached", 429)
@@ -571,6 +660,8 @@ func writeError(w http.ResponseWriter, err error) {
 		http.Error(w, "job state conflict", 409)
 	case errors.Is(err, errProof):
 		http.Error(w, "unauthorized runner", 401)
+	case errors.As(err, &invalid):
+		http.Error(w, invalid.Error(), http.StatusBadRequest)
 	case errors.Is(err, errInvalidCredential):
 		// Validation messages carry names and limits only, never a value.
 		http.Error(w, err.Error(), http.StatusBadRequest)

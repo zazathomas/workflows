@@ -107,6 +107,10 @@ func (p *Plugin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case 429, 500, 502, 503, 504:
 		pluginWait(w, "broker temporarily unavailable")
 		return
+	case http.StatusBadRequest:
+		// The broker names the rule the submission broke (names and limits only).
+		pluginError(w, brokerRejection(res.Body))
+		return
 	case 200:
 	default:
 		pluginError(w, "broker rejected the remote step")
@@ -135,6 +139,19 @@ func (p *Plugin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		node.Outputs = outputs
 	}
 	reply(w, 200, argo.ExecuteTemplateReply{Node: &node})
+}
+
+// maxRejectionMessage bounds the broker reason copied into a node message.
+const maxRejectionMessage = 512
+
+// brokerRejection reads a bounded 400 body for the broker's reason, falling
+// back to a generic message when the body is empty or unreadable.
+func brokerRejection(body io.Reader) string {
+	raw, err := io.ReadAll(io.LimitReader(body, maxRejectionMessage))
+	if reason := strings.TrimSpace(string(raw)); err == nil && reason != "" {
+		return "broker rejected the remote step: " + reason
+	}
+	return "broker rejected the remote step"
 }
 
 func (p *Plugin) submission(args argo.ExecuteTemplateArgs, raw []byte) (submission, error) {

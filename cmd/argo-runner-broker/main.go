@@ -143,7 +143,16 @@ func run() error {
 			return errors.New("invalid BROKER_CONCURRENCY")
 		}
 	}
-	b, err := broker.NewServer(db, broker.Config{Namespace: namespace, Pool: pool, PluginToken: token, AdminToken: adminToken, Concurrency: limit, CredentialKey: credentialKey})
+	// A controller upgrade or leader election longer than the interest window
+	// fails every running remote step, so it is an operator decision.
+	interest := 0
+	if value := os.Getenv("BROKER_INTEREST_SECONDS"); value != "" {
+		interest, err = strconv.Atoi(value)
+		if err != nil || interest <= 0 {
+			return errors.New("invalid BROKER_INTEREST_SECONDS: must be a positive number of seconds")
+		}
+	}
+	b, err := broker.NewServer(db, broker.Config{Namespace: namespace, Pool: pool, PluginToken: token, AdminToken: adminToken, Concurrency: limit, InterestSeconds: interest, CredentialKey: credentialKey})
 	if err != nil {
 		return err
 	}

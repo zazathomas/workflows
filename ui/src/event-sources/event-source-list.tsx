@@ -13,6 +13,7 @@ import {ErrorNotice} from '../shared/components/error-notice';
 import {Node} from '../shared/components/graph/types';
 import {Loading} from '../shared/components/loading';
 import {NamespaceFilter} from '../shared/components/namespace-filter';
+import {PageHero} from '../shared/components/page-hero';
 import {Timestamp, TimestampSwitch} from '../shared/components/timestamp';
 import {ZeroState} from '../shared/components/zero-state';
 import {Context} from '../shared/context';
@@ -27,6 +28,8 @@ import useTimestamp, {TIMESTAMP_KEYS} from '../shared/use-timestamp';
 import {EventsPanel} from '../workflows/components/events-panel';
 import {EventSourceCreator} from './event-source-creator';
 import {EventSourceLogsViewer} from './event-source-log-viewer';
+
+import './event-source-list.scss';
 
 const learnMore = (
     <a href='https://argoproj.github.io/argo-events/concepts/event_source/' target='_blank' rel='noreferrer'>
@@ -116,6 +119,11 @@ export function EventSourceList({match, location, history}: RouteComponentProps<
                     ]
                 }
             }}>
+            <PageHero
+                title='Event Sources'
+                subtitle='Webhooks, calendars, and message streams that publish events to the event bus for sensors to pick up.'
+                pills={[{label: namespace ? `ns/${namespace}` : 'all namespaces', mono: true}, ...(eventSources ? [{label: `${eventSources.length} shown`}] : [])]}
+            />
             <div className='events-page'>
                 <div className='filter-bar events-page__filters'>
                     <label className='filter-bar__title' htmlFor='event-source-filter-namespace'>

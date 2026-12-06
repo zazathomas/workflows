@@ -11,6 +11,7 @@ import {ErrorNotice} from '../shared/components/error-notice';
 import {Node} from '../shared/components/graph/types';
 import {Loading} from '../shared/components/loading';
 import {NamespaceFilter} from '../shared/components/namespace-filter';
+import {PageHero} from '../shared/components/page-hero';
 import {Timestamp, TimestampSwitch} from '../shared/components/timestamp';
 import {ZeroState} from '../shared/components/zero-state';
 import {Context} from '../shared/context';
@@ -25,6 +26,8 @@ import useTimestamp, {TIMESTAMP_KEYS} from '../shared/use-timestamp';
 import {SensorCreator} from './sensor-creator';
 import {SensorSidePanel} from './sensor-side-panel';
 import {statusIconClasses} from './utils';
+
+import './sensor-list.scss';
 
 const learnMore = (
     <a href='https://argoproj.github.io/argo-events/concepts/sensor/' target='_blank' rel='noreferrer'>
@@ -111,6 +114,11 @@ export function SensorList({match, location, history}: RouteComponentProps<any>)
                     ]
                 }
             }}>
+            <PageHero
+                title='Sensors'
+                subtitle='Listeners that watch the event bus and trigger workflows or other actions when the right event arrives.'
+                pills={[{label: namespace ? `ns/${namespace}` : 'all namespaces', mono: true}, ...(sensors ? [{label: `${sensors.length} shown`}] : [])]}
+            />
             <div className='events-page'>
                 <div className='filter-bar events-page__filters'>
                     <label className='filter-bar__title' htmlFor='sensor-filter-namespace'>

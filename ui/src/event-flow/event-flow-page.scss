@@ -1,4 +1,6 @@
 @import 'node_modules/argo-ui/src/styles/config';
+// The namespace filter is a shared `.filter-bar` card.
+@import '../shared/components/filter-bar';
 
 @keyframes flowing {
   50% {

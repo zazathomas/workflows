@@ -1,0 +1,10 @@
+// Page gutter for the plugins page: the same 16px inset as the other console
+// pages, so the zero-state card lines up with the hero band above it. The card
+// is flat like every other surface; its 1px border is the whole elevation.
+.plugins-page {
+    padding: 0 var(--space-4) var(--space-4);
+
+    .zero-state {
+        box-shadow: none;
+    }
+}

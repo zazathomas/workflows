@@ -2,9 +2,12 @@ package sqldb
 
 import (
 	"context"
+	"fmt"
+	"strings"
 
 	"github.com/upper/db/v4"
 
+	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/util/sqldb"
 )
 
@@ -231,7 +234,68 @@ func MigrateChanges(clusterName, tableName string, dbType sqldb.DBType) []sqldb.
 			sqldb.Postgres: sqldb.AnsiSQLChange(`drop index argo_archived_workflows_i1`),
 		}),
 		sqldb.AnsiSQLChange(`create index argo_archived_workflows_i1 on argo_archived_workflows (clustername, instanceid, namespace, startedat DESC)`),
+		// Generated column with the workflow's title annotation, so that searching by title does not
+		// have to extract it from the workflow JSON of every row. The column is truncated to keep the
+		// MySQL index below InnoDB's key length limit.
+		sqldb.ByType(dbType, sqldb.TypedChanges{
+			sqldb.MySQL:    sqldb.AnsiSQLChange(`alter table argo_archived_workflows add column title varchar(256) generated always as (left(coalesce(json_unquote(json_extract(workflow, '$.metadata.annotations."workflows.argoproj.io/title"')), ''), 256)) stored`),
+			sqldb.Postgres: sqldb.AnsiSQLChange(`alter table argo_archived_workflows add column if not exists title text generated always as (coalesce(workflow->'metadata'->'annotations'->>'workflows.argoproj.io/title', '')) stored`),
+		}),
+		// MySQL has no trigram indexes: the best it can do for the title is an index that avoids
+		// reading the workflow JSON, and for labels a prefix match.
+		sqldb.ByType(dbType, sqldb.TypedChanges{
+			sqldb.MySQL: sqldb.AnsiSQLChange(`create index argo_archived_workflows_title_idx on argo_archived_workflows (clustername, instanceid, namespace, title)`),
+		}),
+		// Trigram GIN indexes let PostgreSQL match substrings of the name, the title and the label
+		// pair with an index scan instead of a sequential scan.
+		sqldb.ByType(dbType, sqldb.TypedChanges{
+			sqldb.Postgres: pgTrgmIndexesChange{},
+		}),
 	}
+}
+
+// pgTrgmIndexesChange creates the pg_trgm extension and the GIN indexes that depend on it.
+//
+// Creating an extension needs a privilege that managed PostgreSQL services do not always grant.
+// A missing privilege must not stop the server from starting, so the failure is logged and only the
+// indexes are skipped: searches then work as before, just without an index. Creating the indexes is
+// idempotent, so they can be added by hand once the extension exists.
+type pgTrgmIndexesChange struct{}
+
+// pgTrgmIndexStatements are the index statements of pgTrgmIndexesChange; they are safe to re-run.
+var pgTrgmIndexStatements = []string{
+	`create index if not exists argo_archived_workflows_name_trgm_idx on argo_archived_workflows using gin (lower(name) gin_trgm_ops)`,
+	`create index if not exists argo_archived_workflows_title_trgm_idx on argo_archived_workflows using gin (lower(title) gin_trgm_ops)`,
+	`create index if not exists argo_archived_workflows_labels_trgm_idx on argo_archived_workflows_labels using gin (lower(name || '=' || value) gin_trgm_ops)`,
+}
+
+func (pgTrgmIndexesChange) String() string {
+	return "pgTrgmIndexesChange{}"
+}
+
+func (pgTrgmIndexesChange) Apply(ctx context.Context, session db.Session) error {
+	logger := logging.RequireLoggerFromContext(ctx)
+	// A failed statement aborts the rest of the PostgreSQL transaction, so the attempt to create
+	// the extension gets a savepoint to roll back to.
+	if _, err := session.SQL().Exec(`savepoint argo_pg_trgm`); err != nil {
+		return err
+	}
+	if _, err := session.SQL().Exec(`create extension if not exists pg_trgm`); err != nil {
+		logger.WithError(err).WithField("statements", strings.Join(pgTrgmIndexStatements, "; ")).Warn(ctx, "Unable to create the pg_trgm extension, skipping the trigram search indexes: name, title and label searches will scan the workflow archive instead of using an index. Create the extension with a privileged user and run the logged statements to add the indexes")
+		if _, err := session.SQL().Exec(`rollback to savepoint argo_pg_trgm`); err != nil {
+			return fmt.Errorf("failed to roll back to the savepoint: %w", err)
+		}
+		return nil
+	}
+	if _, err := session.SQL().Exec(`release savepoint argo_pg_trgm`); err != nil {
+		return err
+	}
+	for _, stmt := range pgTrgmIndexStatements {
+		if _, err := session.SQL().Exec(stmt); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func Migrate(ctx context.Context, session db.Session, clusterName, tableName string, dbType sqldb.DBType) (err error) {

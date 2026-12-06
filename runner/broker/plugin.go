@@ -20,6 +20,7 @@ import (
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	argo "github.com/argoproj/argo-workflows/v4/pkg/plugins/executor"
 	"github.com/argoproj/argo-workflows/v4/pkg/runner/api"
+	"github.com/argoproj/argo-workflows/v4/workflow/common"
 )
 
 const PluginPath = "/api/v1/template.execute"
@@ -64,10 +65,13 @@ func (p *Plugin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", 403)
 		return
 	}
+	// The upstream payload may gain unrelated fields, so it is read in full
+	// and decoded permissively; the workflow identity is picked out of it
+	// separately below, since the published types carry only name, namespace
+	// and UID.
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequest))
 	var args argo.ExecuteTemplateArgs
-	// The upstream payload may gain unrelated fields, so decode it permissively.
-	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequest))
-	if d.Decode(&args) != nil || d.Decode(new(any)) != io.EOF || args.Template == nil || args.Workflow == nil {
+	if err != nil || json.Unmarshal(body, &args) != nil || args.Template == nil || args.Workflow == nil {
 		http.Error(w, "invalid execute request", 400)
 		return
 	}
@@ -80,7 +84,7 @@ func (p *Plugin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(w, 200, argo.ExecuteTemplateReply{})
 		return
 	}
-	in, err := p.submission(args, plugins[api.PluginKey])
+	in, err := p.submission(args, body, plugins[api.PluginKey])
 	if err != nil {
 		pluginError(w, err.Error())
 		return
@@ -154,7 +158,24 @@ func brokerRejection(body io.Reader) string {
 	return "broker rejected the remote step"
 }
 
-func (p *Plugin) submission(args argo.ExecuteTemplateArgs, raw []byte) (submission, error) {
+// workflowIdentity is the part of the executor payload's workflow that the
+// broker scopes credentials by. It is decoded from the raw body because
+// argo's published executor types carry only the workflow's name, namespace
+// and UID; a controller that sends less leaves every field empty.
+type workflowIdentity struct {
+	Workflow struct {
+		Metadata struct {
+			Labels map[string]string `json:"labels"`
+		} `json:"metadata"`
+		Spec struct {
+			ServiceAccountName string `json:"serviceAccountName"`
+		} `json:"spec"`
+	} `json:"workflow"`
+}
+
+// submission builds the broker submission of one execute request. body is
+// the raw executor payload, read again for the workflow identity.
+func (p *Plugin) submission(args argo.ExecuteTemplateArgs, body, raw []byte) (submission, error) {
 	var cfg struct {
 		api.RunnerTemplate
 		Node  string `json:"node"`
@@ -195,6 +216,7 @@ func (p *Plugin) submission(args argo.ExecuteTemplateArgs, raw []byte) (submissi
 		return submission{}, errors.New("runner timeout must be between 1 second and 1 hour")
 	}
 	in := submission{Workflow: api.WorkflowRef{UID: args.Workflow.ObjectMeta.UID, Name: args.Workflow.ObjectMeta.Name, Namespace: args.Workflow.ObjectMeta.Namespace}, Node: cfg.Node, Retry: retry, TimeoutSeconds: int((timeout + time.Second - 1) / time.Second), Capabilities: cfg.RunsOn, Inputs: map[string][]byte{}, Task: api.JobTemplate{Image: cfg.Image, Command: cfg.Command, Args: cfg.Args, Env: cfg.Env, Resources: cfg.Resources, Inputs: api.ExtractInputs(args.Template), Outputs: api.ExtractOutputs(args.Template)}, Credentials: cfg.Credentials}
+	in.ServiceAccount, in.Template, in.Creator = workflowIdentityOf(body)
 	for _, a := range args.Template.Inputs.Artifacts {
 		if a.Raw == nil {
 			return submission{}, errors.New("only inline raw inputs are supported")
@@ -209,4 +231,22 @@ func pluginError(w http.ResponseWriter, message string) {
 }
 func pluginWait(w http.ResponseWriter, message string) {
 	reply(w, 200, argo.ExecuteTemplateReply{Node: &wfv1.NodeResult{Phase: wfv1.NodeRunning, Message: message}, Requeue: &metav1.Duration{Duration: 5 * time.Second}})
+}
+
+// workflowIdentityOf extracts what a credential allowlist is matched against:
+// the service account the workflow runs as, the WorkflowTemplate,
+// ClusterWorkflowTemplate or CronWorkflow that started it (its label names
+// the template) and the user who submitted it.
+func workflowIdentityOf(body []byte) (serviceAccount, template, creator string) {
+	var in workflowIdentity
+	if json.Unmarshal(body, &in) != nil {
+		return "", "", ""
+	}
+	labels := in.Workflow.Metadata.Labels
+	for _, key := range []string{common.LabelKeyWorkflowTemplate, common.LabelKeyClusterWorkflowTemplate, common.LabelKeyCronWorkflow} {
+		if template = labels[key]; template != "" {
+			break
+		}
+	}
+	return in.Workflow.Spec.ServiceAccountName, template, labels[common.LabelKeyCreator]
 }

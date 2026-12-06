@@ -2,53 +2,34 @@ package main
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/base64"
 	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/argoproj/argo-workflows/v4/pkg/runner/api"
+	"github.com/argoproj/argo-workflows/v4/runner/broker"
 )
 
-func TestDecodeCredentialKey(t *testing.T) {
-	// Bytes at and above 128 keep the raw key from also being valid base64.
-	raw := make([]byte, credentialKeyBytes)
-	for i := range raw {
-		raw[i] = byte(100 + i)
+// testRing builds a one-key keyring, the legacy single-key configuration.
+func testRing(t *testing.T, b byte) *broker.Keyring {
+	t.Helper()
+	ring, err := broker.ParseKeyring(base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{b}, credentialKeyBytes)))
+	if err != nil {
+		t.Fatal(err)
 	}
-	encoded := base64.StdEncoding.EncodeToString(raw)
-	for name, tc := range map[string]struct {
-		in   string
-		want []byte
-		err  error
-	}{
-		"base64":                {in: encoded, want: raw},
-		"raw":                   {in: string(raw), want: raw},
-		"whitespace is trimmed": {in: "\n\t" + encoded + " \r\n", want: raw},
-		"base64 wrong length":   {in: base64.StdEncoding.EncodeToString(make([]byte, 16)), err: errCredentialKey},
-		"raw too short":         {in: strings.Repeat("k", credentialKeyBytes-1), err: errCredentialKey},
-		"raw too long":          {in: strings.Repeat("k", credentialKeyBytes+1), err: errCredentialKey},
-		"not base64":            {in: "not base64!", err: errCredentialKey},
-		"empty":                 {in: "  \n", err: errCredentialKey},
-	} {
-		t.Run(name, func(t *testing.T) {
-			got, err := decodeCredentialKey(tc.in)
-			if !errors.Is(err, tc.err) {
-				t.Fatalf("error = %v, want %v", err, tc.err)
-			}
-			if !bytes.Equal(got, tc.want) {
-				t.Fatalf("key = %x, want %x", got, tc.want)
-			}
-		})
-	}
+	return ring
 }
 
-func TestLoadCredentialKey(t *testing.T) {
-	key := bytes.Repeat([]byte{7}, credentialKeyBytes)
-	encoded := base64.StdEncoding.EncodeToString(key)
+func TestLoadKeyring(t *testing.T) {
+	encoded := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, credentialKeyBytes))
+	other := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{8}, credentialKeyBytes))
 	writeKey := func(t *testing.T, content string) string {
 		t.Helper()
 		path := filepath.Join(t.TempDir(), "key")
@@ -57,17 +38,26 @@ func TestLoadCredentialKey(t *testing.T) {
 		}
 		return path
 	}
+	current := func(t *testing.T, ring *broker.Keyring) string {
+		t.Helper()
+		if ring == nil {
+			return ""
+		}
+		return ring.CurrentID()
+	}
 	for name, tc := range map[string]struct {
 		file, env string
-		want      []byte
+		current   string
 		err       error
 	}{
-		"unset disables the feature": {want: nil},
-		"environment variable":       {env: " " + encoded + "\n", want: key},
-		"file":                       {file: encoded, want: key},
-		"file wins over environment": {file: encoded, env: "other", want: key},
-		"malformed environment":      {env: "too-short", err: errCredentialKey},
-		"empty file":                 {file: "\n", err: errCredentialKey},
+		"unset disables the feature": {current: ""},
+		"environment variable":       {env: " " + encoded + "\n", current: "default"},
+		"file":                       {file: encoded, current: "default"},
+		"file wins over environment": {file: encoded, env: "other", current: "default"},
+		"json keyring file":          {file: `{"current":"k8","keys":{"k8":"` + other + `","default":"` + encoded + `"}}`, current: "k8"},
+		"lines keyring file":         {file: "# rotation\nk8:" + other + "\nk7:" + encoded + "\n", current: "k8"},
+		"malformed environment":      {env: "too-short", err: broker.ErrCredentialKey},
+		"empty file":                 {file: "\n", err: broker.ErrCredentialKey},
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := ""
@@ -76,19 +66,22 @@ func TestLoadCredentialKey(t *testing.T) {
 			}
 			t.Setenv("BROKER_CREDENTIAL_KEY_FILE", path)
 			t.Setenv("BROKER_CREDENTIAL_KEY", tc.env)
-			got, err := loadCredentialKey()
+			got, err := loadKeyring()
 			if !errors.Is(err, tc.err) {
 				t.Fatalf("error = %v, want %v", err, tc.err)
 			}
-			if !bytes.Equal(got, tc.want) {
-				t.Fatalf("key = %x, want %x", got, tc.want)
+			if tc.err != nil {
+				return
+			}
+			if current(t, got) != tc.current {
+				t.Fatalf("current key = %q, want %q", current(t, got), tc.current)
 			}
 		})
 	}
 	t.Run("missing file", func(t *testing.T) {
 		t.Setenv("BROKER_CREDENTIAL_KEY_FILE", filepath.Join(t.TempDir(), "absent"))
 		t.Setenv("BROKER_CREDENTIAL_KEY", encoded)
-		if _, err := loadCredentialKey(); err == nil || errors.Is(err, errCredentialKey) {
+		if _, err := loadKeyring(); err == nil || errors.Is(err, broker.ErrCredentialKey) {
 			t.Fatalf("error = %v, want an unreadable-file error", err)
 		}
 	})
@@ -158,24 +151,28 @@ func TestParseCredentialPut(t *testing.T) {
 		return parseCredentialPut(sub, positional, flags)
 	}
 	name := "ansible"
-	put, err := run(t, "set", "ansible", "--from-env", envFile, "--entry", "EXTRA=1")
+	put, err := run(t, "set", "ansible", "--from-env", envFile, "--entry", "EXTRA=1", "--allow-service-account", "build-bot", "--allow-service-account", "deploy-bot", "--allow-template", "deploy")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if put.name != name || len(put.entries) != 2 || put.entries[0] != (api.EnvVar{Name: "ANSIBLE_VAULT_PASSWORD", Value: "secret"}) {
+	if put.name != name || len(put.req.Entries) != 2 || put.req.Entries[0] != (api.EnvVar{Name: "ANSIBLE_VAULT_PASSWORD", Value: "secret"}) {
 		t.Fatalf("put = %+v", put)
 	}
+	if len(put.req.AllowedServiceAccounts) != 2 || put.req.AllowedServiceAccounts[1] != "deploy-bot" || len(put.req.AllowedTemplates) != 1 || put.req.AllowedTemplates[0] != "deploy" {
+		t.Fatalf("allowlists = %+v", put.req)
+	}
 
-	// import derives the name from the file and otherwise behaves like set.
+	// import derives the name from the file and otherwise behaves like set,
+	// allowlists included; omitted lists are empty, which lifts a restriction.
 	put, err = run(t, "import", envFile)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if put.name != "ansible" || len(put.entries) != 1 {
+	if put.name != "ansible" || len(put.req.Entries) != 1 || put.req.AllowedServiceAccounts != nil || put.req.AllowedTemplates != nil {
 		t.Fatalf("put = %+v", put)
 	}
-	put, err = run(t, "import", envFile, "--name", "custom", "--entry", "EXTRA=1")
-	if err != nil || put.name != "custom" || len(put.entries) != 2 {
+	put, err = run(t, "import", envFile, "--name", "custom", "--entry", "EXTRA=1", "--allow-template=release")
+	if err != nil || put.name != "custom" || len(put.req.Entries) != 2 || len(put.req.AllowedTemplates) != 1 || put.req.AllowedTemplates[0] != "release" {
 		t.Fatalf("put = %+v, err = %v", put, err)
 	}
 
@@ -190,12 +187,94 @@ func TestParseCredentialPut(t *testing.T) {
 		"name too long":          {sub: "set", args: []string{strings.Repeat("a", 33), "--entry", "A=1"}},
 		"derived name invalid":   {sub: "import", args: []string{filepath.Join(dir, "ansible.vault.env")}},
 		"import with two --name": {sub: "import", args: []string{envFile, "--name", "a", "--name", "b"}},
+		"unknown allow flag":     {sub: "set", args: []string{"ansible", "--entry", "A=1", "--allow-sa", "x"}},
+		"allow flag on delete":   {sub: "delete", args: []string{"ansible", "--allow-template", "x"}},
+		"allow flag on rekey":    {sub: "rekey", args: []string{"--new-key-file", "k"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := run(t, tc.sub, tc.args...); err == nil {
 				t.Fatal("accepted an invalid command")
 			}
 		})
+	}
+}
+
+// TestReloaderReload covers the SIGHUP path: the admin tokens file and the
+// keyring file are re-read, each keeps its last good content when the new
+// one is invalid, and no error carries a token or a key.
+func TestReloaderReload(t *testing.T) {
+	t.Setenv("BROKER_ADMIN_TOKENS_FILE", "")
+	b, err := broker.NewServer(&sql.DB{}, broker.Config{Namespace: "builds", Pool: "build", PluginToken: strings.Repeat("p", 40), Concurrency: 4, CredentialKeys: testRing(t, 7)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	keyFile := filepath.Join(dir, "keyring")
+	tokenFile := filepath.Join(dir, "tokens.json")
+	write := func(path, content string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	k7 := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, credentialKeyBytes))
+	k8 := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{8}, credentialKeyBytes))
+	write(keyFile, k7)
+	write(tokenFile, `[{"token":"`+strings.Repeat("a", 40)+`","scopes":["fleet:read"]}]`)
+	admin, err := broker.NewAdminAuthorizer(broker.AdminConfig{TokensFile: tokenFile})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := reloader{broker: b, admin: admin, keyFile: keyFile}
+	if err := r.reload(); err != nil {
+		t.Fatalf("reload with unchanged files: %v", err)
+	}
+	// A rotated keyring and a widened token set both take effect.
+	write(keyFile, `{"current":"k8","keys":{"k8":"`+k8+`","default":"`+k7+`"}}`)
+	write(tokenFile, `[{"token":"`+strings.Repeat("a", 40)+`","scopes":["fleet:read","logs:read"]}]`)
+	if err := r.reload(); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, broker.AdminPathPrefix+"fleet", nil)
+	req.Header.Set("Authorization", "Bearer "+strings.Repeat("a", 40))
+	if err := admin.Authorize(req, broker.ScopeLogsRead); err != nil {
+		t.Fatalf("the reloaded token should read logs: %v", err)
+	}
+	// An invalid keyring keeps the current keys; an invalid token file keeps
+	// the current tokens; neither error echoes a secret.
+	for name, tc := range map[string]struct{ path, content, want string }{
+		"bad keyring": {keyFile, "k8:short", "credential keys unchanged"},
+		"bad tokens":  {tokenFile, `[{"token":"` + strings.Repeat("b", 40) + `","scopes":["root"]}]`, "admin tokens unchanged"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			write(tc.path, tc.content)
+			err := r.reload()
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %v, want it to mention %q", err, tc.want)
+			}
+			if strings.Contains(err.Error(), strings.Repeat("b", 40)) {
+				t.Fatalf("error echoes a token: %v", err)
+			}
+			if name == "bad keyring" && strings.Contains(err.Error(), "short") {
+				t.Fatalf("error echoes a key: %v", err)
+			}
+			if err := admin.Authorize(req, broker.ScopeLogsRead); err != nil {
+				t.Fatalf("the last good tokens must stay in force: %v", err)
+			}
+		})
+	}
+	// Both files broken: one error names both, and both keep their last good state.
+	write(keyFile, "")
+	write(tokenFile, "not json")
+	err = r.reload()
+	if err == nil || !strings.Contains(err.Error(), "admin tokens unchanged") || !strings.Contains(err.Error(), "credential keys unchanged") {
+		t.Fatalf("error = %v, want both failures", err)
+	}
+	// A missing keyring file is reported, and a reloader without a key file
+	// or admin authorizer has nothing to do.
+	write(keyFile, k7)
+	if err := (reloader{broker: b}).reload(); err != nil {
+		t.Fatalf("nothing to reload: %v", err)
 	}
 }
 
@@ -234,11 +313,11 @@ func TestCredentialKeygenNeedsNoDatabaseOrKey(t *testing.T) {
 	if runErr != nil {
 		t.Fatal(runErr)
 	}
-	key, err := decodeCredentialKey(strings.TrimSpace(string(out)))
-	if err != nil {
+	if _, err := broker.DecodeCredentialKey(strings.TrimSpace(string(out))); err != nil {
 		t.Fatalf("keygen printed %q: %v", out, err)
 	}
-	if len(key) != credentialKeyBytes {
-		t.Fatalf("key has %d bytes", len(key))
+	// The printed key is a complete legacy keyring by itself.
+	if ring, err := broker.ParseKeyring(strings.TrimSpace(string(out))); err != nil || ring.CurrentID() != "default" {
+		t.Fatalf("keygen output is not a usable key: %v", err)
 	}
 }

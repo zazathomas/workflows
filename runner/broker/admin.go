@@ -2,7 +2,6 @@ package broker
 
 import (
 	"context"
-	"crypto/subtle"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -122,13 +121,39 @@ func trimMeta(s string) string {
 	return b.String()
 }
 
-func (s *Server) serveAdmin(w http.ResponseWriter, r *http.Request) {
-	if s.adminToken == "" {
-		http.NotFound(w, r)
-		return
+// adminRoute names the scope an admin route needs. The status is 0 for a
+// route the method supports, 404 when no route matches and 405 when the route
+// does not take the method.
+func adminRoute(rest, method string) (Scope, int) {
+	switch {
+	case rest == "fleet", rest == "logs":
+		if method != http.MethodGet {
+			return "", http.StatusMethodNotAllowed
+		}
+		if rest == "logs" {
+			return ScopeLogsRead, 0
+		}
+		return ScopeFleetRead, 0
+	case rest == "credentials" || strings.HasPrefix(rest, "credentials/"):
+		switch method {
+		case http.MethodGet:
+			return ScopeCredentialsRead, 0
+		case http.MethodPut, http.MethodDelete:
+			return ScopeCredentialsWrite, 0
+		}
+		return "", http.StatusMethodNotAllowed
+	case strings.HasPrefix(rest, "workers/"):
+		if method != http.MethodPost {
+			return "", http.StatusMethodNotAllowed
+		}
+		return ScopeFleetWrite, 0
 	}
-	if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+s.adminToken)) != 1 {
-		http.Error(w, "forbidden", http.StatusForbidden)
+	return "", http.StatusNotFound
+}
+
+func (s *Server) serveAdmin(w http.ResponseWriter, r *http.Request) {
+	if s.admin == nil {
+		http.NotFound(w, r)
 		return
 	}
 	rest, ok := strings.CutPrefix(r.URL.Path, AdminPathPrefix)
@@ -136,12 +161,29 @@ func (s *Server) serveAdmin(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	// Authentication precedes routing, so a request without a valid token
+	// learns nothing; an authenticated request then gets 404, 405 or, when
+	// its token lacks the scope the route needs, a 403 naming the scope.
+	scopes, err := s.admin.Authenticate(r)
+	if err != nil {
+		writeAdminAuthError(w, err)
+		return
+	}
+	scope, status := adminRoute(rest, r.Method)
+	if status == http.StatusNotFound {
+		http.NotFound(w, r)
+		return
+	}
+	if status != 0 {
+		http.Error(w, "method not allowed", status)
+		return
+	}
+	if err = scopes.require(scope); err != nil {
+		writeAdminAuthError(w, err)
+		return
+	}
 	switch {
 	case rest == "fleet":
-		if r.Method != http.MethodGet {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
 		snap, err := s.Fleet(r.Context())
 		if err != nil {
 			writeError(w, err)
@@ -149,31 +191,36 @@ func (s *Server) serveAdmin(w http.ResponseWriter, r *http.Request) {
 		}
 		reply(w, http.StatusOK, snap)
 	case rest == "logs":
-		if r.Method != http.MethodGet {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
 		s.serveAdminLogs(w, r)
 	case rest == "credentials" || strings.HasPrefix(rest, "credentials/"):
 		s.serveAdminCredentials(w, r, strings.TrimPrefix(rest, "credentials"))
 	case strings.HasPrefix(rest, "workers/"):
-		if r.Method != http.MethodPost {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
 		s.serveAdminWorkerAction(w, r, strings.TrimPrefix(rest, "workers/"))
 	default:
 		http.NotFound(w, r)
 	}
 }
 
+// writeAdminAuthError answers a request that failed authorization: 401 with
+// WWW-Authenticate: Bearer for a missing or unknown token, 403 for a token
+// without the scope.
+func writeAdminAuthError(w http.ResponseWriter, err error) {
+	if errors.Is(err, errForbidden) {
+		http.Error(w, err.Error(), http.StatusForbidden)
+		return
+	}
+	w.Header().Set("WWW-Authenticate", "Bearer")
+	http.Error(w, errUnauthorized.Error(), http.StatusUnauthorized)
+}
+
 // serveAdminCredentials serves the credential store: GET lists or reads
-// metadata, PUT creates or replaces, and DELETE removes. Every method
-// answers 503 while the broker runs without a key, and no response carries a
-// value. rest is empty for the collection and "/{name}" for one credential.
+// metadata, PUT creates or replaces (entries and allowlists together), and
+// DELETE removes. Every method answers 503 while the broker runs without a
+// key, and no response carries a value. rest is empty for the collection
+// and "/{name}" for one credential.
 func (s *Server) serveAdminCredentials(w http.ResponseWriter, r *http.Request, rest string) {
-	if s.cipher == nil {
-		writeError(w, errCredentialsUnavailable)
+	if _, err := s.credentialCipher(); err != nil {
+		writeError(w, err)
 		return
 	}
 	name := strings.TrimPrefix(rest, "/")
@@ -212,7 +259,7 @@ func (s *Server) serveAdminCredentials(w http.ResponseWriter, r *http.Request, r
 			http.Error(w, "invalid credential request", http.StatusBadRequest)
 			return
 		}
-		meta, err := s.PutCredential(r.Context(), name, req.Entries, r.Header.Get(actorHeader))
+		meta, err := s.PutCredential(r.Context(), name, req, r.Header.Get(actorHeader))
 		if err != nil {
 			writeError(w, err)
 			return

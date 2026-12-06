@@ -1,5 +1,7 @@
-@import 'node_modules/argo-ui/src/styles/config';
-
+// Phase summary inside the Runs page hero: five horizontal stat tiles (Curio
+// layout). Each tile is a toggle button: a 32px square of the status soft pair
+// holding the phase icon on the left, and an uppercase micro-label over a bold
+// tabular value on the right. Flat: a 1px border is the whole elevation.
 .wf-summary-container {
     container-type: inline-size;
     position: relative;
@@ -8,18 +10,15 @@
     gap: var(--space-2);
     color: var(--text-secondary);
 
-    &__header {
+    &__title {
         display: flex;
         align-items: center;
-        justify-content: space-between;
-    }
-
-    &__title {
+        gap: 6px;
         margin: 0;
-        color: var(--text-muted);
+        color: var(--text-secondary);
         font-size: var(--text-2xs);
-        font-weight: 600;
-        letter-spacing: 0.06em;
+        font-weight: 700;
+        letter-spacing: 0.09em;
         text-transform: uppercase;
     }
 
@@ -54,89 +53,104 @@
 
     &__metric {
         display: flex;
-        flex-direction: column;
-        align-items: stretch;
-        gap: var(--space-2);
-        padding: var(--space-3) var(--space-4);
+        flex-direction: row;
+        align-items: center;
+        gap: 11px;
+        min-width: 0;
+        padding: 12px 14px;
         border: 1px solid var(--border);
         border-radius: var(--radius-lg);
         background: var(--surface);
-        box-shadow: var(--shadow-card);
         color: inherit;
         cursor: pointer;
         font: inherit;
         text-align: left;
         transition:
-            background-color var(--duration-fast) var(--ease),
-            border-color var(--duration-fast) var(--ease);
+            border-color var(--duration-fast) var(--ease),
+            box-shadow var(--duration-fast) var(--ease);
 
-        &:hover,
-        &:focus-visible {
-            border-color: var(--border-strong);
-            background: var(--surface-hover);
+        &:hover {
+            border-color: var(--border-control);
         }
 
-        &--active {
-            border-color: var(--accent);
-            background: var(--surface-selected);
+        // The pressed state is a ring drawn inside the border, so the label
+        // and the value do not move when the filter is toggled.
+        &--active,
+        &[aria-pressed='true'] {
+            border-color: var(--accent-strong);
+            box-shadow: 0 0 0 1px var(--accent-strong) inset;
 
-            &:hover,
-            &:focus-visible {
-                border-color: var(--accent);
-                background: var(--surface-selected);
+            &:hover {
+                border-color: var(--accent-strong);
             }
         }
     }
 
-    &__metric-top {
-        display: flex;
+    &__icon-tile {
+        display: inline-flex;
+        width: 32px;
+        height: 32px;
+        flex: 0 0 32px;
         align-items: center;
-        justify-content: space-between;
-        gap: var(--space-2);
+        justify-content: center;
+        border-radius: var(--radius-md);
+        background: var(--status-neutral-soft);
+        color: var(--status-neutral-text);
+        font-size: var(--text-md);
     }
 
-    &__phase {
+    &__stat {
+        display: flex;
+        min-width: 0;
+        flex-direction: column;
+        gap: 1px;
+    }
+
+    &__label {
+        overflow: hidden;
         color: var(--text-secondary);
-        font-size: var(--text-xs);
-        font-weight: 500;
+        font-size: var(--text-2xs);
+        font-weight: 700;
+        letter-spacing: 0.09em;
+        line-height: 1.4;
+        text-overflow: ellipsis;
+        text-transform: uppercase;
+        white-space: nowrap;
     }
 
-    &__icon {
-        color: var(--text-muted);
-        font-size: var(--text-sm);
-    }
-
+    // `--text-2xl` is the scale's step nearest the Curio mock's 24px value.
     &__value {
         color: var(--text-strong);
-        font-size: var(--text-xl);
+        font-size: var(--text-2xl);
         font-variant-numeric: tabular-nums;
         font-weight: 700;
+        letter-spacing: -0.02em;
         line-height: 1.15;
     }
 
-    &__metric--running &__icon,
-    &__metric--running &__value {
+    &__metric--running &__icon-tile {
+        background: var(--status-running-soft);
         color: var(--status-running-text);
     }
 
-    &__metric--pending &__icon,
-    &__metric--pending &__value {
+    &__metric--pending &__icon-tile {
+        background: var(--status-pending-soft);
         color: var(--status-pending-text);
     }
 
-    &__metric--succeeded &__icon,
-    &__metric--succeeded &__value {
+    &__metric--succeeded &__icon-tile {
+        background: var(--status-succeeded-soft);
         color: var(--status-succeeded-text);
     }
 
-    &__metric--failed &__icon,
-    &__metric--failed &__value,
-    &__metric--error &__icon,
-    &__metric--error &__value {
+    &__metric--failed &__icon-tile {
+        background: var(--status-failed-soft);
         color: var(--status-failed-text);
     }
 }
 
+// Two tiles per row on a phone, three on a tablet, all five in one row once
+// the hero is wide enough for the labels to stay on one line.
 @container (min-width: 520px) {
     .wf-summary-container__metrics {
         grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -146,5 +160,14 @@
 @container (min-width: 760px) {
     .wf-summary-container__metrics {
         grid-template-columns: repeat(5, minmax(0, 1fr));
+    }
+}
+
+// In forced colors the tinted icon tile loses its fill and the inset ring is
+// dropped, so the pressed tile takes a system highlight outline instead.
+@media (forced-colors: active) {
+    .wf-summary-container__metric[aria-pressed='true'] {
+        outline: 2px solid Highlight;
+        outline-offset: -2px;
     }
 }

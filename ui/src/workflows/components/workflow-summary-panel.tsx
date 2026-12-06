@@ -4,7 +4,7 @@ import * as React from 'react';
 import {ANNOTATION_RUN_MESSAGE} from '../../shared/annotations';
 import {uiUrl} from '../../shared/base';
 import {DurationPanel} from '../../shared/components/duration-panel';
-import {Phase} from '../../shared/components/phase';
+import {PhaseChip} from '../../shared/components/phase-chip';
 import {Timestamp} from '../../shared/components/timestamp';
 import {ConditionsPanel} from '../../shared/conditions-panel';
 import {Consumer} from '../../shared/context';
@@ -18,6 +18,7 @@ import {WorkflowElapsedBar} from './workflow-elapsed-bar';
 import {WorkflowFrom} from './workflow-from';
 import {WorkflowLabels} from './workflow-labels/workflow-labels';
 import {WorkflowParametersPanel} from './workflow-parameters-panel';
+import {WorkflowProgress} from './workflow-progress';
 
 /** Steps waiting on a semaphore or mutex lock (queue visibility). */
 export function QueueSection({workflow}: {workflow: Workflow}) {
@@ -53,7 +54,8 @@ export const WorkflowSummaryPanel = (props: {workflow: Workflow}) => (
     <Ticker disabled={props.workflow && props.workflow.status.phase !== NODE_PHASE.RUNNING}>
         {() => {
             const attributes: {title: string; value: any}[] = [
-                {title: 'Status', value: <Phase value={props.workflow.status.phase} />},
+                // The status row leads with the phase chip; a run without a phase yet reads as unknown.
+                {title: 'Status', value: <PhaseChip phase={props.workflow.status.phase} label={props.workflow.status.phase || 'Unknown'} />},
                 ...(props.workflow.status.message?.trim() ? [{title: 'Message', value: props.workflow.status.message}] : []),
                 ...(props.workflow.metadata.annotations?.[ANNOTATION_RUN_MESSAGE]?.trim()
                     ? [{title: 'Run message', value: <em>{props.workflow.metadata.annotations[ANNOTATION_RUN_MESSAGE]}</em>}]
@@ -72,7 +74,7 @@ export const WorkflowSummaryPanel = (props: {workflow: Workflow}) => (
                         />
                     )
                 },
-                {title: 'Progress', value: props.workflow.status.progress || '-'},
+                {title: 'Progress', value: <WorkflowProgress progress={props.workflow.status.progress} width={96} />},
                 {title: 'From', value: <WorkflowFrom namespace={props.workflow.metadata.namespace} labels={props.workflow.metadata.labels} />}
             ];
             const detailAttributes: {title: string; value: any}[] = [
@@ -139,14 +141,18 @@ export const WorkflowSummaryPanel = (props: {workflow: Workflow}) => (
                     <QueueSection workflow={props.workflow} />
                     {props.workflow.spec.arguments?.parameters && (
                         <section className='workflow-details__section' aria-labelledby='workflow-parameters-heading'>
-                            <h5 id='workflow-parameters-heading'>Parameters</h5>
+                            <h5 id='workflow-parameters-heading' className='ui-section-title'>
+                                Parameters
+                            </h5>
                             <WorkflowParametersPanel parameters={props.workflow.spec.arguments.parameters} />
                         </section>
                     )}
                     <section className='workflow-details__section' aria-labelledby='workflow-details-heading'>
                         <details className='workflow-summary__details'>
                             <summary>
-                                <h5 id='workflow-details-heading'>Workflow Details</h5>
+                                <h5 id='workflow-details-heading' className='ui-section-title'>
+                                    Workflow Details
+                                </h5>
                             </summary>
                             <div className='white-box'>
                                 <div className='white-box__details'>

@@ -8,6 +8,7 @@ import {ANNOTATION_DESCRIPTION, ANNOTATION_TITLE} from '../../../shared/annotati
 import {uiUrl} from '../../../shared/base';
 import {copyText} from '../../../shared/clipboard';
 import {DurationPanel} from '../../../shared/components/duration-panel';
+import {PhaseChip} from '../../../shared/components/phase-chip';
 import {PhaseIcon} from '../../../shared/components/phase-icon';
 import {SuspenseReactMarkdownGfm} from '../../../shared/components/suspense-react-markdown-gfm';
 import {Timestamp} from '../../../shared/components/timestamp';
@@ -20,6 +21,7 @@ import {services} from '../../../shared/services';
 import {getStartedBy, StartedBy} from '../../../shared/started-by';
 import {escapeInvalidMarkdown} from '../../utils';
 import {WorkflowDrawer} from '../workflow-drawer/workflow-drawer';
+import {WorkflowProgress} from '../workflow-progress';
 import {OptionalColumn} from '../workflows-list/table-options';
 
 require('./workflows-row.scss');
@@ -58,6 +60,11 @@ export function WorkflowsRow(props: WorkflowsRowProps) {
 
     function renderDuration() {
         return <Ticker>{() => <DurationPanel phase={wf.status.phase} duration={wfDuration(wf.status)} estimatedDuration={wf.status.estimatedDuration} />}</Ticker>;
+    }
+
+    // A run without a phase yet reads as unknown rather than as an empty chip.
+    function renderPhase() {
+        return <PhaseChip phase={wf.status.phase} label={wf.status.phase || 'Unknown'} className='workflows-row__phase' />;
     }
 
     async function copyUrl() {
@@ -173,31 +180,31 @@ export function WorkflowsRow(props: WorkflowsRowProps) {
                         <div className={description.length ? 'wf-rows-name' : ''}>
                             <SuspenseReactMarkdownGfm markdown={markdown} />
                         </div>
-                        <span className='workflows-row__phase'>{wf.status.phase || 'Unknown'}</span>
+                        {renderPhase()}
                     </Link>
                     {show('namespace') && (
-                        <div className='columns small-1' role='cell'>
+                        <div className='columns small-1 workflows-row__mono' role='cell'>
                             {wf.metadata.namespace}
                         </div>
                     )}
                     {show('started') && (
-                        <div className='columns small-1 workflows-list__timestamp' role='cell'>
+                        <div className='columns small-1 workflows-list__timestamp workflows-row__mono' role='cell'>
                             <Timestamp date={wf.status.startedAt} displayISOFormat={props.displayISOFormatStart} compact />
                         </div>
                     )}
                     {show('finished') && (
-                        <div className='columns small-1 workflows-list__timestamp' role='cell'>
+                        <div className='columns small-1 workflows-list__timestamp workflows-row__mono' role='cell'>
                             <Timestamp date={wf.status.finishedAt} displayISOFormat={props.displayISOFormatFinished} compact />
                         </div>
                     )}
                     {show('duration') && (
-                        <div className='columns small-1' role='cell'>
+                        <div className='columns small-1 workflows-row__mono' role='cell'>
                             {renderDuration()}
                         </div>
                     )}
                     {show('progress') && (
                         <div className='columns small-1' role='cell'>
-                            {wf.status.progress || '-'}
+                            <WorkflowProgress progress={wf.status.progress} />
                         </div>
                     )}
                     {show('message') && (
@@ -243,12 +250,14 @@ export function WorkflowsRow(props: WorkflowsRowProps) {
                 </div>
             </div>
 
-            <article className='workflows-row__mobile-card' aria-label={`${wf.metadata.name}, ${wf.status.phase}`}>
+            <article className='workflows-row__mobile-card' aria-label={`${wf.metadata.name}, ${wf.status.phase || 'Unknown'}`}>
                 <div className='workflows-row__mobile-header'>
-                    <div className='workflows-row__mobile-title'>
-                        <PhaseIcon value={wf.status.phase} />
-                        <Link to={workflowUrl}>{wf.metadata.name}</Link>
-                        <span className='workflows-row__phase'>{wf.status.phase || 'Unknown'}</span>
+                    <div className='workflows-row__mobile-heading'>
+                        <div className='workflows-row__mobile-title'>
+                            <PhaseIcon value={wf.status.phase} />
+                            <Link to={workflowUrl}>{wf.metadata.name}</Link>
+                        </div>
+                        {renderPhase()}
                     </div>
                     <input type='checkbox' aria-label={`Select workflow ${wf.metadata.name}`} checked={props.checked} onChange={() => props.select(props.workflow)} />
                 </div>
@@ -256,21 +265,23 @@ export function WorkflowsRow(props: WorkflowsRowProps) {
                 <dl className='workflows-row__mobile-metadata'>
                     <div>
                         <dt>Namespace</dt>
-                        <dd>{wf.metadata.namespace}</dd>
+                        <dd className='workflows-row__mono'>{wf.metadata.namespace}</dd>
                     </div>
                     <div>
                         <dt>Started</dt>
-                        <dd>
+                        <dd className='workflows-row__mono'>
                             <Timestamp date={wf.status.startedAt} displayISOFormat={props.displayISOFormatStart} compact />
                         </dd>
                     </div>
                     <div>
                         <dt>Duration</dt>
-                        <dd>{renderDuration()}</dd>
+                        <dd className='workflows-row__mono'>{renderDuration()}</dd>
                     </div>
                     <div>
                         <dt>Progress</dt>
-                        <dd>{wf.status.progress || '-'}</dd>
+                        <dd>
+                            <WorkflowProgress progress={wf.status.progress} />
+                        </dd>
                     </div>
                     <div>
                         <dt>Archived</dt>

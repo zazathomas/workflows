@@ -446,7 +446,9 @@ export function WorkflowDetails({history, location, match}: RouteComponentProps<
                                     </section>
                                 )}
                                 <section className='workflow-details__section' aria-labelledby='workflow-outputs-heading'>
-                                    <h5 id='workflow-outputs-heading'>Outputs and artifacts{artifactCount ? ` (${artifactCount})` : ''}</h5>
+                                    <h5 id='workflow-outputs-heading' className='ui-section-title'>
+                                        Outputs and artifacts{artifactCount ? ` (${artifactCount})` : ''}
+                                    </h5>
                                     <WorkflowArtifacts workflow={workflow} archived={isArchivedWorkflow(workflow)} />
                                 </section>
                                 <details className='workflow-details__section'>

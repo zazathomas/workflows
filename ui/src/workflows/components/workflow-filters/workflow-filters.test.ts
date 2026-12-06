@@ -70,6 +70,23 @@ describe('WorkflowFilters', () => {
         clearFilters: jest.fn()
     };
 
+    it('introduces the card with a Filters eyebrow over its heading', () => {
+        const {getByRole, getByText, queryByRole} = render(React.createElement(WorkflowFilters, props));
+
+        expect(getByRole('region', {name: 'Narrow the list'})).toBeInTheDocument();
+        expect(getByText('Filters')).toHaveClass('ui-eyebrow');
+        expect(getByRole('heading', {level: 2, name: 'Narrow the list'})).toHaveAttribute('id', 'workflow-filters-heading');
+        expect(queryByRole('button', {name: 'Clear all'})).toBeNull();
+    });
+
+    it('counts the active filters and offers to clear them', () => {
+        const {getByRole, getByText} = render(React.createElement(WorkflowFilters, {...props, phases: ['Running'], labels: ['team=platform'], archiveFilter: 'live'}));
+
+        expect(getByText('3 active')).toHaveClass('wf-filters-container__count');
+        // An active advanced filter expands the section, so the toggle reads "Fewer".
+        expect(getByRole('button', {name: /Fewer filters/})).toHaveClass('argo-button', 'argo-button--sm');
+    });
+
     it('keeps advanced filters collapsed until requested', () => {
         const {getByRole, queryByLabelText} = render(React.createElement(WorkflowFilters, props));
 

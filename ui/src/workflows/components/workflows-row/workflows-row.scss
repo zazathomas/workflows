@@ -1,4 +1,6 @@
-@import 'node_modules/argo-ui/src/styles/config';
+// Run rows for the Runs table: a desktop row inside the flat divided-row
+// table, and a stacked card when the table's own inline size is small. Phase
+// colour comes from the shared PhaseChip; this file only places things.
 
 .wf-rows-name {
     overflow: hidden;
@@ -14,11 +16,16 @@
     }
 }
 
+// The tinted phase chip sits on its own line under the run's name.
 .workflows-row__phase {
-    display: block;
-    color: var(--text-muted);
+    margin-top: 2px;
+}
+
+// Machine-readable metadata (namespaces, timestamps, durations) is set in the
+// monospace face so columns of figures line up.
+.workflows-row__mono {
+    font-family: var(--font-mono);
     font-size: var(--text-xs);
-    line-height: 1.2;
 }
 
 .workflows-row__action {
@@ -57,6 +64,10 @@
         border: 1px solid var(--border);
         border-radius: var(--radius-lg);
         background: var(--surface);
+
+        &:last-child {
+            margin-bottom: 0;
+        }
     }
 
     .workflows-row__mobile-header,
@@ -69,6 +80,10 @@
     .workflows-row__mobile-header {
         justify-content: space-between;
         gap: var(--space-3);
+    }
+
+    .workflows-row__mobile-heading {
+        min-width: 0;
     }
 
     .workflows-row__mobile-title {
@@ -101,10 +116,10 @@
         }
 
         dt {
-            color: var(--text-muted);
+            color: var(--text-secondary);
             font-size: var(--text-2xs);
-            font-weight: 600;
-            letter-spacing: 0.04em;
+            font-weight: 700;
+            letter-spacing: 0.07em;
             text-transform: uppercase;
         }
 
@@ -128,22 +143,34 @@
     }
 }
 
+// Row actions (copy link, stop, delete) are quiet 28px ghost buttons that
+// tint on hover.
 .workflows-row__quick-actions {
     display: inline-flex;
-    gap: 6px;
+    gap: 4px;
 }
 
 .workflows-row__quick-action {
-    padding: 2px 4px;
+    display: inline-flex;
+    width: 28px;
+    height: 28px;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
     border: 0;
+    border-radius: var(--radius-sm);
     background: transparent;
     color: var(--text-secondary);
     cursor: pointer;
-    font-size: var(--text-md);
+    font-size: var(--text-sm);
     line-height: 1;
+    transition:
+        background-color var(--duration-fast) var(--ease),
+        color var(--duration-fast) var(--ease);
 
     &:hover,
     &:focus-visible {
+        background: var(--surface-hover);
         color: var(--accent);
     }
 }

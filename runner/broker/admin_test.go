@@ -1,6 +1,7 @@
 package broker
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
 	"net/http"
@@ -85,24 +86,69 @@ func TestTrimIncompleteUTF8(t *testing.T) {
 	assert.Equal(t, stream, string(got))
 }
 
-// TestLogChunkResponseJSON pins the F4 wire shape: Data is base64 raw bytes,
-// Content the same bytes as a string, and both are omitted when empty.
+// TestLogChunkResponseJSON pins the F4 wire shape: Data is UTF-8 text for
+// readers that predate Raw, Raw the same bytes in base64, and an empty page
+// omits Raw.
 func TestLogChunkResponseJSON(t *testing.T) {
-	raw, err := json.Marshal(LogChunkResponse{Data: []byte("\u4e2d\n"), Content: "\u4e2d\n", Offset: 0, NextOffset: 4, Finished: false, WorkerID: "r-x"})
+	raw, err := json.Marshal(LogChunkResponse{Data: "\u4e2d\n", Raw: []byte("\u4e2d\n"), Offset: 0, NextOffset: 4, Finished: false, WorkerID: "r-x"})
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"data":"5LitCg==","content":"\u4e2d\n","offset":0,"nextOffset":4,"finished":false,"workerID":"r-x"}`, string(raw))
+	assert.JSONEq(t, `{"data":"\u4e2d\n","raw":"5LitCg==","offset":0,"nextOffset":4,"finished":false,"workerID":"r-x"}`, string(raw))
 
 	raw, err = json.Marshal(LogChunkResponse{Offset: 5, NextOffset: 5, Finished: true, Phase: "Succeeded"})
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"offset":5,"nextOffset":5,"finished":true,"phase":"Succeeded"}`, string(raw))
+	assert.JSONEq(t, `{"data":"","offset":5,"nextOffset":5,"finished":true,"phase":"Succeeded"}`, string(raw))
 
-	// A reader built for the old string field decodes the new base64 field.
+	// Both generations of reader decode the same response.
 	var back LogChunkResponse
-	require.NoError(t, json.Unmarshal(raw, &back))
-	assert.Nil(t, back.Data)
-	assert.Equal(t, "", back.Content)
-	require.NoError(t, json.Unmarshal([]byte(`{"data":"5LitCg=="}`), &back))
-	assert.Equal(t, "\u4e2d\n", string(back.Data))
+	require.NoError(t, json.Unmarshal([]byte(`{"data":"\u4e2d\n","raw":"5LitCg=="}`), &back))
+	assert.Equal(t, "\u4e2d\n", back.Data)
+	assert.Equal(t, "\u4e2d\n", string(back.Raw))
+	back = LogChunkResponse{}
+	require.NoError(t, json.Unmarshal([]byte(`{"data":"legacy"}`), &back))
+	assert.Equal(t, "legacy", back.Data)
+	assert.Nil(t, back.Raw, "a broker without Raw still serves Data")
+}
+
+// TestLogPage covers the F4 boundary rule: a page ending inside a multi-byte
+// character is held back whenever more of the log is still to come, which
+// includes a page of a finished log that stopped at the page limit.
+func TestLogPage(t *testing.T) {
+	const page = int64(maxLogReadBytes)
+	lead := "x\u4e2d" // a complete rune after one ASCII byte
+	for _, tc := range []struct {
+		name           string
+		data           []byte
+		total          int64
+		finished       bool
+		wantData       string
+		wantNextOffset int64
+	}{
+		{"last page of a finished log is delivered as is", []byte("y\xe4"), 19, true, "y\xe4", 19},
+		{"running log holds back a split rune", []byte("y\xe4"), 19, false, "y", 18},
+		{"finished log with more pages holds back a split rune", []byte("y\xe4"), 25, true, "y", 18},
+		{"a rune completing on the page is kept when more follows", []byte(lead), 25, true, lead, 21},
+		{"empty page", nil, 19, false, "", 17},
+		{"reader past a restarted attempt is rewound", nil, 0, false, "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := logPage(17, tc.data, tc.total, tc.finished)
+			assert.Equal(t, tc.wantData, got.Data)
+			assert.Equal(t, tc.wantData, string(got.Raw))
+			assert.Equal(t, int64(17), got.Offset)
+			assert.Equal(t, tc.wantNextOffset, got.NextOffset)
+			assert.Equal(t, tc.finished, got.Finished)
+		})
+	}
+	// A full page of a finished log that ends inside a 3-byte rune is cut
+	// back to the page's last complete character; the next page carries the rune whole.
+	full := append(bytes.Repeat([]byte("a"), int(page)-1), "\u4e2d"...)
+	first := logPage(0, full[:page], int64(len(full)), true)
+	assert.Equal(t, page-1, int64(len(first.Raw)))
+	assert.Equal(t, page-1, first.NextOffset)
+	second := logPage(first.NextOffset, full[first.NextOffset:], int64(len(full)), true)
+	assert.Equal(t, "\u4e2d", second.Data)
+	assert.Equal(t, int64(len(full)), second.NextOffset)
+	assert.Equal(t, full, append(append([]byte{}, first.Raw...), second.Raw...))
 }
 
 // TestAdminSlotsIsolatedFromWorkerSlots covers the P2 fix: admin traffic is

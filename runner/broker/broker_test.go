@@ -767,11 +767,11 @@ func TestPostgresLogChunks(t *testing.T) {
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT logs FROM runner_broker_jobs WHERE id=$1`, j.ID).Scan(&legacy))
 	require.Empty(t, legacy)
 	got := read(0)
-	require.Equal(t, "log \u4e2d!\n", got.Content)
-	require.Equal(t, []byte("log \u4e2d!\n"), got.Data)
+	require.Equal(t, "log \u4e2d!\n", got.Data)
+	require.Equal(t, []byte("log \u4e2d!\n"), got.Raw)
 	require.Equal(t, int64(9), got.NextOffset)
 	require.False(t, got.Finished)
-	require.Equal(t, "\u4e2d!\n", read(4).Content, "a read may start anywhere")
+	require.Equal(t, "\u4e2d!\n", read(4).Data, "a read may start anywhere")
 
 	// A retried chunk is idempotent; a diverging retry and a gap are conflicts.
 	require.NoError(t, w.AppendLog(ctx, j.ID, j.Token, 4, []byte("\u4e2d!\n")))
@@ -783,23 +783,52 @@ func TestPostgresLogChunks(t *testing.T) {
 	// arrives, so no poll ever carries half a character.
 	require.NoError(t, w.AppendLog(ctx, j.ID, j.Token, 9, []byte("x\xe4\xb8")))
 	split := read(0)
-	require.Equal(t, "log \u4e2d!\nx", split.Content)
+	require.Equal(t, "log \u4e2d!\nx", split.Data)
 	require.Equal(t, int64(10), split.NextOffset)
 	waiting := read(10)
 	require.Empty(t, waiting.Data)
 	require.Equal(t, int64(10), waiting.NextOffset)
 	require.NoError(t, w.AppendLog(ctx, j.ID, j.Token, 12, []byte("\xad\n")))
-	require.Equal(t, "log \u4e2d!\nx\u4e2d\n", read(0).Content)
+	require.Equal(t, "log \u4e2d!\nx\u4e2d\n", read(0).Data)
 
 	// A finished log delivers its final bytes untrimmed, and the phase.
 	require.NoError(t, w.AppendLog(ctx, j.ID, j.Token, 14, []byte("y\xe4")))
 	require.NoError(t, w.Result(ctx, j.ID, j.Token, api.Result{Phase: api.PhaseSucceeded}))
 	done := read(14)
-	require.Equal(t, []byte("y\xe4"), done.Data)
+	require.Equal(t, []byte("y\xe4"), done.Raw)
 	require.Equal(t, int64(16), done.NextOffset)
 	require.True(t, done.Finished)
 	require.Equal(t, api.PhaseSucceeded, done.Phase)
 	require.Equal(t, j.RunnerID, done.WorkerID)
+
+	// A finished log longer than one page is read in pages, and a character
+	// straddling the page boundary is held back for the next one.
+	big := validSubmission()
+	big.Workflow.Namespace, big.Node = s.namespace, "workflow.big"
+	_, err = s.submit(ctx, big)
+	require.NoError(t, err)
+	claimed, err = w.Claim(ctx)
+	require.NoError(t, err)
+	require.NotNil(t, claimed.Job)
+	b := claimed.Job
+	require.Equal(t, big.Node, b.NodeID)
+	page := int64(maxLogReadBytes)
+	require.NoError(t, w.AppendLog(ctx, b.ID, b.Token, 0, bytes.Repeat([]byte("a"), int(page)-1)))
+	require.NoError(t, w.AppendLog(ctx, b.ID, b.Token, page-1, []byte("\u4e2d!")))
+	require.NoError(t, w.Result(ctx, b.ID, b.Token, api.Result{Phase: api.PhaseSucceeded}))
+	bigRead := func(offset int64) LogChunkResponse {
+		t.Helper()
+		chunk, err := s.JobLogs(ctx, big.Workflow.UID, big.Node, 0, offset)
+		require.NoError(t, err)
+		return chunk
+	}
+	first := bigRead(0)
+	require.Len(t, first.Raw, int(page)-1, "the page stops before the split character")
+	require.Equal(t, page-1, first.NextOffset)
+	require.True(t, first.Finished)
+	rest := bigRead(first.NextOffset)
+	require.Equal(t, "\u4e2d!", rest.Data)
+	require.Equal(t, page+3, rest.NextOffset)
 
 	// Legacy fallback: an attempt that started before the chunk table existed
 	// keeps its log in the old column until its next chunk moves it.
@@ -816,12 +845,12 @@ func TestPostgresLogChunks(t *testing.T) {
 	require.NoError(t, err)
 	legacyRead, err := s.JobLogs(ctx, legacyIn.Workflow.UID, legacyIn.Node, 0, 0)
 	require.NoError(t, err)
-	require.Equal(t, "legacy\n", legacyRead.Content)
+	require.Equal(t, "legacy\n", legacyRead.Data)
 	require.Equal(t, int64(7), legacyRead.NextOffset)
 	require.NoError(t, w.AppendLog(ctx, l.ID, l.Token, 7, []byte("more")))
 	moved, err := s.JobLogs(ctx, legacyIn.Workflow.UID, legacyIn.Node, 0, 0)
 	require.NoError(t, err)
-	require.Equal(t, "legacy\nmore", moved.Content)
+	require.Equal(t, "legacy\nmore", moved.Data)
 	require.Equal(t, int64(11), moved.NextOffset)
 	var chunks int
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM runner_broker_log_chunks WHERE job_id=$1 AND attempt=$2`, l.ID, l.Attempt).Scan(&chunks))
@@ -840,13 +869,14 @@ func TestPostgresLogChunks(t *testing.T) {
 	require.Zero(t, chunks)
 	behind, err := s.JobLogs(ctx, legacyIn.Workflow.UID, legacyIn.Node, 0, 9)
 	require.NoError(t, err)
-	require.Nil(t, behind.Data)
+	require.Empty(t, behind.Data)
+	require.Nil(t, behind.Raw)
 	require.Equal(t, int64(9), behind.Offset)
 	require.Equal(t, int64(0), behind.NextOffset, "a reader past the new attempt's end is rewound to its start")
 	require.NoError(t, w.AppendLog(ctx, claimed.Job.ID, claimed.Job.Token, 0, []byte("fresh")))
 	fresh, err := s.JobLogs(ctx, legacyIn.Workflow.UID, legacyIn.Node, 0, 0)
 	require.NoError(t, err)
-	require.Equal(t, "fresh", fresh.Content)
+	require.Equal(t, "fresh", fresh.Data)
 }
 
 // TestPostgresRotate covers S6 over HTTP: the broker stores a new worker key

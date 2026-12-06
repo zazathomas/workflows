@@ -86,12 +86,14 @@ type DrainRequest struct {
 	Draining *bool `json:"draining,omitempty"`
 }
 
-// LogChunkResponse is returned by GET /v1/admin/logs. Data carries the raw
-// bytes (base64 in JSON) and Content the same bytes as a string, for readers
-// that predate Data; both end on a UTF-8 boundary unless the log is finished.
+// LogChunkResponse is returned by GET /v1/admin/logs. Data is the page as
+// UTF-8 text and Raw the same bytes (base64 in JSON): Data serves readers
+// that predate Raw, such as an argo-server rolling upgrade, and Raw carries
+// exact bytes. Both end on a character boundary whenever more of the log is
+// still to come.
 type LogChunkResponse struct {
-	Data       []byte `json:"data,omitempty"`
-	Content    string `json:"content,omitempty"`
+	Data       string `json:"data"`
+	Raw        []byte `json:"raw,omitempty"`
 	Offset     int64  `json:"offset"`
 	NextOffset int64  `json:"nextOffset"`
 	Finished   bool   `json:"finished"`
@@ -591,27 +593,8 @@ func (s *Server) JobLogs(ctx context.Context, workflowUID, node string, retry in
 		return LogChunkResponse{}, err
 	}
 	finished := len(result) > 0
-	if !finished {
-		// More output may follow: hold back a rune split at this boundary so
-		// the next poll delivers it whole.
-		data = trimIncompleteUTF8(data)
-	}
-	if len(data) == 0 {
-		data = nil
-	}
-	nextOffset := offset + int64(len(data))
-	if total < offset {
-		// A newer attempt started with an empty log; rewind so the caller resyncs.
-		nextOffset = total
-	}
-	resp := LogChunkResponse{
-		Data:       data,
-		Content:    string(data),
-		Offset:     offset,
-		NextOffset: nextOffset,
-		Finished:   finished,
-		WorkerID:   worker,
-	}
+	resp := logPage(offset, data, total, finished)
+	resp.WorkerID = worker
 	if finished {
 		var res api.Result
 		if json.Unmarshal(result, &res) == nil {
@@ -619,6 +602,26 @@ func (s *Server) JobLogs(ctx context.Context, workflowUID, node string, retry in
 		}
 	}
 	return resp, nil
+}
+
+// logPage shapes one read of a job's log. More output may follow while the
+// job is running, or when the page stopped at maxLogReadBytes short of a
+// finished log's end; in either case a multi-byte character split at the page
+// boundary is held back for the next read, so Data and Raw never end inside
+// one. The last page of a finished log is delivered as it is.
+func logPage(offset int64, data []byte, total int64, finished bool) LogChunkResponse {
+	if !finished || offset+int64(len(data)) < total {
+		data = trimIncompleteUTF8(data)
+	}
+	if len(data) == 0 {
+		data = nil
+	}
+	next := offset + int64(len(data))
+	if total < offset {
+		// A newer attempt started with an empty log; rewind so the caller resyncs.
+		next = total
+	}
+	return LogChunkResponse{Data: string(data), Raw: data, Offset: offset, NextOffset: next, Finished: finished}
 }
 
 // trimIncompleteUTF8 removes a trailing multi-byte sequence that a later chunk

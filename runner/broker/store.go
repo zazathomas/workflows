@@ -415,6 +415,10 @@ func (s *Server) logRange(ctx context.Context, job string, attempt int, from, li
 		if start < from {
 			chunk = chunk[from-start:]
 		}
+		// The last chunk selected may reach past the page: cut it at the limit.
+		if room := limit - int64(len(data)); int64(len(chunk)) > room {
+			chunk = chunk[:room]
+		}
 		data = append(data, chunk...)
 	}
 	return data, total, rows.Err()

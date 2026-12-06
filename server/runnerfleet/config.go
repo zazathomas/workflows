@@ -22,8 +22,14 @@ type BrokerConfig struct {
 	URL       string `json:"url"`
 	TokenFile string `json:"tokenFile,omitempty"`
 	Token     string `json:"token,omitempty"`
-	CAFile    string `json:"caFile,omitempty"`
-	CAPEM     string `json:"caPEM,omitempty"`
+	// WriteTokenFile and WriteToken optionally carry a second admin token for the calls that
+	// change broker state (drain, revoke, credential writes). When both are omitted the
+	// primary token authorizes every call; when set, the primary token only needs to read
+	// the fleet, logs, and credentials.
+	WriteTokenFile string `json:"writeTokenFile,omitempty"`
+	WriteToken     string `json:"writeToken,omitempty"`
+	CAFile         string `json:"caFile,omitempty"`
+	CAPEM          string `json:"caPEM,omitempty"`
 }
 
 // BrokerEndpoint is a validated, ready-to-call broker admin client for one namespace/pool.
@@ -31,8 +37,23 @@ type BrokerEndpoint struct {
 	Namespace string
 	Pool      string
 	BaseURL   string
-	Token     string
-	Client    *http.Client
+	// Token authorizes the read-only admin calls: the fleet snapshot, log pages, and
+	// credential listings.
+	Token string
+	// WriteToken authorizes the admin calls that change broker state: drain, revoke, and
+	// credential writes. It equals Token unless a separate write token was configured.
+	WriteToken string
+	Client     *http.Client
+}
+
+// tokenFor returns the bearer token for one admin request: WriteToken when the method
+// changes broker state, otherwise Token. It falls back to Token for writes when no
+// write token was set, as ParseBrokers already does for configured endpoints.
+func (ep BrokerEndpoint) tokenFor(method string) string {
+	if method == http.MethodGet || method == http.MethodHead || ep.WriteToken == "" {
+		return ep.Token
+	}
+	return ep.WriteToken
 }
 
 // LoadBrokersFromEnv parses broker endpoints from either fileEnv (path to a JSON file)
@@ -91,16 +112,19 @@ func buildEndpoint(cfg BrokerConfig) (BrokerEndpoint, error) {
 	}
 	u.Path = ""
 
-	token := strings.TrimSpace(cfg.Token)
-	if cfg.TokenFile != "" {
-		data, err := os.ReadFile(cfg.TokenFile)
-		if err != nil {
-			return BrokerEndpoint{}, fmt.Errorf("could not read tokenFile: %w", err)
-		}
-		token = strings.TrimSpace(string(data))
+	token, err := readToken("token", cfg.Token, cfg.TokenFile)
+	if err != nil {
+		return BrokerEndpoint{}, err
 	}
-	if !validToken(token) {
+	if token == "" {
 		return BrokerEndpoint{}, errors.New("admin token must be 32-128 non-whitespace characters")
+	}
+	writeToken, err := readToken("writeToken", cfg.WriteToken, cfg.WriteTokenFile)
+	if err != nil {
+		return BrokerEndpoint{}, err
+	}
+	if writeToken == "" {
+		writeToken = token
 	}
 
 	caPEM := strings.TrimSpace(cfg.CAPEM)
@@ -126,10 +150,11 @@ func buildEndpoint(cfg BrokerConfig) (BrokerEndpoint, error) {
 	}
 
 	return BrokerEndpoint{
-		Namespace: cfg.Namespace,
-		Pool:      cfg.Pool,
-		BaseURL:   u.String(),
-		Token:     token,
+		Namespace:  cfg.Namespace,
+		Pool:       cfg.Pool,
+		BaseURL:    u.String(),
+		Token:      token,
+		WriteToken: writeToken,
 		Client: &http.Client{
 			Transport: transport,
 			Timeout:   10 * time.Second,
@@ -138,6 +163,24 @@ func buildEndpoint(cfg BrokerConfig) (BrokerEndpoint, error) {
 			},
 		},
 	}, nil
+}
+
+// readToken resolves one admin token from an inline value or from the file that takes
+// precedence when both are set, and validates it. It returns an empty string when
+// neither is configured.
+func readToken(field, inline, file string) (string, error) {
+	token := strings.TrimSpace(inline)
+	if file != "" {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return "", fmt.Errorf("could not read %sFile: %w", field, err)
+		}
+		token = strings.TrimSpace(string(data))
+	}
+	if token != "" && !validToken(token) {
+		return "", fmt.Errorf("%s must be 32-128 non-whitespace characters", field)
+	}
+	return token, nil
 }
 
 func validToken(token string) bool {

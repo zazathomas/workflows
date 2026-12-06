@@ -366,8 +366,10 @@ func (as *argoServer) Run(ctx context.Context, port int, browserOpenFunc func(st
 		cwftmplInformer = clusterworkflowtemplate.NewNullClusterWorkflowTemplate()
 	}
 	eventRecorderManager := events.NewEventRecorderManager(as.clients.Kubernetes)
+	// Readers outside the controller expand compressed and offloaded node status themselves.
+	wfHydrator := hydrator.New(offloadRepo)
 	artifactRepositories := artifactrepositories.New(as.clients.Kubernetes, as.managedNamespace, &config.ArtifactRepository)
-	artifactServer := artifacts.NewArtifactServer(as.gatekeeper, hydrator.New(offloadRepo), wfArchive, instanceIDService, artifactRepositories, log)
+	artifactServer := artifacts.NewArtifactServer(as.gatekeeper, wfHydrator, wfArchive, instanceIDService, artifactRepositories, log)
 	eventServer := event.NewController(ctx, instanceIDService, eventRecorderManager, as.eventQueueSize, as.eventWorkerCount, as.eventAsyncDispatch)
 	wfArchiveServer := workflowarchive.NewWorkflowArchiveServer(wfArchive, offloadRepo, config.WorkflowDefaults)
 
@@ -399,8 +401,13 @@ func (as *argoServer) Run(ctx context.Context, port int, browserOpenFunc func(st
 		log.WithError(err).Error(ctx, "Invalid runner broker configuration")
 		os.Exit(1)
 	}
+	maxLogStreams, err := runnerfleet.MaxLogStreamsFromEnv()
+	if err != nil {
+		log.WithError(err).Error(ctx, "Invalid remote log stream limit")
+		os.Exit(1)
+	}
 	runView := workflow.NewRunView(wfStore)
-	runnerFleetHandler := runnerfleet.NewHandler(runnerBrokers, as.managedNamespace)
+	runnerFleetHandler := runnerfleet.NewHandler(runnerBrokers, as.managedNamespace, wfHydrator, runnerfleet.WithMaxLogStreams(maxLogStreams))
 	httpServer := as.newHTTPServer(ctx, port, artifactServer, allowedHosts, actionHosts, runView, runnerFleetHandler)
 
 	// Start listener

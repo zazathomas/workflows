@@ -14,14 +14,14 @@ const workflow = {
     status: {phase: 'Succeeded', startedAt: '2026-01-01T00:00:00Z', finishedAt: '2026-01-01T00:01:00Z'}
 } as unknown as Workflow;
 
-function renderRow(confirmed: boolean) {
+function renderRow(confirmed: boolean, overrides: Partial<Workflow> = {}) {
     const confirm = jest.fn().mockResolvedValue(confirmed);
     const show = jest.fn();
-    render(
+    const rendered = render(
         <MemoryRouter>
             <Context.Provider value={{popup: {confirm}, notifications: {show}, navigation: {goto: jest.fn()}} as any}>
                 <WorkflowsRow
-                    workflow={workflow}
+                    workflow={{...workflow, ...overrides, status: {...workflow.status, ...overrides.status}}}
                     onChange={jest.fn()}
                     select={jest.fn()}
                     checked={false}
@@ -32,11 +32,53 @@ function renderRow(confirmed: boolean) {
             </Context.Provider>
         </MemoryRouter>
     );
-    return {confirm, show};
+    return {confirm, show, ...rendered};
 }
 
 afterEach(() => {
     jest.restoreAllMocks();
+});
+
+test('the row shows the phase as a tinted chip and keeps the status icon in its cell', () => {
+    renderRow(false);
+
+    // Desktop row and mobile card each carry a chip; the status cell keeps its icon.
+    const chips = screen.getAllByText('Succeeded').filter(element => element.classList.contains('phase-chip'));
+    expect(chips).toHaveLength(2);
+    for (const chip of chips) {
+        expect(chip).toHaveClass('phase-chip--succeeded', 'workflows-row__phase');
+        expect(chip.querySelector('.phase-chip__dot')).not.toBeNull();
+    }
+    expect(screen.getByTestId('workflow-status').querySelector('.status-icon--success')).not.toBeNull();
+    // Both chips belong to this run's row group and sit beside its name link.
+    const group = screen.getByRole('rowgroup');
+    expect(group).toHaveAttribute('data-workflow-name', 'nightly-build-abc');
+    expect(group.querySelector('[role=rowheader] .phase-chip')).not.toBeNull();
+    expect(group.querySelector('article .phase-chip')).not.toBeNull();
+});
+
+test('a run without a phase reads as unknown', () => {
+    renderRow(false, {status: {phase: ''} as unknown as Workflow['status']});
+
+    const chips = screen.getAllByText('Unknown').filter(element => element.classList.contains('phase-chip'));
+    expect(chips).toHaveLength(2);
+    for (const chip of chips) {
+        expect(chip).toHaveClass('phase-chip--neutral');
+    }
+});
+
+test('an N/M progress renders as a meter beside the fraction, and anything else as text', () => {
+    const {unmount} = renderRow(false, {status: {progress: '4/7'} as unknown as Workflow['status']});
+
+    const meters = screen.getAllByRole('progressbar', {name: 'Progress'});
+    expect(meters).toHaveLength(2);
+    expect(meters[0]).toHaveAttribute('aria-valuenow', '57');
+    expect(screen.getAllByText('4/7')[0]).toHaveClass('workflow-progress__fraction');
+    unmount();
+
+    renderRow(false);
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    expect(screen.getAllByText('-').length).toBeGreaterThan(0);
 });
 
 test('the row delete action asks for confirmation and deletes nothing when cancelled', async () => {

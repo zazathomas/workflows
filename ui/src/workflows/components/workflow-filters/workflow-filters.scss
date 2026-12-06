@@ -1,23 +1,26 @@
 @import 'node_modules/argo-ui/src/styles/config';
 
+// A flat bordered card: the Runs table below shares its left edge and width,
+// so neither gets a horizontal margin or padding the other lacks.
 .wf-filters-container {
     position: relative;
     overflow: visible;
     margin: 0 0 var(--space-3);
-    padding: var(--space-3);
+    padding: var(--space-4);
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
     background-color: var(--surface);
-    box-shadow: var(--shadow-card);
 }
 
+// The header is an accent eyebrow over a section title, with the count beside
+// the title and the actions bottom-aligned with it. No divider: the eyebrow
+// and the field labels below already structure the card.
 .wf-filters-container__header {
     display: flex;
-    align-items: center;
+    align-items: flex-end;
     justify-content: space-between;
     gap: var(--space-4);
-    padding-bottom: var(--space-2);
-    border-bottom: 1px solid var(--border);
+    margin-bottom: var(--space-3);
 }
 
 .wf-filters-container__heading-group,
@@ -27,15 +30,19 @@
     gap: var(--space-3);
 }
 
-.wf-filters-container__actions {
-    justify-content: flex-end;
+// Wrapping puts the eyebrow on its own line above the title and the count.
+.wf-filters-container__heading-group {
+    min-width: 0;
+    flex-wrap: wrap;
+    gap: 0 var(--space-3);
+
+    .ui-eyebrow {
+        flex: 0 0 100%;
+    }
 }
 
-.wf-filters-container__heading {
-    margin: 0;
-    color: var(--text-strong);
-    font-size: var(--text-md);
-    font-weight: 600;
+.wf-filters-container__actions {
+    justify-content: flex-end;
 }
 
 .wf-filters-container__count {
@@ -86,7 +93,7 @@
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
-    padding-top: 10px;
+    margin-bottom: var(--space-3);
 
     button {
         padding: 4px 8px;
@@ -106,13 +113,9 @@
     gap: 10px var(--space-3);
 }
 
-.wf-filters-container__grid--primary {
-    padding-top: var(--space-2);
-}
-
 .wf-filters-container__grid--advanced {
-    margin-top: 10px;
-    padding-top: 10px;
+    margin-top: var(--space-3);
+    padding-top: var(--space-3);
     border-top: 1px solid var(--border);
 }
 
@@ -285,6 +288,7 @@
 
     .wf-filters-container__header {
         align-items: flex-start;
+        gap: var(--space-2);
     }
 
     .wf-filters-container__actions {

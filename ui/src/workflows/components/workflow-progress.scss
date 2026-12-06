@@ -1,0 +1,17 @@
+// A run's N/M progress: the shared slim meter beside the fraction in
+// monospace. The meter's own track and fill colours come from
+// `shared/components/progress-line.scss`.
+
+.workflow-progress {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+
+    &__fraction {
+        color: var(--text-muted);
+        font-family: var(--font-mono);
+        font-size: var(--text-xs);
+        font-variant-numeric: tabular-nums;
+    }
+}

@@ -110,8 +110,9 @@ export function WorkflowFilters(props: WorkflowFilterProps) {
         <section className={classNames('wf-filters-container', {'wf-filters-container--show-secondary': showAdvancedFilters})} aria-labelledby='workflow-filters-heading'>
             <div className='wf-filters-container__header'>
                 <div className='wf-filters-container__heading-group'>
-                    <h2 id='workflow-filters-heading' className='wf-filters-container__heading'>
-                        Filters
+                    <p className='ui-eyebrow'>Filters</p>
+                    <h2 id='workflow-filters-heading' className='ui-section-title'>
+                        Narrow the list
                     </h2>
                     {activeFilterCount > 0 && <span className='wf-filters-container__count'>{activeFilterCount} active</span>}
                 </div>
@@ -123,7 +124,7 @@ export function WorkflowFilters(props: WorkflowFilterProps) {
                     )}
                     <button
                         type='button'
-                        className='argo-button argo-button--base-o wf-filters-container__more'
+                        className='argo-button argo-button--base-o argo-button--sm wf-filters-container__more'
                         aria-expanded={showAdvancedFilters}
                         aria-controls='workflow-advanced-filters'
                         onClick={() => setShowAdvancedFilters(value => !value)}>

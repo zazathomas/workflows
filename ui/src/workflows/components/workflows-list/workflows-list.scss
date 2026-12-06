@@ -223,7 +223,6 @@
         border: 1px solid var(--border);
         border-radius: var(--radius-lg);
         background-color: var(--surface);
-        box-shadow: var(--shadow-card);
         transition: max-height 0.25s var(--ease);
 
         ul,
@@ -371,15 +370,23 @@
     min-width: 100%;
 }
 
+// A row group holds the desktop row and, when open, its drawer. The last
+// group's row drops its divider: it would sit on the table's own border, and
+// an open drawer brings its own top edge.
+.workflows-list__row-container:last-child > .argo-table-list__row {
+    border-bottom: 0;
+}
+
 @container (width < 1100px) {
     .workflows-table__content {
         min-width: 980px;
     }
 }
 
+// The sunken head carries the uppercase micro-label treatment from the token
+// layer; the labels only need to stay on one line.
 .workflows-table__head [role='columnheader'] {
     font-size: var(--text-2xs);
-    letter-spacing: 0.04em;
     white-space: nowrap;
 }
 
@@ -415,15 +422,18 @@
 
 // The runs table lays out thirteen columns inside a twelve-column grid. Columns
 // truncate to fit at every width above the floor; below it the table scrolls,
-// and below the stacked breakpoint the header is dropped because each row
-// becomes a labelled card instead.
+// and below the stacked breakpoint each row becomes a labelled card instead.
+// The cards are the surfaces then, so the table around them loses its own
+// border rather than drawing a second one around the stack.
 @container (width < 640px) {
     .workflows-table {
         overflow: hidden !important;
     }
 
-    .workflows-table__content {
+    .workflows-table .workflows-table__content {
         min-width: 0;
+        border: 0;
+        background: transparent;
     }
 
     .workflows-table__head {

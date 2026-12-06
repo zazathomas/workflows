@@ -12,3 +12,17 @@
     }
   }
 }
+
+// Below the stacked breakpoint each run renders as a card (workflows-row), so
+// the list around them drops its own border and its column head: the cards are
+// the surfaces, and a second border around the stack would only double up.
+@container (width < 640px) {
+  .argo-table-list.workflows-details-list {
+    border: 0;
+    background: transparent;
+
+    > .argo-table-list__head {
+      display: none;
+    }
+  }
+}

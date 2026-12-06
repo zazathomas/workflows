@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -23,11 +24,15 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
+	"github.com/argoproj/argo-workflows/v4/persist/sqldb/mocks"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	fakewf "github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned/fake"
 	"github.com/argoproj/argo-workflows/v4/runner/broker"
 	"github.com/argoproj/argo-workflows/v4/server/auth"
 	authTypes "github.com/argoproj/argo-workflows/v4/server/auth/types"
+	"github.com/argoproj/argo-workflows/v4/util/file"
+	"github.com/argoproj/argo-workflows/v4/util/logging"
+	"github.com/argoproj/argo-workflows/v4/workflow/hydrator"
 )
 
 func TestParseBrokersValidation(t *testing.T) {
@@ -133,7 +138,7 @@ func TestFleetOperatorAuthAndActions(t *testing.T) {
 	}
 
 	t.Run("unconfigured returns configured=false", func(t *testing.T) {
-		h := NewHandler(nil, "")
+		h := NewHandler(nil, "", nil)
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, PathPrefix, nil))
 		require.Equal(t, http.StatusOK, rec.Code)
@@ -144,15 +149,33 @@ func TestFleetOperatorAuthAndActions(t *testing.T) {
 	})
 
 	t.Run("non-operator gets 403", func(t *testing.T) {
-		h := NewHandler([]BrokerEndpoint{ep}, "")
+		h := NewHandler([]BrokerEndpoint{ep}, "", nil)
 		h.canOperate = func(context.Context, string) (bool, error) { return false, nil }
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, PathPrefix, nil))
 		assert.Equal(t, http.StatusForbidden, rec.Code)
 	})
 
+	// S7: the RBAC check runs before the pool is resolved, so a non-operator cannot
+	// tell a configured pool from an unconfigured one by the status code.
+	t.Run("non-operator gets 403 for worker actions on any pool", func(t *testing.T) {
+		h := NewHandler([]BrokerEndpoint{ep}, "", nil)
+		h.canOperate = func(context.Context, string) (bool, error) { return false, nil }
+		for _, pool := range []string{"build", "unconfigured"} {
+			for _, action := range []string{"drain", "revoke"} {
+				req := httptest.NewRequest(http.MethodPost, PathPrefix+"/pools/builds/"+pool+"/workers/"+workerID+"/"+action, nil)
+				rec := httptest.NewRecorder()
+				h.ServeHTTP(rec, req)
+				assert.Equal(t, http.StatusForbidden, rec.Code, pool+" "+action)
+				assert.Contains(t, rec.Body.String(), "operator permission required (update workflowtasksets)", pool+" "+action)
+			}
+		}
+		assert.False(t, drained.Load(), "no action reached the broker")
+		assert.False(t, revoked.Load(), "no action reached the broker")
+	})
+
 	t.Run("operator lists fleet and drains/revokes worker", func(t *testing.T) {
-		h := NewHandler([]BrokerEndpoint{ep}, "")
+		h := NewHandler([]BrokerEndpoint{ep}, "", nil)
 		h.canOperate = func(context.Context, string) (bool, error) { return true, nil }
 
 		rec := httptest.NewRecorder()
@@ -177,6 +200,12 @@ func TestFleetOperatorAuthAndActions(t *testing.T) {
 		h.ServeHTTP(rec, revokeReq)
 		require.Equal(t, http.StatusOK, rec.Code)
 		assert.True(t, revoked.Load())
+
+		// An operator does learn that a pool is not configured.
+		req := httptest.NewRequest(http.MethodPost, PathPrefix+"/pools/builds/other/workers/"+workerID+"/drain", nil)
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		assert.Equal(t, http.StatusNotFound, rec.Code)
 	})
 }
 
@@ -252,8 +281,7 @@ func TestStreamRemoteLogs(t *testing.T) {
 		Token:     adminToken,
 		Client:    brokerSrv.Client(),
 	}
-	h := NewHandler([]BrokerEndpoint{ep}, "")
-	h.pollInterval = 5 * time.Millisecond
+	h := NewHandler([]BrokerEndpoint{ep}, "", nil, WithPollInterval(5*time.Millisecond, 5*time.Millisecond))
 
 	ctx := context.WithValue(t.Context(), auth.WfKey, wfClient)
 	req := httptest.NewRequestWithContext(ctx, http.MethodGet, PathPrefix+"/logs?namespace=builds&workflow=mixed&nodeId=node-1", nil)
@@ -358,7 +386,7 @@ func TestCredentialRoutes(t *testing.T) {
 		brokerSrv, calls, forceReply := newCredentialBroker(t, adminToken)
 		ep := BrokerEndpoint{Namespace: "builds", Pool: "build", BaseURL: brokerSrv.URL, Token: adminToken, Client: brokerSrv.Client()}
 		return func(managedNamespace string, operate, manage func(context.Context, string) (bool, error)) *Handler {
-			h := NewHandler([]BrokerEndpoint{ep}, managedNamespace)
+			h := NewHandler([]BrokerEndpoint{ep}, managedNamespace, nil)
 			h.canOperate, h.canManageCredentials = operate, manage
 			return h
 		}, calls, forceReply
@@ -495,7 +523,7 @@ func TestCredentialRoutes(t *testing.T) {
 	t.Run("unreachable broker is 502", func(t *testing.T) {
 		closed, _, _ := newCredentialBroker(t, adminToken)
 		closed.Close()
-		h := NewHandler([]BrokerEndpoint{{Namespace: "builds", Pool: "build", BaseURL: closed.URL, Token: adminToken, Client: closed.Client()}}, "")
+		h := NewHandler([]BrokerEndpoint{{Namespace: "builds", Pool: "build", BaseURL: closed.URL, Token: adminToken, Client: closed.Client()}}, "", nil)
 		h.canOperate, h.canManageCredentials = grant, grant
 		rec := serve(h, nil, http.MethodGet, route, "")
 		assert.Equal(t, http.StatusBadGateway, rec.Code)
@@ -565,4 +593,550 @@ func TestSanitizeActor(t *testing.T) {
 	assert.Equal(t, strings.Repeat("a", 127)+"é", sanitizeActor(strings.Repeat("a", 127)+"é"))
 	assert.Equal(t, strings.Repeat("a", 128), sanitizeActor(strings.Repeat("a", 200)))
 	assert.Equal(t, strings.Repeat("é", 64), sanitizeActor(strings.Repeat("é", 200)))
+}
+
+// fakeHydrator stands in for the workflow hydrator; Hydrate reports err.
+type fakeHydrator struct{ err error }
+
+func (f fakeHydrator) IsHydrated(*wfv1.Workflow) bool                  { return true }
+func (f fakeHydrator) Hydrate(context.Context, *wfv1.Workflow) error   { return f.err }
+func (f fakeHydrator) Dehydrate(context.Context, *wfv1.Workflow) error { return nil }
+func (f fakeHydrator) HydrateWithNodes(*wfv1.Workflow, wfv1.Nodes)     {}
+
+// logBroker fakes the broker's admin log API for one job. It serves log in pages of
+// pageSize bytes from the offset each poll asks for and records when every poll arrived.
+// Unlike the broker it never holds back a character split at a page edge, and legacy
+// leaves Raw out so the reader has to fall back to Data. The first emptyPages polls are
+// answered with an empty page, as for a job that has not logged yet, and a poll waits
+// for block to close when it is set.
+type logBroker struct {
+	mu         sync.Mutex
+	log        []byte
+	pageSize   int
+	emptyPages int
+	legacy     bool
+	block      chan struct{}
+	polls      []time.Time
+}
+
+func newLogBroker(log string, pageSize, emptyPages int) *logBroker {
+	return &logBroker{log: []byte(log), pageSize: pageSize, emptyPages: emptyPages}
+}
+
+func (b *logBroker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != broker.AdminPathPrefix+"logs" {
+		http.NotFound(w, r)
+		return
+	}
+	b.mu.Lock()
+	b.polls = append(b.polls, time.Now())
+	call := len(b.polls) - 1
+	block := b.block
+	b.mu.Unlock()
+	if block != nil {
+		select {
+		case <-block:
+		case <-r.Context().Done():
+			return
+		}
+	}
+	offset, _ := strconv.ParseInt(r.URL.Query().Get("offset"), 10, 64)
+	var page, raw []byte
+	if call >= b.emptyPages && offset < int64(len(b.log)) {
+		page = b.log[offset:min(offset+int64(b.pageSize), int64(len(b.log)))]
+	}
+	if !b.legacy {
+		raw = page
+	}
+	finished := call >= b.emptyPages && offset+int64(len(page)) >= int64(len(b.log))
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(broker.LogChunkResponse{
+		Data:       string(page),
+		Raw:        raw,
+		Offset:     offset,
+		NextOffset: offset + int64(len(page)),
+		Finished:   finished,
+		Phase:      "Succeeded",
+	})
+}
+
+func (b *logBroker) pollTimes() []time.Time {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.polls)
+}
+
+// remoteLogWorkflow is a Workflow with one running remote runner step on pool "build".
+func remoteLogWorkflow() *wfv1.Workflow {
+	return &wfv1.Workflow{
+		ObjectMeta: metav1.ObjectMeta{Name: "mixed", Namespace: "builds", UID: types.UID("wf-uid-1")},
+		Spec: wfv1.WorkflowSpec{
+			Templates: []wfv1.Template{{
+				Name: "remote",
+				Plugin: &wfv1.Plugin{
+					Object: wfv1.Object{Value: []byte(`{"runner":{"pool":"build","image":"busybox@sha256:abc","node":"mixed.remote"}}`)},
+				},
+			}},
+		},
+		Status: wfv1.WorkflowStatus{
+			Nodes: wfv1.Nodes{
+				"node-1": {
+					ID:           "node-1",
+					Name:         "mixed.remote",
+					DisplayName:  "remote",
+					Type:         wfv1.NodeTypePlugin,
+					TemplateName: "remote",
+					Phase:        wfv1.NodeRunning,
+				},
+			},
+		},
+	}
+}
+
+func logEndpoint(t *testing.T, b *logBroker) BrokerEndpoint {
+	t.Helper()
+	srv := httptest.NewTLSServer(b)
+	t.Cleanup(srv.Close)
+	return BrokerEndpoint{Namespace: "builds", Pool: "build", BaseURL: srv.URL, Token: strings.Repeat("a", 40), Client: srv.Client()}
+}
+
+// streamRemoteLogs requests the log of the workflow's remote step, carrying a logger
+// the way the gatekeeper does, since the hydrator logs through the context.
+func streamRemoteLogs(t *testing.T, h *Handler, wf *wfv1.Workflow) *httptest.ResponseRecorder {
+	t.Helper()
+	ctx := context.WithValue(logging.TestContext(t.Context()), auth.WfKey, fakewf.NewSimpleClientset(wf))
+	req := httptest.NewRequestWithContext(ctx, http.MethodGet, PathPrefix+"/logs?namespace=builds&workflow=mixed&nodeId=node-1", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+// TestStreamRemoteLogsHydratesCompressedNodes covers F1: the controller stores large
+// node status compressed and offloads what is still too big, so a Workflow fetched from
+// the API server has to be hydrated before its nodes can be found.
+func TestStreamRemoteLogsHydratesCompressedNodes(t *testing.T) {
+	b := newLogBroker("hydrated line\n", 64, 0)
+	fast := WithPollInterval(5*time.Millisecond, 5*time.Millisecond)
+
+	// compress replaces the node status with the compressed form the controller writes.
+	compress := func(t *testing.T, wf *wfv1.Workflow) hydrator.Interface {
+		raw, err := json.Marshal(wf.Status.Nodes)
+		require.NoError(t, err)
+		wf.Status.CompressedNodes = file.CompressEncodeString(logging.TestContext(t.Context()), string(raw))
+		wf.Status.Nodes = nil
+		return hydrator.New(nil)
+	}
+	// offload moves the node status to the offload repository the controller uses.
+	offload := func(t *testing.T, wf *wfv1.Workflow) hydrator.Interface {
+		repo := &mocks.OffloadNodeStatusRepo{}
+		repo.On("Get", "wf-uid-1", "offload-v1").Return(wf.Status.Nodes, nil).Once()
+		wf.Status.OffloadNodeStatusVersion = "offload-v1"
+		wf.Status.Nodes = nil
+		return hydrator.New(repo)
+	}
+
+	t.Run("compressed and offloaded nodes are expanded before the node is looked up", func(t *testing.T) {
+		for name, dehydrate := range map[string]func(*testing.T, *wfv1.Workflow) hydrator.Interface{"compressed": compress, "offloaded": offload} {
+			t.Run(name, func(t *testing.T) {
+				wf := remoteLogWorkflow()
+				h := NewHandler([]BrokerEndpoint{logEndpoint(t, b)}, "", dehydrate(t, wf), fast)
+				rec := streamRemoteLogs(t, h, wf)
+				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+				assert.Equal(t, "text/event-stream", rec.Header().Get("Content-Type"))
+				assert.Contains(t, rec.Body.String(), `"content":"hydrated line"`)
+				assert.Contains(t, rec.Body.String(), "event: done")
+			})
+		}
+	})
+
+	t.Run("without a hydrator the node is not found", func(t *testing.T) {
+		wf := remoteLogWorkflow()
+		compress(t, wf)
+		rec := streamRemoteLogs(t, NewHandler([]BrokerEndpoint{logEndpoint(t, b)}, "", nil, fast), wf)
+		assert.Equal(t, http.StatusNotFound, rec.Code)
+		assert.Contains(t, rec.Body.String(), "workflow node not found")
+	})
+
+	t.Run("a hydration failure is reported, not streamed as an empty log", func(t *testing.T) {
+		fresh := newLogBroker("never streamed\n", 64, 0)
+		wf := remoteLogWorkflow()
+		h := NewHandler([]BrokerEndpoint{logEndpoint(t, fresh)}, "", fakeHydrator{err: errors.New("offload database unavailable")}, fast)
+		rec := streamRemoteLogs(t, h, wf)
+		assert.Equal(t, http.StatusBadGateway, rec.Code)
+		assert.Contains(t, rec.Body.String(), "could not read workflow node status")
+		assert.Empty(t, fresh.pollTimes(), "no broker call was made")
+	})
+}
+
+// TestStreamRemoteLogsJoinsSplitUTF8 covers F4: a page can end inside a multi-byte
+// character, and the stream must cut lines on the newline byte rather than on whatever
+// a text conversion does with a partial character.
+func TestStreamRemoteLogsJoinsSplitUTF8(t *testing.T) {
+	const log = "前半行\nsecond line €100 😀 done\r\n" + "tail 中文"
+	// A page of 7 bytes splits the CJK lead bytes, the euro sign, and the emoji.
+	b := newLogBroker(log, 7, 0)
+	h := NewHandler([]BrokerEndpoint{logEndpoint(t, b)}, "", nil, WithPollInterval(5*time.Millisecond, 5*time.Millisecond))
+	rec := streamRemoteLogs(t, h, remoteLogWorkflow())
+
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Greater(t, len(b.pollTimes()), 3, "the log was paged")
+	body := rec.Body.String()
+	assert.Contains(t, body, `"content":"前半行"`)
+	assert.Contains(t, body, `"content":"second line €100 😀 done"`, "the CR of a CRLF line ending is dropped")
+	assert.Contains(t, body, `"content":"tail 中文"`, "the unfinished last line is flushed as is")
+	assert.NotContains(t, body, "\ufffd", "no character was corrupted at a page boundary")
+	assert.Contains(t, body, "event: done")
+
+	// A broker that predates Raw is still read through Data.
+	b = newLogBroker("legacy one\nlegacy two\n", 64, 0)
+	b.legacy = true
+	h = NewHandler([]BrokerEndpoint{logEndpoint(t, b)}, "", nil, WithPollInterval(5*time.Millisecond, 5*time.Millisecond))
+	rec = streamRemoteLogs(t, h, remoteLogWorkflow())
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), `"content":"legacy one"`)
+	assert.Contains(t, rec.Body.String(), `"content":"legacy two"`)
+}
+
+// TestStreamRemoteLogsCapsStreams covers P2: beyond the cap a stream is refused with
+// 429 before it touches Kubernetes or a broker, and the slot is released when a
+// stream ends.
+func TestStreamRemoteLogsCapsStreams(t *testing.T) {
+	b := newLogBroker("first stream\n", 64, 0)
+	b.block = make(chan struct{})
+	h := NewHandler([]BrokerEndpoint{logEndpoint(t, b)}, "", nil, WithMaxLogStreams(1), WithPollInterval(5*time.Millisecond, 5*time.Millisecond))
+
+	first := make(chan *httptest.ResponseRecorder, 1)
+	go func() { first <- streamRemoteLogs(t, h, remoteLogWorkflow()) }()
+	require.Eventually(t, func() bool { return len(b.pollTimes()) == 1 }, 5*time.Second, time.Millisecond, "the first stream holds the only slot")
+
+	rec := streamRemoteLogs(t, h, remoteLogWorkflow())
+	assert.Equal(t, http.StatusTooManyRequests, rec.Code)
+	assert.Equal(t, "5", rec.Header().Get("Retry-After"))
+	assert.JSONEq(t, `{"message":"too many remote log streams are open on this server, retry shortly"}`, rec.Body.String())
+	assert.Len(t, b.pollTimes(), 1, "the refused stream never reached the broker")
+
+	close(b.block)
+	require.Eventually(t, func() bool {
+		select {
+		case rec := <-first:
+			assert.Equal(t, http.StatusOK, rec.Code)
+			assert.Contains(t, rec.Body.String(), `"content":"first stream"`)
+			return true
+		default:
+			return false
+		}
+	}, 5*time.Second, time.Millisecond)
+
+	// The finished stream gave its slot back.
+	b.block = nil
+	rec = streamRemoteLogs(t, h, remoteLogWorkflow())
+	assert.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+}
+
+// TestStreamRemoteLogsBacksOffEmptyPolls covers P2: while the broker has nothing new
+// the poll delay doubles up to the maximum, and the first output resets it.
+func TestStreamRemoteLogsBacksOffEmptyPolls(t *testing.T) {
+	const base = 40 * time.Millisecond
+	// Four empty polls, then one page with the first line, then the finished page.
+	b := newLogBroker("line one\nline two\n", len("line one\n"), 4)
+	h := NewHandler([]BrokerEndpoint{logEndpoint(t, b)}, "", nil, WithPollInterval(base, 4*base))
+	rec := streamRemoteLogs(t, h, remoteLogWorkflow())
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), `"content":"line one"`)
+	assert.Contains(t, rec.Body.String(), `"content":"line two"`)
+
+	polls := b.pollTimes()
+	require.Len(t, polls, 6)
+	// gaps[i] is how long the handler waited before poll i+1.
+	gaps := make([]float64, 0, len(polls)-1)
+	for i := 1; i < len(polls); i++ {
+		gaps = append(gaps, float64(polls[i].Sub(polls[i-1])))
+	}
+	// base, 2*base, 4*base (the maximum), the maximum again, then base after output arrived.
+	assert.Less(t, gaps[0], float64(2*base), "the first wait is the base interval")
+	assert.Greater(t, gaps[1], 1.5*gaps[0], "the wait doubles")
+	assert.Greater(t, gaps[2], 1.5*gaps[1], "the wait doubles again")
+	assert.Less(t, gaps[3], 1.5*gaps[2], "the wait stays at the maximum")
+	assert.Greater(t, gaps[3], 0.7*gaps[2], "the wait stays at the maximum")
+	assert.Less(t, gaps[4], 0.6*gaps[3], "output resets the wait")
+}
+
+// TestFleetFetchesPoolsConcurrently covers P5: every authorized broker is asked at the
+// same time, a broker that does not answer in time is reported offline without holding
+// up the rest, and the response keeps the configured pool order.
+func TestFleetFetchesPoolsConcurrently(t *testing.T) {
+	token := strings.Repeat("a", 40)
+	// fleetBroker starts a broker that answers its fleet with the given pool name once
+	// block is closed, after calling onArrive as the request comes in. A block that is
+	// never closed stands for a broker that does not answer.
+	fleetBroker := func(t *testing.T, pool string, block <-chan struct{}, onArrive func()) BrokerEndpoint {
+		t.Helper()
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if onArrive != nil {
+				onArrive()
+			}
+			select {
+			case <-block:
+			case <-r.Context().Done():
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(broker.FleetSnapshot{Namespace: "builds", Pool: pool, Health: broker.PoolHealth{Status: "healthy"}})
+		}))
+		t.Cleanup(srv.Close)
+		return BrokerEndpoint{Namespace: "builds", Pool: pool, BaseURL: srv.URL, Token: token, Client: srv.Client()}
+	}
+	closedChannel := func() <-chan struct{} {
+		ch := make(chan struct{})
+		close(ch)
+		return ch
+	}
+	listFleet := func(h *Handler) FleetResponse {
+		h.canOperate = func(context.Context, string) (bool, error) { return true, nil }
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, PathPrefix, nil))
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		var resp FleetResponse
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+		return resp
+	}
+
+	t.Run("brokers are asked in parallel and answered in configured order", func(t *testing.T) {
+		// Each broker answers only once all three have been asked, which only happens
+		// when the requests run at the same time; a sequential fan-out would time out.
+		var arrived sync.WaitGroup
+		arrived.Add(3)
+		release := make(chan struct{})
+		go func() {
+			arrived.Wait()
+			close(release)
+		}()
+		endpoints := []BrokerEndpoint{
+			fleetBroker(t, "third", release, arrived.Done),
+			fleetBroker(t, "first", release, arrived.Done),
+			fleetBroker(t, "second", release, arrived.Done),
+		}
+		const timeout = 4 * time.Second
+		h := NewHandler(endpoints, "", nil, WithFleetTimeout(timeout))
+		start := time.Now()
+		resp := listFleet(h)
+		assert.Less(t, time.Since(start), timeout, "no broker waited for the full timeout")
+		require.Len(t, resp.Pools, 3)
+		pools := make([]string, 0, len(resp.Pools))
+		for _, p := range resp.Pools {
+			assert.Equal(t, "healthy", p.Health.Status, p.Pool)
+			assert.Empty(t, p.Error, p.Pool)
+			pools = append(pools, p.Pool)
+		}
+		assert.Equal(t, []string{"third", "first", "second"}, pools, "the configured order is preserved")
+	})
+
+	t.Run("a broker that does not answer in time is offline on its own", func(t *testing.T) {
+		const timeout = 100 * time.Millisecond
+		never := make(chan struct{})
+		endpoints := []BrokerEndpoint{fleetBroker(t, "slow", never, nil), fleetBroker(t, "quick", closedChannel(), nil), fleetBroker(t, "slow-again", never, nil)}
+		h := NewHandler(endpoints, "", nil, WithFleetTimeout(timeout))
+		start := time.Now()
+		resp := listFleet(h)
+		// Two slow brokers, one timeout window: they were waited for together.
+		assert.Less(t, time.Since(start), 4*timeout)
+		require.Len(t, resp.Pools, 3)
+		assert.Equal(t, "offline", resp.Pools[0].Health.Status)
+		assert.Equal(t, "runner broker did not respond in time", resp.Pools[0].Error)
+		assert.Equal(t, "healthy", resp.Pools[1].Health.Status)
+		assert.Empty(t, resp.Pools[1].Error)
+		assert.Equal(t, "offline", resp.Pools[2].Health.Status)
+		assert.Equal(t, "runner broker did not respond in time", resp.Pools[2].Error)
+		assert.Equal(t, []string{"slow", "quick", "slow-again"}, []string{resp.Pools[0].Pool, resp.Pools[1].Pool, resp.Pools[2].Pool})
+	})
+
+	t.Run("a broker that rejects the admin token is reported without its reply", func(t *testing.T) {
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "token scope fleet:read missing for token abc123", http.StatusForbidden)
+		}))
+		t.Cleanup(srv.Close)
+		ep := BrokerEndpoint{Namespace: "builds", Pool: "build", BaseURL: srv.URL, Token: token, Client: srv.Client()}
+		resp := listFleet(NewHandler([]BrokerEndpoint{ep}, "", nil))
+		require.Len(t, resp.Pools, 1)
+		assert.Equal(t, "offline", resp.Pools[0].Health.Status)
+		assert.Equal(t, "the admin token configured on this server is not allowed to do that on the runner broker", resp.Pools[0].Error)
+	})
+}
+
+func TestMaxLogStreamsFromEnv(t *testing.T) {
+	t.Setenv(maxLogStreamsEnv, "")
+	n, err := MaxLogStreamsFromEnv()
+	require.NoError(t, err)
+	assert.Equal(t, DefaultMaxLogStreams, n)
+	assert.Equal(t, 64, DefaultMaxLogStreams)
+
+	t.Setenv(maxLogStreamsEnv, " 8 ")
+	n, err = MaxLogStreamsFromEnv()
+	require.NoError(t, err)
+	assert.Equal(t, 8, n)
+
+	for _, invalid := range []string{"0", "-4", "many", "1.5"} {
+		t.Setenv(maxLogStreamsEnv, invalid)
+		_, err = MaxLogStreamsFromEnv()
+		require.EqualError(t, err, maxLogStreamsEnv+" must be a positive integer; got \""+invalid+"\"")
+	}
+}
+
+// tokenCall is one request the token broker received.
+type tokenCall struct {
+	method string
+	path   string
+	token  string
+}
+
+// newTokenBroker fakes a broker that accepts the given tokens and records which one
+// authorized each request; any other token is refused with refuseStatus. Replies are
+// minimal but shaped like the broker's.
+func newTokenBroker(t *testing.T, refuseStatus int, tokens ...string) (*httptest.Server, func() []tokenCall) {
+	t.Helper()
+	accepted := map[string]bool{}
+	for _, tok := range tokens {
+		accepted[tok] = true
+	}
+	var mu sync.Mutex
+	var calls []tokenCall
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		mu.Lock()
+		calls = append(calls, tokenCall{method: r.Method, path: r.URL.Path, token: token})
+		mu.Unlock()
+		if !accepted[token] {
+			http.Error(w, "forbidden", refuseStatus)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == broker.AdminPathPrefix+"fleet":
+			_, _ = fmt.Fprint(w, `{"namespace":"builds","pool":"build"}`)
+		case r.Method == http.MethodGet && r.URL.Path == broker.AdminPathPrefix+"logs":
+			_, _ = fmt.Fprint(w, `{"data":"","offset":0,"nextOffset":0,"finished":true}`)
+		case r.Method == http.MethodGet && r.URL.Path == broker.AdminPathPrefix+"credentials":
+			_, _ = fmt.Fprint(w, `{"credentials":[]}`)
+		case r.Method == http.MethodPut && r.URL.Path == broker.AdminPathPrefix+"credentials/regcred":
+			_, _ = fmt.Fprint(w, `{"name":"regcred"}`)
+		case r.Method == http.MethodDelete && r.URL.Path == broker.AdminPathPrefix+"credentials/regcred":
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, broker.AdminPathPrefix+"workers/"):
+			_, _ = fmt.Fprint(w, `{"id":"r-x"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv, func() []tokenCall {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(calls)
+	}
+}
+
+// TestBrokerTokens covers S5: reads go out with the primary token and state-changing
+// calls with the write token, which falls back to the primary token. A 401 or 403 from
+// the broker is about argo-server's token, never the caller, and is reported as such.
+func TestBrokerTokens(t *testing.T) {
+	const (
+		readToken  = "read-token-00000000000000000000000000"
+		writeToken = "write-token-0000000000000000000000000"
+	)
+	workerID := "r-" + strings.Repeat("1", 32)
+	grant := func(context.Context, string) (bool, error) { return true, nil }
+	serve := func(h *Handler, method, target string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(method, target, nil))
+		return rec
+	}
+	tokensOf := func(calls []tokenCall) []string {
+		tokens := make([]string, 0, len(calls))
+		for _, c := range calls {
+			tokens = append(tokens, c.token)
+		}
+		return tokens
+	}
+
+	t.Run("reads use the primary token and writes the write token", func(t *testing.T) {
+		srv, calls := newTokenBroker(t, http.StatusForbidden, readToken, writeToken)
+		ep := BrokerEndpoint{Namespace: "builds", Pool: "build", BaseURL: srv.URL, Token: readToken, WriteToken: writeToken, Client: srv.Client()}
+		h := NewHandler([]BrokerEndpoint{ep}, "", nil)
+		h.canOperate, h.canManageCredentials = grant, grant
+
+		assert.Equal(t, http.StatusOK, serve(h, http.MethodGet, PathPrefix).Code)
+		assert.Equal(t, http.StatusOK, serve(h, http.MethodGet, PathPrefix+"/pools/builds/build/credentials").Code)
+		assert.Equal(t, http.StatusOK, serve(h, http.MethodPost, PathPrefix+"/pools/builds/build/workers/"+workerID+"/drain").Code)
+		assert.Equal(t, http.StatusOK, serve(h, http.MethodPost, PathPrefix+"/pools/builds/build/workers/"+workerID+"/revoke").Code)
+		assert.Equal(t, http.StatusOK, serve(h, http.MethodPut, PathPrefix+"/pools/builds/build/credentials/regcred").Code)
+		assert.Equal(t, http.StatusNoContent, serve(h, http.MethodDelete, PathPrefix+"/pools/builds/build/credentials/regcred").Code)
+		// Log pages are read with the primary token too; TestStreamRemoteLogs covers that.
+
+		received := calls()
+		require.Len(t, received, 6)
+		assert.Equal(t, []string{
+			"GET " + broker.AdminPathPrefix + "fleet", "GET " + broker.AdminPathPrefix + "credentials",
+			"POST " + broker.AdminPathPrefix + "workers/" + workerID + "/drain", "POST " + broker.AdminPathPrefix + "workers/" + workerID + "/revoke",
+			"PUT " + broker.AdminPathPrefix + "credentials/regcred", "DELETE " + broker.AdminPathPrefix + "credentials/regcred",
+		}, methodPaths(received))
+		assert.Equal(t, []string{readToken, readToken, writeToken, writeToken, writeToken, writeToken}, tokensOf(received))
+	})
+
+	t.Run("the write token falls back to the primary token", func(t *testing.T) {
+		srv, calls := newTokenBroker(t, http.StatusForbidden, readToken)
+		// The endpoint comes from the configuration parser, which applies the fallback.
+		endpoints, err := ParseBrokers(`[{"namespace":"builds","pool":"build","url":"https://broker.example:8443","token":"` + readToken + `"}]`)
+		require.NoError(t, err)
+		ep := endpoints[0]
+		ep.BaseURL, ep.Client = srv.URL, srv.Client()
+		h := NewHandler([]BrokerEndpoint{ep}, "", nil)
+		h.canOperate, h.canManageCredentials = grant, grant
+		assert.Equal(t, http.StatusOK, serve(h, http.MethodPost, PathPrefix+"/pools/builds/build/workers/"+workerID+"/drain").Code)
+		assert.Equal(t, http.StatusOK, serve(h, http.MethodGet, PathPrefix+"/pools/builds/build/credentials").Code)
+		assert.Equal(t, []string{readToken, readToken}, tokensOf(calls()))
+	})
+
+	t.Run("a broker 401 or 403 is a server token problem, not the caller's", func(t *testing.T) {
+		for _, tc := range []struct {
+			status  int
+			message string
+		}{
+			{http.StatusUnauthorized, "runner broker rejected the admin token configured on this server"},
+			{http.StatusForbidden, "the admin token configured on this server is not allowed to do that on the runner broker"},
+		} {
+			// The broker accepts a token argo-server does not have, so every call is refused.
+			srv, _ := newTokenBroker(t, tc.status, "unrelated-token-000000000000000000000")
+			ep := BrokerEndpoint{Namespace: "builds", Pool: "build", BaseURL: srv.URL, Token: writeToken, Client: srv.Client()}
+			h := NewHandler([]BrokerEndpoint{ep}, "", nil)
+			h.canOperate, h.canManageCredentials = grant, grant
+			for _, route := range []struct{ method, target string }{
+				{http.MethodPost, PathPrefix + "/pools/builds/build/workers/" + workerID + "/drain"},
+				{http.MethodGet, PathPrefix + "/pools/builds/build/credentials"},
+				{http.MethodPut, PathPrefix + "/pools/builds/build/credentials/regcred"},
+			} {
+				rec := serve(h, route.method, route.target)
+				assert.Equal(t, http.StatusBadGateway, rec.Code, route.method+" "+route.target)
+				assert.Equal(t, tc.message, errorMessageOf(t, rec), route.method+" "+route.target)
+				assert.NotContains(t, rec.Body.String(), "forbidden", "the broker's reply is not relayed")
+			}
+		}
+	})
+}
+
+func methodPaths(calls []tokenCall) []string {
+	out := make([]string, 0, len(calls))
+	for _, c := range calls {
+		out = append(out, c.method+" "+c.path)
+	}
+	return out
+}
+
+// errorMessageOf decodes the {"message": ...} body that writeJSONError produces.
+func errorMessageOf(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	var payload struct {
+		Message string `json:"message"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload), rec.Body.String())
+	return payload.Message
 }

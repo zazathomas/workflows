@@ -17,6 +17,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
@@ -164,10 +165,19 @@ func parseVaultKMS(rest string) (kmsConfig, error) {
 		}
 		cfg.token = strings.TrimSpace(string(raw))
 	}
-	if !validCredential(cfg.token) {
-		return kmsConfig{}, errors.New("Vault Transit needs a VAULT_TOKEN or VAULT_TOKEN_FILE of 32 to 128 characters")
+	if !validVaultToken(cfg.token) {
+		return kmsConfig{}, errors.New("Vault Transit needs a VAULT_TOKEN or VAULT_TOKEN_FILE without whitespace or control characters")
 	}
 	return cfg, nil
+}
+
+// validVaultToken accepts any non-empty Vault token without whitespace or
+// control characters. Vault's tokens do not share one shape or length: a
+// legacy service token is "s." followed by 24 characters and a batch token
+// "hvb." followed by well over a hundred, so the 32 to 128 character rule
+// that broker tokens follow would reject real ones.
+func validVaultToken(token string) bool {
+	return token != "" && !strings.ContainsFunc(token, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) })
 }
 
 func parseAWSKMS(rest string) (kmsConfig, error) {
@@ -242,26 +252,37 @@ func kmsError(service, op string, res *http.Response) error {
 }
 
 // responseMessage pulls the human-readable reason out of a KMS error body.
+// Vault reports {"errors":["..."]} (plain strings), AWS KMS a top-level
+// "message" and Google Cloud KMS {"error":{"message":...}}; an object with a
+// message inside "errors" is accepted as well.
 func responseMessage(raw []byte) string {
 	var doc struct {
-		Message string `json:"message"`
-		Errors  []struct {
-			Message string `json:"message"`
-		} `json:"errors"`
-		Error struct {
+		Message string            `json:"message"`
+		Errors  []json.RawMessage `json:"errors"`
+		Error   struct {
 			Message string `json:"message"`
 		} `json:"error"`
 	}
 	if json.Unmarshal(raw, &doc) != nil {
 		return strings.TrimSpace(string(raw))
 	}
-	for _, message := range []string{doc.Message, doc.Error.Message} {
+	messages := []string{doc.Message, doc.Error.Message}
+	for _, raw := range doc.Errors {
+		var plain string
+		var object struct {
+			Message string `json:"message"`
+		}
+		switch {
+		case json.Unmarshal(raw, &plain) == nil:
+			messages = append(messages, plain)
+		case json.Unmarshal(raw, &object) == nil:
+			messages = append(messages, object.Message)
+		}
+	}
+	for _, message := range messages {
 		if message != "" {
 			return message
 		}
-	}
-	if len(doc.Errors) > 0 {
-		return doc.Errors[0].Message
 	}
 	return ""
 }

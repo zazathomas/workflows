@@ -39,7 +39,7 @@ const (
 	maxCredentialName = 32
 )
 
-var errNoCredentialKey = errors.New("runner credentials are not configured on this broker: set BROKER_CREDENTIAL_KEY_FILE or BROKER_CREDENTIAL_KEY")
+var errNoCredentialKey = errors.New("runner credentials are not configured on this broker: set BROKER_CREDENTIAL_KEY_FILE, BROKER_CREDENTIAL_KEY or BROKER_CREDENTIAL_KMS")
 
 func main() {
 	log.SetFlags(0)
@@ -168,7 +168,7 @@ func run() error {
 		return err
 	}
 	if credentials {
-		return runCredential(ctx, b, os.Args[2:], keys, os.Stdout)
+		return runCredential(ctx, b, os.Args[2:], keys, kms, os.Stdout)
 	}
 	if mode == "mint" {
 		ttl := 15 * time.Minute
@@ -309,8 +309,10 @@ var credentialFlags = map[string][]string{
 
 // runCredential dispatches `argo-runner-broker credential SUBCOMMAND`. Every
 // subcommand other than keygen works on the database, and fails closed
-// without a configured key just as the broker's admin API does.
-func runCredential(ctx context.Context, b *broker.Server, args []string, keys *broker.Keyring, out io.Writer) error {
+// without a configured key or KMS, just as the broker's admin API does: a
+// broker in pure envelope mode (BROKER_CREDENTIAL_KMS alone) stores and
+// rekeys credentials like one with a keyring.
+func runCredential(ctx context.Context, b *broker.Server, args []string, keys *broker.Keyring, kms broker.KeyWrapper, out io.Writer) error {
 	if len(args) == 0 {
 		return errors.New(credentialUsage)
 	}
@@ -318,7 +320,7 @@ func runCredential(ctx context.Context, b *broker.Server, args []string, keys *b
 	if _, ok := credentialFlags[sub]; !ok {
 		return errors.New(credentialUsage)
 	}
-	if keys == nil {
+	if keys == nil && kms == nil {
 		return errNoCredentialKey
 	}
 	positional, flags, err := parseFlags(rest, credentialFlags[sub])

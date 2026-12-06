@@ -95,6 +95,24 @@ func TestParseKMS(t *testing.T) {
 	assert.Equal(t, "https://127.0.0.1:8200", cfg.endpoint)
 	assert.Equal(t, "transit/keys/broker", cfg.key)
 	assert.Equal(t, "s3cr3t-token-value-that-is-long-enough", cfg.token)
+	// Vault's own token shapes do not fit the 32 to 128 character rule for
+	// broker tokens: a legacy service token is 26 characters and a batch
+	// token is well over 128. Both are accepted; whitespace inside is not.
+	for _, token := range []string{"s.abc123def456ghi789jkl012", "hvb." + strings.Repeat("x", 180), "eyJhbGciOiJIUzI1NiJ9." + strings.Repeat("y", 40) + ".sig"} {
+		t.Setenv("VAULT_TOKEN", token)
+		cfg, err := parseKMS("vault://vault.example.com/v1/transit/keys/broker")
+		require.NoError(t, err, token[:3])
+		assert.Equal(t, token, cfg.token)
+	}
+	t.Setenv("VAULT_TOKEN", "s.abc def")
+	_, err = parseKMS("vault://vault.example.com/v1/transit/keys/broker")
+	require.ErrorContains(t, err, "without whitespace or control characters")
+	// Control characters cannot travel through the environment; the rule
+	// itself still rejects them.
+	for _, token := range []string{"", " ", "s.abc\x00def", "s.abc\u0001", "s.abc\n"} {
+		assert.False(t, validVaultToken(token), "%q", token)
+	}
+	assert.True(t, validVaultToken("s.abc123def456ghi789jkl012"))
 	// A token file wins nothing over the variable but is read when the variable is unset;
 	// an unreadable one is an error that does not echo the path's content.
 	t.Setenv("VAULT_TOKEN", "")
@@ -132,11 +150,11 @@ func TestVaultTransit(t *testing.T) {
 		switch {
 		case r.Header.Get("X-Vault-Token") != "vault-token-value-that-is-long-enough":
 			w.WriteHeader(http.StatusForbidden)
-			_, _ = w.Write([]byte(`{"errors":[{"message":"permission denied"}]}`))
+			_, _ = w.Write([]byte(`{"errors":["permission denied"]}`))
 		case r.Header.Get("X-Vault-Namespace") != "admin":
-			http.Error(w, `{"errors":[{"message":"namespace header required"}]}`, http.StatusBadRequest)
+			http.Error(w, `{"errors":["namespace header required"]}`, http.StatusBadRequest)
 		case r.Method != http.MethodPost || body["context"] != b64([]byte(testAAD)):
-			http.Error(w, `{"errors":[{"message":"missing context"}]}`, http.StatusBadRequest)
+			http.Error(w, `{"errors":["missing context"]}`, http.StatusBadRequest)
 		case r.URL.Path == "/v1/transit/encrypt/broker":
 			require.Equal(t, testDEK, body["plaintext"])
 			_, _ = w.Write([]byte(`{"data":{"ciphertext":"vault:v1:` + strings.Repeat("c", 40) + `"}}`))
@@ -324,10 +342,12 @@ func TestGCPKMS(t *testing.T) {
 
 func TestResponseMessage(t *testing.T) {
 	for raw, want := range map[string]string{
-		`{"message":"KMS key not found"}`:                               "KMS key not found",
-		`{"__type":"NotFoundException","message":"arn does not exist"}`: "arn does not exist",
-		`{"errors":[{"message":"permission denied"}]}`:                  "permission denied",
-		`{"error":{"code":403,"message":"denied"}}`:                     "denied",
+		`{"message":"KMS key not found"}`:                          "KMS key not found",
+		`{"__type":"NotFoundException","message":"arn not found"}`: "arn not found",
+		`{"errors":["permission denied"]}`:                         "permission denied",
+		`{"errors":[{"message":"permission denied"}]}`:             "permission denied",
+		`{"errors":["one",{"message":"two"}]}`:                     "one",
+		`{"error":{"code":403,"message":"denied"}}`:                "denied",
 		`not json`: "not json",
 		``:         "",
 	} {

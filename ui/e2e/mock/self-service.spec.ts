@@ -1,4 +1,4 @@
-import {expect, Page, test} from '@playwright/test';
+import {expect, Locator, Page, test} from '@playwright/test';
 
 import {MockWorkflow, workflowListResponse} from './workflow-list-mock';
 
@@ -1358,3 +1358,233 @@ test('ConfigMap-backed parameters load options in the job submission panel', asy
     await expect(environment).toBeVisible();
     await expect(environment.getByRole('option', {name: 'Staging'})).toHaveCount(1);
 });
+
+// Curio design contract ---------------------------------------------------------
+// The console's visual language (ui/DESIGN.md): 8px buttons, flat bordered
+// surfaces, one bordered list with divided rows, horizontal stat tiles, tinted
+// phase chips and a PageHero that names the page. Each check reads computed
+// styles in both themes, so a stylesheet that drifts from the tokens fails here
+// rather than in review.
+
+/** The colour a CSS custom property resolves to in the page's current theme. */
+const tokenColor = (page: Page, token: string) =>
+    page.evaluate(name => {
+        const probe = document.createElement('span');
+        probe.style.color = `var(${name})`;
+        document.body.appendChild(probe);
+        const color = getComputedStyle(probe).color;
+        probe.remove();
+        return color;
+    }, token);
+
+/** Computed style values of one element, keyed by camel-case property name. */
+const computedStyle = (locator: Locator, ...properties: string[]) =>
+    locator.evaluate((element, names) => {
+        const style = getComputedStyle(element) as unknown as Record<string, string>;
+        return Object.fromEntries(names.map(name => [name, style[name]]));
+    }, properties);
+
+/** A length from the type scale (`rem`), in the pixels the page's root font size gives it. */
+const remToPx = async (page: Page, value: number) => `${value * (await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize)))}px`;
+
+/** A card, panel, tile or list is separated from its neighbours by a 1px token border on each named side, never by a drop shadow. */
+async function expectFlatSurface(page: Page, locator: Locator, sides: ('Top' | 'Right' | 'Bottom' | 'Left')[] = ['Top', 'Right', 'Bottom', 'Left'], borderToken = '--border') {
+    const border = await tokenColor(page, borderToken);
+    const style = await computedStyle(locator, 'boxShadow', ...sides.flatMap(side => [`border${side}Width`, `border${side}Style`, `border${side}Color`]));
+    expect(style.boxShadow).toBe('none');
+    for (const side of sides) {
+        expect(style[`border${side}Width`], `${side} border width`).toBe('1px');
+        expect(style[`border${side}Style`], `${side} border style`).toBe('solid');
+        expect(style[`border${side}Color`], `${side} border colour`).toBe(border);
+    }
+}
+
+for (const theme of ['light', 'dark'] as const) {
+    test(`${theme}-theme buttons are 8px rectangles and outline buttons wear a control ring`, async ({page}) => {
+        await mockApi(page);
+        await page.addInitScript(value => localStorage.setItem('argo-ui-theme', value), theme);
+        await page.goto('/workflows/argo/sample-run');
+        const commandBar = page.locator('.workflow-details__command-bar');
+        const primary = commandBar.locator('.workflow-details__primary-action').first();
+        const outline = commandBar.getByRole('button', {name: 'Logs', exact: true});
+        await expect(primary).toBeVisible();
+        await expect(outline).toBeVisible();
+        for (const button of [primary, outline]) {
+            expect(await computedStyle(button, 'borderRadius', 'fontWeight', 'fontSize')).toEqual({borderRadius: '8px', fontWeight: '600', fontSize: await remToPx(page, 0.8125)});
+            expect((await button.boundingBox())!.height).toBe(32);
+        }
+        expect(await computedStyle(primary, 'backgroundColor', 'color')).toEqual({
+            backgroundColor: await tokenColor(page, '--accent-strong'),
+            color: await tokenColor(page, '--on-strong')
+        });
+        // The outline is an inset ring in the control colour over the surface fill. The
+        // ring is a shadow rather than a border, so the label does not move when the
+        // ring changes on hover or focus.
+        const ring = await computedStyle(outline, 'backgroundColor', 'borderTopWidth', 'boxShadow');
+        expect(ring).toMatchObject({backgroundColor: await tokenColor(page, '--surface'), borderTopWidth: '0px'});
+        expect(ring.boxShadow).toBe(`${await tokenColor(page, '--border-control')} 0px 0px 0px 1px inset`);
+    });
+
+    test(`${theme}-theme cards, filter panels, stat tiles and the navigation rail are flat`, async ({page}) => {
+        await mockApi(page);
+        await page.addInitScript(value => localStorage.setItem('argo-ui-theme', value), theme);
+        await page.goto('/workflows/argo');
+        const tiles = page.locator('.wf-summary-container__metric');
+        await expect(tiles).toHaveCount(5);
+        for (const surface of [page.locator('.wf-filters-container'), ...(await tiles.all())]) {
+            await expectFlatSurface(page, surface);
+        }
+        // The rail is set apart by its right edge alone; the mobile drawer is the
+        // one piece of chrome that takes a shadow.
+        await expectFlatSurface(page, page.getByRole('navigation', {name: 'Primary navigation'}), ['Right'], '--nav-border');
+        await page.goto('/dashboard/argo');
+        const panels = page.locator('.dashboard__panel');
+        await expect(panels).toHaveCount(4);
+        for (const panel of await panels.all()) {
+            await expectFlatSurface(page, panel);
+        }
+    });
+
+    for (const [route, tableOf] of [
+        ['/workflows/argo', (page: Page) => page.getByRole('table', {name: 'Runs'})],
+        ['/workflow-templates/argo', (page: Page) => page.getByRole('table', {name: 'Jobs'})]
+    ] as const) {
+        test(`${theme}-theme list on ${route} is one bordered surface with divided rows`, async ({page}) => {
+            await mockApi(page);
+            await page.addInitScript(value => localStorage.setItem('argo-ui-theme', value), theme);
+            await page.goto(route);
+            const table = tableOf(page);
+            await expect(table).toBeVisible();
+            await expectFlatSurface(page, table);
+            expect(await computedStyle(table, 'borderRadius')).toEqual({borderRadius: '12px'});
+            if (route === '/workflow-templates/argo') {
+                await expectFlatSurface(page, page.locator('.filter-bar'));
+            }
+            // A sunken strip of uppercase column labels opens the list.
+            const head = table.locator('.argo-table-list__head');
+            expect(await computedStyle(head, 'backgroundColor', 'textTransform', 'fontWeight', 'fontSize')).toEqual({
+                backgroundColor: await tokenColor(page, '--surface-sunken'),
+                textTransform: 'uppercase',
+                fontWeight: '700',
+                fontSize: await remToPx(page, 0.6875)
+            });
+            // Rows sit flush inside the container, divided by hairlines; the last
+            // row has none, so it does not double the container's border.
+            const rows = table.locator('.argo-table-list__row');
+            const count = await rows.count();
+            expect(count).toBeGreaterThan(0);
+            const border = await tokenColor(page, '--border');
+            for (const [index, row] of (await rows.all()).entries()) {
+                expect(await computedStyle(row, 'borderRadius', 'boxShadow', 'backgroundColor')).toEqual({
+                    borderRadius: '0px',
+                    boxShadow: 'none',
+                    backgroundColor: 'rgba(0, 0, 0, 0)'
+                });
+                const divider = await computedStyle(row, 'borderBottomWidth', 'borderBottomColor');
+                if (index === count - 1) {
+                    expect(divider.borderBottomWidth).toBe('0px');
+                } else {
+                    expect(divider).toEqual({borderBottomWidth: '1px', borderBottomColor: border});
+                }
+            }
+            await rows.first().hover();
+            await expect.poll(() => rows.first().evaluate(element => getComputedStyle(element).backgroundColor)).toBe(await tokenColor(page, '--surface-hover'));
+        });
+    }
+
+    test(`${theme}-theme runs page shows five horizontal phase tiles and tinted phase chips`, async ({page}) => {
+        // The mock's list type only declares metadata, so the full run shape is inferred rather than annotated.
+        const phased = (phase: string) => ({
+            ...workflow,
+            metadata: {...workflow.metadata, name: `${phase.toLowerCase()}-run`, uid: `uid-${phase}`},
+            status: {...workflow.status, phase}
+        });
+        await mockApi(page, false, ['Running', 'Pending', 'Succeeded', 'Failed', 'Error'].map(phased));
+        await page.addInitScript(value => localStorage.setItem('argo-ui-theme', value), theme);
+        await page.goto('/workflows/argo');
+        // Failed and Error share a tint, as they do wherever status is coloured.
+        const tones = {Running: 'running', Pending: 'pending', Succeeded: 'succeeded', Failed: 'failed', Error: 'failed'};
+        const tiles = page.locator('.wf-summary-container__metric');
+        await expect(tiles).toHaveCount(5);
+        for (const [phase, tone] of Object.entries(tones)) {
+            const tile = tiles.filter({hasText: phase}).first();
+            const icon = tile.locator('.wf-summary-container__icon-tile');
+            const label = tile.locator('.wf-summary-container__label');
+            const value = tile.locator('.wf-summary-container__value');
+            await expect(tile).toHaveAttribute('aria-pressed', 'false');
+            await expect(label).toHaveText(phase);
+            await expect(value).toHaveText('1');
+            // An uppercase micro-label over a bold tabular value.
+            expect(await computedStyle(label, 'textTransform', 'fontWeight', 'fontSize')).toEqual({
+                textTransform: 'uppercase',
+                fontWeight: '700',
+                fontSize: await remToPx(page, 0.6875)
+            });
+            expect(await computedStyle(value, 'fontWeight', 'fontVariantNumeric', 'fontSize')).toEqual({
+                fontWeight: '700',
+                fontVariantNumeric: 'tabular-nums',
+                fontSize: await remToPx(page, 1.625)
+            });
+            // Horizontal: the 32px tinted square holding the icon sits left of the
+            // text, centred on the tile's axis.
+            const iconBox = (await icon.boundingBox())!;
+            const textBox = (await tile.locator('.wf-summary-container__stat').boundingBox())!;
+            const tileBox = (await tile.boundingBox())!;
+            expect(iconBox.width).toBe(32);
+            expect(iconBox.height).toBe(32);
+            expect(iconBox.x + iconBox.width).toBeLessThan(textBox.x);
+            expect(Math.abs(iconBox.y + iconBox.height / 2 - (tileBox.y + tileBox.height / 2))).toBeLessThanOrEqual(1);
+            expect(await computedStyle(icon, 'backgroundColor', 'color')).toEqual({
+                backgroundColor: await tokenColor(page, `--status-${tone}-soft`),
+                color: await tokenColor(page, `--status-${tone}-text`)
+            });
+        }
+        const chips = page.locator('.workflows-row__desktop .phase-chip');
+        await expect(chips).toHaveCount(5);
+        for (const [phase, tone] of Object.entries(tones)) {
+            const chip = chips.filter({hasText: phase}).first();
+            await expect(chip).toHaveText(phase);
+            // A tinted pill from the status pair, with a dot of the label colour.
+            const style = await computedStyle(chip, 'backgroundColor', 'color', 'borderRadius');
+            expect(style).toMatchObject({backgroundColor: await tokenColor(page, `--status-${tone}-soft`), color: await tokenColor(page, `--status-${tone}-text`)});
+            expect(parseFloat(style.borderRadius)).toBeGreaterThanOrEqual((await chip.boundingBox())!.height / 2);
+            const dot = (await chip.locator('.phase-chip__dot').boundingBox())!;
+            expect(dot.width).toBe(7);
+            expect(dot.height).toBe(7);
+            expect(await contrast(chip)).toBeGreaterThanOrEqual(4.5);
+        }
+    });
+
+    test(`${theme}-theme upgraded pages name themselves through a visible PageHero heading`, async ({page}) => {
+        await mockApi(page);
+        await page.addInitScript(value => localStorage.setItem('argo-ui-theme', value), theme);
+        // The sensors list is outside the default mock; an empty collection
+        // leaves the page in its zero state.
+        await page.route('**/api/v1/sensors/**', route =>
+            route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify({metadata: {resourceVersion: '1'}, items: []})})
+        );
+        for (const [route, title] of [
+            ['/reports/argo', 'Reports'],
+            ['/sensors/argo', 'Sensors'],
+            ['/cluster-workflow-templates', 'Cluster Workflow Templates'],
+            ['/workflow-templates/argo', 'Jobs'],
+            ['/cron-workflows/argo', 'Schedules']
+        ] as const) {
+            await page.goto(route);
+            const hero = page.locator('.page-hero');
+            const heading = hero.getByRole('heading', {level: 1});
+            await expect(heading).toHaveText(title);
+            await expect(heading).toBeVisible();
+            // The hero title is the page's one visible h1, at the top of the type scale.
+            await expect(page.locator('h1:visible')).toHaveCount(1);
+            expect(await computedStyle(heading, 'fontWeight', 'fontSize')).toEqual({fontWeight: '700', fontSize: await remToPx(page, 1.875)});
+            // The band fades into the canvas and has no border or shadow of its
+            // own, so it reads as the top of the page rather than as a card.
+            expect(await computedStyle(hero, 'borderBottomWidth', 'boxShadow')).toEqual({borderBottomWidth: '0px', boxShadow: 'none'});
+            const pill = hero.locator('.page-hero__pill').first();
+            const pillStyle = await computedStyle(pill, 'borderRadius', 'fontSize');
+            expect(pillStyle.fontSize).toBe(await remToPx(page, 0.6875));
+            expect(parseFloat(pillStyle.borderRadius)).toBeGreaterThanOrEqual((await pill.boundingBox())!.height / 2);
+        }
+    });
+}

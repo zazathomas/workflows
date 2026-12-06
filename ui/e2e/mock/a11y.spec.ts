@@ -37,6 +37,22 @@ const failed: MockWorkflow = {
     }
 } as MockWorkflow;
 
+// One row for each of the restyled lists, so their divided rows, badges and
+// eyebrows are scanned and not only the empty state.
+const clusterTemplate = {
+    apiVersion: 'argoproj.io/v1alpha1',
+    kind: 'ClusterWorkflowTemplate',
+    metadata: {name: 'shared-job', creationTimestamp: '2025-01-01T00:00:00Z', labels: {team: 'platform'}, annotations: {'workflows.argoproj.io/description': 'Shared test job'}},
+    spec: {entrypoint: 'main', templates: [{name: 'main', container: {image: 'alpine'}}]}
+};
+
+const sensor = {
+    apiVersion: 'argoproj.io/v1alpha1',
+    kind: 'Sensor',
+    metadata: {name: 'webhook', namespace: 'argo', creationTimestamp: '2025-01-01T00:00:00Z'},
+    spec: {eventBusName: 'default'}
+};
+
 async function mockApi(page: Page) {
     await page.route('**/api/**', async route => {
         const url = new URL(route.request().url());
@@ -58,6 +74,8 @@ async function mockApi(page: Page) {
         // Cluster-wide (no managed namespace) lists land on /workflows; a
         // namespaced server uses /workflows/{namespace}.
         else if (path === '/api/v1/workflows' || /\/workflows\/[^/]+$/.test(path)) json = workflowListResponse([succeeded, failed], url.searchParams);
+        else if (path.endsWith('/cluster-workflow-templates')) json = {metadata: {resourceVersion: '1'}, items: [clusterTemplate]};
+        else if (/\/sensors\/[^/]+$/.test(path)) json = {metadata: {resourceVersion: '1'}, items: [sensor]};
         return route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify(json)});
     });
 }
@@ -129,3 +147,39 @@ test('sign-in page has no serious accessibility violations', async ({page}) => {
 
     expect(await violations(page)).toEqual([]);
 });
+
+// Pages that now open with a PageHero over flat lists and panels. Every
+// contrast pair differs between the palettes, so each page is scanned in both.
+const UPGRADED_PAGES = [
+    ['/dashboard/argo', 'Overview', (page: Page) => page.locator('.dashboard__panel')],
+    ['/cluster-workflow-templates', 'Cluster Workflow Templates', (page: Page) => page.getByRole('link', {name: /shared-job/})],
+    ['/reports/argo', 'Reports', (page: Page) => page.getByRole('img', {name: /Workflow duration chart/})],
+    ['/sensors/argo', 'Sensors', (page: Page) => page.getByRole('link', {name: /webhook/})],
+    ['/help', 'Help', (page: Page) => page.getByRole('heading', {level: 1})],
+    ['/userinfo', 'User Info', (page: Page) => page.getByRole('heading', {level: 1})],
+    ['/cron-workflows/argo', 'Schedules', (page: Page) => page.getByText('No schedules', {exact: false}).first()],
+    ['/workflow-templates/argo', 'Jobs', (page: Page) => page.getByRole('heading', {level: 1})],
+    ['/event-flow/argo', 'Event Flow', (page: Page) => page.getByRole('heading', {level: 1})],
+    ['/event-sources/argo', 'Event Sources', (page: Page) => page.getByRole('heading', {level: 1})],
+    ['/workflow-event-bindings/argo', 'Workflow Event Bindings', (page: Page) => page.getByRole('heading', {level: 1})],
+    ['/runners/argo', 'Runner Fleet', (page: Page) => page.getByRole('heading', {level: 1})],
+    ['/plugins', 'Plugins', (page: Page) => page.getByRole('heading', {level: 1})]
+] as const;
+
+for (const theme of ['light', 'dark'] as const) {
+    for (const [route, title, contentOf] of UPGRADED_PAGES) {
+        test(`${route} names the page with a PageHero heading and has no serious accessibility violations in the ${theme} theme`, async ({page}) => {
+            await mockApi(page);
+            await page.addInitScript(value => localStorage.setItem('argo-ui-theme', value), theme);
+            await page.goto(route);
+            await expect(contentOf(page).first()).toBeVisible();
+            // The page title is the hero's, and it is on screen: not a hidden
+            // heading with the name shown somewhere else.
+            const heading = page.getByRole('heading', {level: 1, name: title});
+            await expect(heading).toHaveClass(/page-hero__title/);
+            await expect(heading).toBeInViewport();
+
+            expect(await violations(page)).toEqual([]);
+        });
+    }
+}

@@ -35,8 +35,10 @@ type fakeDocker struct {
 	volumeSizes   map[string]int64
 	quotaEnforced bool
 	// logs, when set, is the framed Docker log stream the fake daemon
-	// returns.
-	logs []byte
+	// returns. logReadSize, when set, makes the stream hand out at most that
+	// many bytes per Read, so records (and secrets) are split across reads.
+	logs        []byte
+	logReadSize int
 	// exitCode is the exit code of the container; files maps container path
 	// to content. blockUntilCancel makes WaitContainer simulate a container
 	// that runs until its context is cancelled.
@@ -117,12 +119,16 @@ func (f *fakeDocker) RemoveContainer(ctx context.Context, id string, force bool)
 // ends (EOF) when the container has produced its output.
 func (f *fakeDocker) ContainerLogs(ctx context.Context, id string) (io.ReadCloser, error) {
 	f.mu.Lock()
-	logs := f.logs
+	logs, size := f.logs, f.logReadSize
 	f.mu.Unlock()
+	var stream io.Reader = strings.NewReader("hello from the job\n")
 	if len(logs) > 0 {
-		return io.NopCloser(bytes.NewReader(logs)), nil
+		stream = bytes.NewReader(logs)
 	}
-	return io.NopCloser(strings.NewReader("hello from the job\n")), nil
+	if size > 0 {
+		stream = &chunkedReader{r: stream, size: size}
+	}
+	return io.NopCloser(stream), nil
 }
 
 func (f *fakeDocker) CopyFileToContainer(ctx context.Context, id, filePath string, content io.Reader, size int64) error {
@@ -651,6 +657,151 @@ func TestExecutorRedactsSecretValuesFromLogs(t *testing.T) {
 	assert.NotContains(t, string(logged), "s3cr3t-value", "the secret value must not reach the server")
 	assert.Contains(t, string(logged), redacted)
 	assert.Contains(t, string(logged), "token=")
+}
+
+// chunkedReader hands out its bytes in reads of at most size bytes, the way
+// a Docker stream splits log records across Read calls.
+type chunkedReader struct {
+	r    io.Reader
+	size int
+}
+
+func (c *chunkedReader) Read(p []byte) (int, error) {
+	if len(p) > c.size {
+		p = p[:c.size]
+	}
+	return c.r.Read(p)
+}
+
+// uploadedLog concatenates the recorded log chunks, checking that their
+// offsets are contiguous from zero: the server rejects gaps, so held-back
+// bytes must be counted only once they are uploaded.
+func uploadedLog(t *testing.T, chunks []api.LogChunkRequest) string {
+	t.Helper()
+	var out []byte
+	for i, chunk := range chunks {
+		require.Equal(t, int64(len(out)), chunk.Offset, "offset of chunk %d", i)
+		out = append(out, chunk.Data...)
+	}
+	return string(out)
+}
+
+// A secret whose bytes fall across two Docker records (two writes by the job)
+// is redacted whole: redacting each decoded chunk on its own would upload
+// both halves. The reads split the records as well, so the demuxer and the
+// redaction holdback are both exercised.
+func TestExecutorRedactsSecretSplitAcrossReads(t *testing.T) {
+	const secret = "s3cr3t-value-split"
+	docker := newFakeDocker()
+	docker.files["/work/message.txt"] = "hello\n"
+	docker.logs = append(dockerFrame(1, "token=s3c"), dockerFrame(2, "r3t-value-split done\n")...)
+	docker.logReadSize = 10
+	transfers := newFakeTransfers()
+
+	p := testPolicy()
+	p.Credentials = []string{"registry"}
+	job := testJob()
+	job.Credentials = []string{"registry"}
+	job.Task.Env = append(job.Task.Env, api.EnvVar{Name: "TOKEN", Value: secret, Secret: true, Credential: "registry"})
+
+	result := NewExecutor(docker, p).WithTransfers(transfers).Execute(t.Context(), job)
+	require.Equal(t, api.PhaseSucceeded, result.Phase, result.Message)
+
+	require.GreaterOrEqual(t, len(transfers.logs), 2, "the held-back tail is uploaded separately")
+	for i, chunk := range transfers.logs {
+		assert.NotContains(t, string(chunk.Data), "s3c", "not even the first half of the secret may be uploaded (chunk %d)", i)
+	}
+	assert.Equal(t, "token="+redacted+" done\n", uploadedLog(t, transfers.logs))
+}
+
+// Output that follows the redacted secrets is held back like any other tail
+// and must still reach the server when the stream ends, byte for byte. This
+// stream is plain text (a TTY container), so nothing is demuxed.
+func TestExecutorFlushesHeldBackLogOnEOF(t *testing.T) {
+	const log = "first line\nsecond line\n"
+	docker := newFakeDocker()
+	docker.files["/work/message.txt"] = "hello\n"
+	docker.logs = []byte(log)
+	transfers := newFakeTransfers()
+
+	p := testPolicy()
+	p.Credentials = []string{"registry"}
+	job := testJob()
+	job.Credentials = []string{"registry"}
+	job.Task.Env = append(job.Task.Env, api.EnvVar{Name: "TOKEN", Value: "a-long-secret-value", Secret: true, Credential: "registry"})
+
+	result := NewExecutor(docker, p).WithTransfers(transfers).Execute(t.Context(), job)
+	require.Equal(t, api.PhaseSucceeded, result.Phase, result.Message)
+
+	require.Greater(t, len(transfers.logs), 1, "the stream is longer than the holdback window")
+	assert.Equal(t, log, uploadedLog(t, transfers.logs))
+}
+
+// A Secret value too short to redact does not turn unrelated log text into
+// [REDACTED]. The executor warns at job start, naming the variable and never
+// the value.
+func TestExecutorSkipsShortSecretsWithWarning(t *testing.T) {
+	docker := newFakeDocker()
+	docker.files["/work/message.txt"] = "hello\n"
+	docker.logs = dockerFrame(1, "xy marks the spot\n")
+	transfers := newFakeTransfers()
+	hook := logging.NewTestHook()
+
+	p := testPolicy()
+	p.Credentials = []string{"registry"}
+	job := testJob()
+	job.Credentials = []string{"registry"}
+	job.Task.Env = append(job.Task.Env, api.EnvVar{Name: "PIN", Value: "xy", Secret: true, Credential: "registry"})
+
+	executor := NewExecutor(docker, p).WithTransfers(transfers).WithLogger(logging.NewTestLogger(logging.Warn, logging.Text, hook))
+	result := executor.Execute(t.Context(), job)
+	require.Equal(t, api.PhaseSucceeded, result.Phase, result.Message)
+
+	assert.Equal(t, "xy marks the spot\n", uploadedLog(t, transfers.logs), "a short secret is left in the stream")
+
+	var warned bool
+	for _, entry := range hook.AllEntries() {
+		if entry.Level != logging.Warn || entry.Fields["env"] != "PIN" {
+			continue
+		}
+		warned = true
+		assert.NotContains(t, entry.Msg, "xy", "the warning must not reveal the value")
+		assert.Contains(t, entry.Msg, "redacted")
+	}
+	assert.True(t, warned, "the operator must be told which variable cannot be redacted")
+}
+
+// The redaction holdback keeps a secret out of the upload whatever the read
+// boundaries: one byte per read is the worst case.
+func TestLogRedactorAcrossReadBoundaries(t *testing.T) {
+	const log = "open secret-token close secret-token end"
+	const want = "open [REDACTED] close [REDACTED] end"
+	for _, size := range []int{1, 2, 3, 5, 8, 11, 12, 13, 64} {
+		var got []byte
+		r := newLogRedactor([]string{"super-secret-token-longer", "secret-token"})
+		for i := 0; i < len(log); i += size {
+			got = append(got, r.Feed([]byte(log[i:min(i+size, len(log))]))...)
+		}
+		got = append(got, r.Flush()...)
+		assert.Equal(t, want, string(got), "reads of %d bytes", size)
+	}
+}
+
+// The holdback window is one byte shorter than the longest secret, so a
+// secret that begins at the very end of a read is never split: "open secret"
+// could still become the secret, so nothing is uploaded until more bytes
+// arrive. Without secrets nothing is held back.
+func TestLogRedactorHoldsBackTail(t *testing.T) {
+	r := newLogRedactor([]string{"secret-token"})
+	assert.Empty(t, string(r.Feed([]byte("open sec"))))
+	assert.Empty(t, string(r.Feed([]byte("ret"))))
+	assert.Equal(t, "open ", string(r.Feed([]byte("-token "))))
+	assert.Equal(t, redacted+" ", string(r.Flush()))
+	assert.Empty(t, r.Flush(), "the tail is released once")
+
+	r = newLogRedactor(nil)
+	assert.Equal(t, "plain", string(r.Feed([]byte("plain"))))
+	assert.Empty(t, r.Flush())
 }
 
 func TestExecutorStreamsArtifacts(t *testing.T) {

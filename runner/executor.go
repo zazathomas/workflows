@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -235,7 +236,9 @@ func (e *Executor) Execute(ctx context.Context, job *api.JobSpec) api.Result {
 	// Stream the container log to argo-server while the job runs (live logs
 	// in the UI); the pump finishes when the container exits and the stream
 	// ends, and is drained before the result is returned.
-	logDone := e.streamLogs(ctx, job, containerID, secretValues(job))
+	secrets, tooShort := secretValues(job)
+	e.warnUnredactable(ctx, job, tooShort)
+	logDone := e.streamLogs(ctx, job, containerID, secrets)
 
 	exitCode, err := e.docker.WaitContainer(ctx, containerID)
 	if err != nil {
@@ -273,9 +276,10 @@ func (e *Executor) Execute(ctx context.Context, job *api.JobSpec) api.Result {
 // streamLogs pumps the container log to argo-server in ordered chunks. It is
 // best effort: log upload failures never fail the job (the runner reports
 // what it has and the server assembles the artifact from what arrived).
-// Credential values (the Secret env vars the broker resolved) and the
-// identity token are redacted from the stream before it leaves the host. The
-// returned channel closes when the pump has fully drained the stream.
+// Secret values (the Secret env vars the broker resolved and the identity
+// token) are redacted from the stream before it leaves the host, across read
+// boundaries (see logRedactor). The returned channel closes when the pump has
+// fully drained the stream.
 func (e *Executor) streamLogs(ctx context.Context, job *api.JobSpec, containerID string, secrets []string) chan struct{} {
 	done := make(chan struct{})
 	if e.transfers == nil {
@@ -301,6 +305,7 @@ func (e *Executor) streamLogs(ctx context.Context, job *api.JobSpec, containerID
 		// align with our reads: the demuxer keeps a partial frame for the
 		// next read instead of dropping it.
 		demuxer := &logDemuxer{}
+		redactor := newLogRedactor(secrets)
 		for {
 			n, readErr := stream.Read(buf)
 			if n > 0 {
@@ -308,9 +313,10 @@ func (e *Executor) streamLogs(ctx context.Context, job *api.JobSpec, containerID
 				if err != nil {
 					return
 				}
-				if len(secrets) > 0 {
-					data = redactSecrets(data, secrets)
-				}
+				// Only the part of the decoded chunk that cannot begin a
+				// secret cut short by this read is uploaded; the rest is
+				// redacted with the next read.
+				data = redactor.Feed(data)
 				if len(data) > 0 {
 					if err := e.sendLogChunk(ctx, job, offset, data); err != nil {
 						// Best effort: stop streaming on permanent failure.
@@ -320,6 +326,11 @@ func (e *Executor) streamLogs(ctx context.Context, job *api.JobSpec, containerID
 				}
 			}
 			if readErr != nil {
+				// The stream ended, so nothing can complete a secret begun
+				// in the held-back tail: release it.
+				if tail := redactor.Flush(); len(tail) > 0 {
+					_ = e.sendLogChunk(ctx, job, offset, tail)
+				}
 				return
 			}
 			if ctx.Err() != nil {
@@ -352,15 +363,25 @@ func (e *Executor) sendLogChunk(ctx context.Context, job *api.JobSpec, offset in
 // redacted is what a secret value is replaced with in the job log.
 const redacted = "[REDACTED]"
 
+// minSecretBytes is the shortest Secret value that is redacted from the job
+// log. A shorter one (a one- or two-character password) would turn unrelated
+// log text into [REDACTED], so it is left in the stream and reported at job
+// start instead.
+const minSecretBytes = 4
+
 // secretValues returns the values the job container received from Secret env
 // vars (credential entries the broker resolved) and the per-job identity
-// token, which must not reach the server logs. A job can still leak a value
-// indirectly (split across a chunk boundary, or transformed), so this is best
-// effort.
-func secretValues(job *api.JobSpec) []string {
-	var values []string
+// token, which must not reach the server logs. A value shorter than
+// minSecretBytes is left out and its variable named in tooShort instead: it
+// cannot be redacted without corrupting the log. A job can still leak a value
+// indirectly (transformed, or printed in pieces), so this is best effort.
+func secretValues(job *api.JobSpec) (values, tooShort []string) {
 	for _, env := range job.Task.Env {
 		if !env.Secret || env.Value == "" {
+			continue
+		}
+		if len(env.Value) < minSecretBytes {
+			tooShort = append(tooShort, env.Name)
 			continue
 		}
 		values = append(values, env.Value)
@@ -377,9 +398,77 @@ func secretValues(job *api.JobSpec) []string {
 		}
 	}
 	if job.IdentityToken != "" {
-		values = append(values, job.IdentityToken)
+		if len(job.IdentityToken) < minSecretBytes {
+			tooShort = append(tooShort, api.IdentityTokenEnv)
+		} else {
+			values = append(values, job.IdentityToken)
+		}
 	}
-	return values
+	return values, tooShort
+}
+
+// warnUnredactable logs, at job start, each Secret env var whose value is too
+// short to be redacted from the job log. It names the variable, never the
+// value.
+func (e *Executor) warnUnredactable(ctx context.Context, job *api.JobSpec, tooShort []string) {
+	if e.log == nil {
+		return
+	}
+	for _, name := range tooShort {
+		e.log.WithField("job", job.ID).WithField("env", name).Warn(ctx,
+			"the Secret env var's value is shorter than 4 bytes: it will not be redacted from the job log")
+	}
+}
+
+// logRedactor strips secret values from a log stream as it is read. Docker
+// delivers the log in records that do not line up with secret values, so a
+// secret can begin in one decoded chunk and end in the next: redacting each
+// chunk on its own would upload both halves. After redacting a chunk, the
+// trailing maxLen-1 bytes (maxLen being the longest secret) are therefore
+// held back and prepended to the next chunk instead of being uploaded. Every
+// occurrence that could continue into the next read starts within that
+// window, so what is uploaded is always safe. Flush releases what is left
+// when the stream ends.
+type logRedactor struct {
+	secrets  []string
+	maxLen   int
+	holdback []byte
+}
+
+func newLogRedactor(secrets []string) *logRedactor {
+	r := &logRedactor{secrets: secrets}
+	for _, secret := range secrets {
+		r.maxLen = max(r.maxLen, len(secret))
+	}
+	return r
+}
+
+// Feed redacts the held-back tail plus data and returns the bytes to upload.
+func (r *logRedactor) Feed(data []byte) []byte {
+	if len(r.secrets) == 0 {
+		return data
+	}
+	buf := data
+	if len(r.holdback) > 0 {
+		buf = slices.Concat(r.holdback, data)
+	}
+	r.holdback = r.holdback[:0]
+	buf = redactSecrets(buf, r.secrets)
+	hold := min(len(buf), r.maxLen-1)
+	if hold <= 0 {
+		return buf
+	}
+	// Copy the tail: buf may alias the caller's read buffer, which is
+	// reused by the next read.
+	r.holdback = append(r.holdback, buf[len(buf)-hold:]...)
+	return buf[:len(buf)-hold]
+}
+
+// Flush returns the held-back tail, redacted, for the end of the stream.
+func (r *logRedactor) Flush() []byte {
+	tail := redactSecrets(r.holdback, r.secrets)
+	r.holdback = r.holdback[:0]
+	return tail
 }
 
 // redactSecrets replaces every occurrence of a secret value with [REDACTED].

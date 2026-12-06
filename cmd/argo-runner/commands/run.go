@@ -251,9 +251,9 @@ func newRunCommand() *cobra.Command {
 }
 
 // newRotateCommand creates `argo-runner rotate`: replace this runner's signing
-// key with a fresh one. The request is signed with the old key, the server
-// drops the old key immediately, and the new key is written to the credentials
-// directory.
+// key with a fresh one. The request is signed with the old key and proves
+// possession of the new one, the server drops the old key immediately, and the
+// new key is written to the credentials directory.
 func newRotateCommand() *cobra.Command {
 	var (
 		credsDir    string
@@ -272,7 +272,7 @@ func newRotateCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			publicKey, privateKey, err := newKey()
+			_, privateKey, err := newKey()
 			if err != nil {
 				return err
 			}
@@ -284,7 +284,7 @@ func newRotateCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := client.Rotate(cmd.Context(), publicKey); err != nil {
+			if err := client.Rotate(cmd.Context(), privateKey); err != nil {
 				return fmt.Errorf("rotation failed (the old key is still valid): %w", err)
 			}
 			creds.PrivateKey = privateKey

@@ -260,6 +260,84 @@ func TestJobSpecSignature(t *testing.T) {
 	assert.False(t, VerifyJobSpecSignature(&tampered, signature, []ed25519.PublicKey{publicKey}))
 }
 
+func TestRotateProofCanonical(t *testing.T) {
+	key := make([]byte, ed25519.PublicKeySize)
+	for i := range key {
+		key[i] = byte(i)
+	}
+	c := RotateProofCanonical("runner-1", key, "2026-01-02T03:04:05Z")
+	assert.Equal(t, "argo-runner-rotate-v1\nrunner-1\n"+
+		"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\n2026-01-02T03:04:05Z", c)
+	// Binding: every component changes the canonical string.
+	assert.NotEqual(t, c, RotateProofCanonical("runner-2", key, "2026-01-02T03:04:05Z"))
+	assert.NotEqual(t, c, RotateProofCanonical("runner-1", key[1:], "2026-01-02T03:04:05Z"))
+	assert.NotEqual(t, c, RotateProofCanonical("runner-1", key, "2026-01-02T03:04:06Z"))
+}
+
+func TestRotateProof(t *testing.T) {
+	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	newPub, newKey, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	otherPub, otherKey, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+
+	proof, err := BuildRotateProof(newKey, "runner-1", newPub, ts)
+	require.NoError(t, err)
+	assert.NotEmpty(t, proof)
+
+	// A valid proof verifies for the runner, key and timestamp it was made for.
+	require.NoError(t, VerifyRotateProof("runner-1", newPub, ts, proof))
+
+	// It does not verify for any other runner, key or timestamp.
+	assert.Error(t, VerifyRotateProof("runner-2", newPub, ts, proof), "another runner")
+	assert.Error(t, VerifyRotateProof("runner-1", otherPub, ts, proof), "another key")
+	assert.Error(t, VerifyRotateProof("runner-1", newPub, ts.Add(time.Second), proof), "another timestamp")
+
+	// A proof by a key other than the one being registered does not verify...
+	otherProof, err := BuildRotateProof(otherKey, "runner-1", otherPub, ts)
+	require.NoError(t, err)
+	assert.Error(t, VerifyRotateProof("runner-1", newPub, ts, otherProof))
+	// ...and a mismatched pair cannot be signed in the first place.
+	_, err = BuildRotateProof(otherKey, "runner-1", newPub, ts)
+	require.Error(t, err)
+	_, err = BuildRotateProof(ed25519.PrivateKey("short"), "runner-1", newPub, ts)
+	require.Error(t, err)
+
+	// A request proof is not a rotation proof (domain separation).
+	requestProof, err := BuildProof(newKey, "POST", "/rotate", "", nil, ts, "nonce")
+	require.NoError(t, err)
+	assert.Error(t, VerifyRotateProof("runner-1", newPub, ts, requestProof))
+
+	// Empty proofs and wrong-size keys never verify.
+	assert.Error(t, VerifyRotateProof("runner-1", newPub, ts, ""))
+	assert.Error(t, VerifyRotateProof("runner-1", newPub[:31], ts, proof))
+}
+
+func TestNewRotateRequest(t *testing.T) {
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+
+	req, err := NewRotateRequest(privateKey, "runner-1", now)
+	require.NoError(t, err)
+	assert.Equal(t, EncodePublicKey(publicKey), req.PublicKey)
+	assert.Equal(t, "2026-01-02T03:04:05Z", req.Timestamp)
+
+	// Everything the broker needs to verify the rotation is on the wire.
+	raw, err := json.Marshal(req)
+	require.NoError(t, err)
+	var back RotateRequest
+	require.NoError(t, json.Unmarshal(raw, &back))
+	key, err := DecodePublicKey(back.PublicKey)
+	require.NoError(t, err)
+	ts, err := ParseProofTimestamp(back.Timestamp)
+	require.NoError(t, err)
+	require.NoError(t, VerifyRotateProof("runner-1", key, ts, back.Proof))
+
+	_, err = NewRotateRequest(ed25519.PrivateKey("short"), "runner-1", now)
+	require.Error(t, err)
+}
+
 func TestRunnerTemplateCredentials(t *testing.T) {
 	maxLength := strings.Repeat("a", MaxRunnerLabelLength)
 	atLimit := make([]string, MaxCredentialsPerJob)

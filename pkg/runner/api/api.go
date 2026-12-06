@@ -1,6 +1,13 @@
 package api
 
-import "time"
+import (
+	"crypto/ed25519"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+)
 
 // Package api contains the wire types shared by the argo-server runner
 // extension (server side) and the argo-runner binary (runner side). Everything
@@ -163,11 +170,84 @@ type EnrolResponse struct {
 	HeartbeatInterval string `json:"heartbeatInterval"`
 }
 
-// RotateRequest is the body of POST /rotate.
+// RotateRequest is the body of POST /rotate. Like every request it is
+// signed with the runner's current key, which only shows that whoever holds
+// the current key asked for the change. Timestamp and Proof add proof that
+// the runner holds the private key it is about to be registered with.
 type RotateRequest struct {
 	// PublicKey is the runner's new Ed25519 public key, base64 (std) encoded.
-	// The request itself must be signed with the OLD key.
 	PublicKey string `json:"publicKey"`
+	// Timestamp is when Proof was created, in the canonical RFC3339 form of
+	// NewProofTimestamp.
+	Timestamp string `json:"timestamp"`
+	// Proof is a compact JWS (EdDSA) by the NEW private key over the message
+	// built by RotateProofCanonical. The broker verifies it against PublicKey
+	// before storing the key, so a runner can neither register a key it cannot
+	// use (locking itself out) nor one that belongs to someone else.
+	Proof string `json:"proof"`
+}
+
+// NewRotateRequest builds a rotation request for a runner: the new public key
+// with a proof that the caller holds the matching private key.
+func NewRotateRequest(newKey ed25519.PrivateKey, runnerID string, now time.Time) (*RotateRequest, error) {
+	if len(newKey) != ed25519.PrivateKeySize {
+		return nil, fmt.Errorf("rotation key must be %d bytes, got %d", ed25519.PrivateKeySize, len(newKey))
+	}
+	publicKey := newKey.Public().(ed25519.PublicKey)
+	proof, err := BuildRotateProof(newKey, runnerID, publicKey, now)
+	if err != nil {
+		return nil, err
+	}
+	return &RotateRequest{
+		PublicKey: EncodePublicKey(publicKey),
+		Timestamp: NewProofTimestamp(now),
+		Proof:     proof,
+	}, nil
+}
+
+// RotateProofVersion prefixes the canonical string a rotation proof covers.
+// Like ProofVersion and SpecSignatureVersion, it keeps the signatures a
+// runner produces from being confused with, or cross-used as, each other.
+const RotateProofVersion = "argo-runner-rotate-v1"
+
+// RotateProofCanonical builds the string a rotation proof signs and is
+// verified against: the runner ID, the new public key (hex) and the canonical
+// timestamp, one per line.
+func RotateProofCanonical(runnerID string, newPublicKey ed25519.PublicKey, timestamp string) string {
+	return strings.Join([]string{RotateProofVersion, runnerID, hex.EncodeToString(newPublicKey), timestamp}, "\n")
+}
+
+// BuildRotateProof creates the proof of possession for a key rotation: a
+// compact JWS (EdDSA) by the NEW private key over runnerID, the new public key
+// and the canonical form of ts. The key pair must match: a proof by any key
+// other than the one being registered is rejected before it is sent.
+func BuildRotateProof(newKey ed25519.PrivateKey, runnerID string, newPublicKey ed25519.PublicKey, ts time.Time) (string, error) {
+	if len(newKey) != ed25519.PrivateKeySize {
+		return "", fmt.Errorf("rotation key must be %d bytes, got %d", ed25519.PrivateKeySize, len(newKey))
+	}
+	if !newKey.Public().(ed25519.PublicKey).Equal(newPublicKey) {
+		return "", errors.New("the rotation public key does not match the signing key")
+	}
+	return SignProof(newKey, RotateProofCanonical(runnerID, newPublicKey, NewProofTimestamp(ts)))
+}
+
+// VerifyRotateProof checks a rotation proof against the runner it was made
+// for, the key it must prove possession of, and the timestamp it was created
+// at (the request's Timestamp, parsed with ParseProofTimestamp). The caller
+// must also reject a timestamp outside ProofTimestampWindow of the current
+// time, so an old rotation request cannot be replayed.
+func VerifyRotateProof(runnerID string, newPublicKey ed25519.PublicKey, ts time.Time, proof string) error {
+	if len(newPublicKey) != ed25519.PublicKeySize {
+		return fmt.Errorf("new public key must be %d bytes, got %d", ed25519.PublicKeySize, len(newPublicKey))
+	}
+	payload, err := VerifyProofJWS(proof, newPublicKey)
+	if err != nil {
+		return fmt.Errorf("verifying rotation proof: %w", err)
+	}
+	if string(payload) != RotateProofCanonical(runnerID, newPublicKey, NewProofTimestamp(ts)) {
+		return errors.New("the rotation proof does not cover this runner, key and timestamp")
+	}
+	return nil
 }
 
 // ClaimResponse is the response of POST /claim. Job is nil when no job was

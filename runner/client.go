@@ -103,9 +103,14 @@ func (c *Client) Result(ctx context.Context, jobID, token string, result api.Res
 	return c.post(ctx, "/result", req, nil)
 }
 
-// Rotate replaces the signing key.
-func (c *Client) Rotate(ctx context.Context, newPublicKey ed25519.PublicKey) error {
-	req := api.RotateRequest{PublicKey: api.EncodePublicKey(newPublicKey)}
+// Rotate replaces the signing key. The request is signed with the current key,
+// like every request, and proves possession of the new private key
+// (api.BuildRotateProof) so the broker can drop the old key.
+func (c *Client) Rotate(ctx context.Context, newKey ed25519.PrivateKey) error {
+	req, err := api.NewRotateRequest(newKey, c.runnerID, c.now())
+	if err != nil {
+		return err
+	}
 	return c.post(ctx, "/rotate", req, nil)
 }
 

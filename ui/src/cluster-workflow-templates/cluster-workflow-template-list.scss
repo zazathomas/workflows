@@ -1,30 +1,16 @@
-@import 'node_modules/argo-ui/src/styles/config';
-
-.argo-table-list {
-  margin: 1em;
-  &__row:hover {
-    border-color: var(--border-strong);
-  }
-}
+// This page has no filter bar, so the content container gives the list the
+// same gutters as `.filter-bar__results` on the Jobs and Schedules pages. The
+// list itself is one flat bordered surface with divided rows; the token
+// layer's `.argo-table-list` rules carry that, so nothing is added here.
 
 .cluster-workflow-templates-list {
-  padding: 1em;
+    padding: var(--space-3) var(--space-4) var(--space-4);
 
-  &__row-container {
-    a {
-      color: $argo-color-gray-6;
+    &__row-container a {
+        color: var(--text-primary);
     }
 
-    a:hover {
-      color: $argo-color-teal-5;
+    &__row-container a:hover {
+        color: var(--accent);
     }
-  }
-
-  .row {
-    min-width: 0;
-  }
-}
-
-.row.pt-60 {
-  padding-top: 60px;
 }

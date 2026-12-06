@@ -9,6 +9,7 @@ import {ErrorNotice} from '../shared/components/error-notice';
 import {ExampleManifests} from '../shared/components/example-manifests';
 import {InfoIcon} from '../shared/components/fa-icons';
 import {Loading} from '../shared/components/loading';
+import {PageHero} from '../shared/components/page-hero';
 import {Timestamp, TimestampSwitch} from '../shared/components/timestamp';
 import {ZeroState} from '../shared/components/zero-state';
 import {Context} from '../shared/context';
@@ -79,24 +80,28 @@ export function ClusterWorkflowTemplateList({history, location}: RouteComponentP
         }
         return (
             <>
-                <div className='argo-table-list'>
-                    <div className='row argo-table-list__head'>
-                        <div className='columns small-1' />
-                        <div className='columns small-5'>NAME</div>
-                        <div className='columns small-3'>
+                <div className='argo-table-list' role='table' aria-label='Cluster workflow templates'>
+                    <div className='row argo-table-list__head' role='row'>
+                        <div className='columns small-1' role='columnheader' aria-label='Template type' />
+                        <div className='columns small-5' role='columnheader'>
+                            NAME
+                        </div>
+                        <div className='columns small-3' role='columnheader'>
                             CREATED <TimestampSwitch storedDisplayISOFormat={storedDisplayISOFormat} setStoredDisplayISOFormat={setStoredDisplayISOFormat} />
                         </div>
                     </div>
                     {templates.map(t => (
-                        <div className='cluster-workflow-templates-list__row-container' key={`${t.metadata.namespace}/${t.metadata.name}`}>
-                            <div className='row argo-table-list__row'>
-                                <div className='columns small-1'>
-                                    <i className='fa fa-clone' />
+                        <div className='cluster-workflow-templates-list__row-container' role='rowgroup' key={t.metadata.name}>
+                            <div className='row argo-table-list__row' role='row'>
+                                <div className='columns small-1' role='cell'>
+                                    <i className='fa fa-clone' aria-hidden='true' />
                                 </div>
-                                <Link to={{pathname: uiUrl(`cluster-workflow-templates/${t.metadata.name}`)}} className='columns small-5'>
-                                    <ClusterWorkflowTemplateMarkdown workflow={t} key={`{t.metadata.namespace}/${t.metadata.name}`} />
-                                </Link>
-                                <div className='columns small-3'>
+                                <div className='columns small-5' role='rowheader'>
+                                    <Link to={{pathname: uiUrl(`cluster-workflow-templates/${t.metadata.name}`)}}>
+                                        <ClusterWorkflowTemplateMarkdown workflow={t} />
+                                    </Link>
+                                </div>
+                                <div className='columns small-3' role='cell'>
                                     <Timestamp date={t.metadata.creationTimestamp} displayISOFormat={storedDisplayISOFormat} />
                                 </div>
                             </div>
@@ -125,7 +130,12 @@ export function ClusterWorkflowTemplateList({history, location}: RouteComponentP
                     ]
                 }
             }}>
-            {renderTemplates()}
+            <PageHero
+                title='Cluster Workflow Templates'
+                subtitle='Cluster-scoped templates that any namespace can run as a job, subject to permissions.'
+                pills={templates ? [{label: `${templates.length} ${templates.length === 1 ? 'template' : 'templates'}`}] : undefined}
+            />
+            <div className='cluster-workflow-templates-list'>{renderTemplates()}</div>
             <SlidingPanel isShown={sidePanel !== null} onClose={() => setSidePanel(null)}>
                 <ClusterWorkflowTemplateCreator onCreate={wf => navigation.goto(uiUrl(`cluster-workflow-templates/${wf.metadata.name}`))} />
             </SlidingPanel>

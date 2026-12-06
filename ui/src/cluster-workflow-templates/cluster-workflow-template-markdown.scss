@@ -1,15 +1,18 @@
-@import 'node_modules/argo-ui/src/styles/config';
+// Title and description of a cluster workflow template share one truncated
+// cell in the list: each on its own line, clipped with an ellipsis rather than
+// wrapped. Scoped to the list row so the rule does not reach `.wf-rows-name`
+// cells elsewhere in the console.
 
-.wf-rows-name {
-  line-height: 2.5em;
-  white-space: pre-line;
-  text-wrap: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  padding: 0.25em 0;
-
-  & > * {
+.cluster-workflow-templates-list__row-container .wf-rows-name {
+    line-height: 2.5em;
+    white-space: pre-line;
+    text-wrap: nowrap;
     overflow: hidden;
+    padding: 0.25em 0;
     text-overflow: ellipsis;
-  }
+
+    & > * {
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
 }

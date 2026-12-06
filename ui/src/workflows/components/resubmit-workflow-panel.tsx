@@ -7,6 +7,7 @@ import {getValueFromParameter, ParametersInput} from '../../shared/components/pa
 import {Context} from '../../shared/context';
 import {Parameter, ResubmitOpts, Workflow} from '../../shared/models';
 import {services} from '../../shared/services';
+import {showReplaceWarning} from './submit-workflow-panel';
 
 interface Props {
     workflow: Workflow;
@@ -14,7 +15,7 @@ interface Props {
 }
 
 export function ResubmitWorkflowPanel(props: Props) {
-    const {navigation} = useContext(Context);
+    const {navigation, notifications} = useContext(Context);
     const [overrideParameters, setOverrideParameters] = useState(false);
     const [workflowParameters, setWorkflowParameters] = useState<Parameter[]>(structuredClone(props.workflow.spec.arguments.parameters || []));
     const [memoized, setMemoized] = useState(false);
@@ -35,6 +36,7 @@ export function ResubmitWorkflowPanel(props: Props) {
             const submitted = props.isArchived
                 ? await services.workflows.resubmitArchived(props.workflow.metadata.uid, props.workflow.metadata.namespace, opts)
                 : await services.workflows.resubmit(props.workflow.metadata.name, props.workflow.metadata.namespace, opts);
+            showReplaceWarning(notifications, submitted);
             navigation.goto(uiUrl(`workflows/${submitted.metadata.namespace}/${submitted.metadata.name}`));
         } catch (err) {
             setError(err);

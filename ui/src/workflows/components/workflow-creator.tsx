@@ -1,18 +1,19 @@
 import {History} from 'history';
 import * as React from 'react';
-import {useEffect, useRef, useState} from 'react';
+import {useContext, useEffect, useRef, useState} from 'react';
 
 import {Button} from '../../shared/components/button';
 import {ErrorNotice} from '../../shared/components/error-notice';
 import {ExampleManifests} from '../../shared/components/example-manifests';
 import {SearchableSelect} from '../../shared/components/searchable-select';
 import {UploadButton} from '../../shared/components/upload-button';
+import {Context} from '../../shared/context';
 import {exampleWorkflow} from '../../shared/examples';
 import {ClusterWorkflowTemplate, Workflow, WorkflowTemplate} from '../../shared/models';
 import * as nsUtils from '../../shared/namespaces';
 import {services} from '../../shared/services';
 import {useEditableObject} from '../../shared/use-editable-object';
-import {SubmitWorkflowPanel} from './submit-workflow-panel';
+import {showReplaceWarning, SubmitWorkflowPanel} from './submit-workflow-panel';
 import {WorkflowEditor} from './workflow-editor';
 
 import './workflow-creator.scss';
@@ -39,6 +40,7 @@ export function workflowFromTemplate(namespace: string, selectedTemplate: Select
 }
 
 export function WorkflowCreator({namespace, onCreate, history}: {namespace: string; onCreate: (workflow: Workflow) => void; history: History}) {
+    const {notifications} = useContext(Context);
     const [workflowTemplates, setWorkflowTemplates] = useState<WorkflowTemplate[]>();
     const [clusterTemplates, setClusterTemplates] = useState<ClusterWorkflowTemplate[]>();
     const [selectedTemplate, setSelectedTemplate] = useState<SelectedTemplate>();
@@ -207,6 +209,7 @@ export function WorkflowCreator({namespace, onCreate, history}: {namespace: stri
                             onClick={async () => {
                                 try {
                                     const newWorkflow = await services.workflows.create(workflow, nsUtils.getNamespaceWithDefault(workflow.metadata.namespace));
+                                    showReplaceWarning(notifications, newWorkflow);
                                     onCreate(newWorkflow);
                                 } catch (err) {
                                     setError(err);

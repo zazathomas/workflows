@@ -7,6 +7,7 @@ import {getValueFromParameter, ParametersInput} from '../../shared/components/pa
 import {Context} from '../../shared/context';
 import {Parameter, RetryOpts, Workflow} from '../../shared/models';
 import {services} from '../../shared/services';
+import {showReplaceWarning} from './submit-workflow-panel';
 
 interface Props {
     workflow: Workflow;
@@ -15,7 +16,7 @@ interface Props {
 }
 
 export function RetryWorkflowPanel(props: Props) {
-    const {navigation} = useContext(Context);
+    const {navigation, notifications} = useContext(Context);
     const [overrideParameters, setOverrideParameters] = useState(false);
     const [restartSuccessful, setRestartSuccessful] = useState(false);
     const [workflowParameters, setWorkflowParameters] = useState<Parameter[]>(structuredClone(props.workflow.spec.arguments.parameters || []));
@@ -39,6 +40,7 @@ export function RetryWorkflowPanel(props: Props) {
                 props.isArchived && !props.isWorkflowInCluster
                     ? await services.workflows.retryArchived(props.workflow.metadata.uid, props.workflow.metadata.namespace, opts)
                     : await services.workflows.retry(props.workflow.metadata.name, props.workflow.metadata.namespace, opts);
+            showReplaceWarning(notifications, submitted);
             navigation.goto(uiUrl(`workflows/${submitted.metadata.namespace}/${submitted.metadata.name}#`)); // add # at the end to reset query params to close panel
         } catch (err) {
             setError(err);

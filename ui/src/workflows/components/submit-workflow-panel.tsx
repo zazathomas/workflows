@@ -1,3 +1,5 @@
+import {NotificationsApi} from 'argo-ui/src/components/notifications/notification-manager';
+import {NotificationType} from 'argo-ui/src/components/notifications/notifications';
 import {History} from 'history';
 import React, {useContext, useEffect, useMemo, useRef, useState} from 'react';
 
@@ -43,8 +45,32 @@ const defaultTemplate: Template = {
     }
 };
 
+// argo-server sets this annotation on the Workflow it returns from submit, create,
+// resubmit and retry when an older run that the new one replaces could not be
+// stopped, for example because the caller may not patch it. It is not persisted
+// on the stored object: it travels with the response alone, so the UI reads it
+// from the returned Workflow. Every flow that receives a Workflow from the server
+// (this panel, the creator, resubmit, retry, retry-node and the bulk toolbar)
+// goes through the two helpers below.
+export const ANNOTATION_REPLACE_WARNING = 'workflows.argoproj.io/replace-warning';
+
+// The replace warning carried by a returned Workflow, or undefined when it has none.
+export function replaceWarning(workflow: unknown): string | undefined {
+    const annotations = (workflow as {metadata?: {annotations?: {[key: string]: string}}} | null | undefined)?.metadata?.annotations;
+    const warning = annotations?.[ANNOTATION_REPLACE_WARNING];
+    return typeof warning === 'string' && warning.trim() !== '' ? warning : undefined;
+}
+
+// Shows the replace warning of a returned Workflow as a warning notification.
+export function showReplaceWarning(notifications: Pick<NotificationsApi, 'show'>, workflow: unknown): void {
+    const warning = replaceWarning(workflow);
+    if (warning) {
+        notifications.show({content: warning, type: NotificationType.Warning});
+    }
+}
+
 export function SubmitWorkflowPanel(props: Props) {
-    const {navigation} = useContext(Context);
+    const {navigation, notifications} = useContext(Context);
     const runActions = useContext(RunActionContext);
     const [entrypoint, setEntrypoint] = useState(props.entrypoint || workflowEntrypoint);
     const [showAdvancedConfiguration, setShowAdvancedConfiguration] = useState(false);
@@ -161,6 +187,7 @@ export function SubmitWorkflowPanel(props: Props) {
                 annotations,
                 artifacts: artifactOverrides.length > 0 ? artifactOverrides : undefined
             });
+            showReplaceWarning(notifications, submitted);
             if (actionConfig) {
                 runActions?.track({
                     ...submitted,

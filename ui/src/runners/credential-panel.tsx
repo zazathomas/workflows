@@ -6,7 +6,7 @@ import {Loading} from '../shared/components/loading';
 import {Timestamp} from '../shared/components/timestamp';
 import {Context} from '../shared/context';
 import {services} from '../shared/services';
-import {CredentialEntry, CredentialMetadata} from '../shared/services/runner-fleet-service';
+import {CredentialEntry, CredentialMetadata, CredentialScope} from '../shared/services/runner-fleet-service';
 
 import './credential-panel.scss';
 
@@ -145,6 +145,23 @@ function utf8Length(text: string): number {
     return bytes;
 }
 
+// Splits a comma- or newline-separated list of names as the scope inputs accept
+// it: surrounding whitespace and empty items are dropped, repeats kept once.
+export function parseScopeList(text: string): string[] {
+    const items: string[] = [];
+    for (const item of text.split(/[,\r\n]+/)) {
+        const trimmed = item.trim();
+        if (trimmed && !items.includes(trimmed)) {
+            items.push(trimmed);
+        }
+    }
+    return items;
+}
+
+function formatScopeList(items: string[] | undefined): string {
+    return (items || []).join('\n');
+}
+
 type LoadError = {kind: 'not-configured'} | {kind: 'forbidden' | 'failed'; message: string};
 
 function serverMessage(err: any): string {
@@ -172,6 +189,10 @@ function actionFailure(prefix: string, err: any): string {
     return `${prefix}: ${serverMessage(err) || 'Unknown error'}`;
 }
 
+function hasItems(items: string[] | undefined): boolean {
+    return (items || []).length > 0;
+}
+
 interface Props {
     namespace: string;
     pool: string;
@@ -188,6 +209,11 @@ export function CredentialPanel({namespace, pool}: Props) {
     const valuesInputId = `${baseId}-values`;
     const valuesHelpId = `${baseId}-values-help`;
     const valuesErrorId = `${baseId}-values-error`;
+    const serviceAccountsInputId = `${baseId}-service-accounts`;
+    const serviceAccountsHelpId = `${baseId}-service-accounts-help`;
+    const templatesInputId = `${baseId}-templates`;
+    const templatesHelpId = `${baseId}-templates-help`;
+    const replaceHintId = `${baseId}-replace-hint`;
 
     const [credentials, setCredentials] = useState<CredentialMetadata[] | null>(null);
     const [loadError, setLoadError] = useState<LoadError | null>(null);
@@ -195,6 +221,10 @@ export function CredentialPanel({namespace, pool}: Props) {
     const [formOpen, setFormOpen] = useState(false);
     const [name, setName] = useState('');
     const [valuesText, setValuesText] = useState('');
+    const [serviceAccountsText, setServiceAccountsText] = useState('');
+    const [templatesText, setTemplatesText] = useState('');
+    // A scope field the user has typed in keeps its text when the name changes.
+    const [scopeEdited, setScopeEdited] = useState({serviceAccounts: false, templates: false});
     const [attempted, setAttempted] = useState(false);
     const [saving, setSaving] = useState(false);
     const [deleting, setDeleting] = useState<string | null>(null);
@@ -216,6 +246,23 @@ export function CredentialPanel({namespace, pool}: Props) {
         load();
     }, [load]);
 
+    // The credential a save would replace, recognised by the name in the form.
+    const existing = (credentials || []).find(credential => credential.name === name.trim()) || null;
+
+    // Replacing a credential replaces its scope as well, so the form shows the
+    // stored scope of the credential named in it unless the user edited a field.
+    useEffect(() => {
+        if (!existing) {
+            return;
+        }
+        if (!scopeEdited.serviceAccounts) {
+            setServiceAccountsText(formatScopeList(existing.allowedServiceAccounts));
+        }
+        if (!scopeEdited.templates) {
+            setTemplatesText(formatScopeList(existing.allowedTemplates));
+        }
+    }, [existing, scopeEdited]);
+
     const nameError = validateCredentialName(name);
     const parsed = parseEnvEntries(valuesText);
     const valuesError = 'error' in parsed ? parsed.error : undefined;
@@ -224,7 +271,33 @@ export function CredentialPanel({namespace, pool}: Props) {
     function resetForm() {
         setName('');
         setValuesText('');
+        setServiceAccountsText('');
+        setTemplatesText('');
+        setScopeEdited({serviceAccounts: false, templates: false});
         setAttempted(false);
+    }
+
+    function openForm(credential?: CredentialMetadata) {
+        resetForm();
+        if (credential) {
+            setName(credential.name);
+        }
+        setFormOpen(true);
+    }
+
+    // Each scope list is sent when it has entries or when it clears a restriction
+    // the credential being replaced has; an untouched empty list is left out.
+    function scopeToStore(): CredentialScope {
+        const serviceAccounts = parseScopeList(serviceAccountsText);
+        const templates = parseScopeList(templatesText);
+        const scope: CredentialScope = {};
+        if (serviceAccounts.length > 0 || hasItems(existing?.allowedServiceAccounts)) {
+            scope.allowedServiceAccounts = serviceAccounts;
+        }
+        if (templates.length > 0 || hasItems(existing?.allowedTemplates)) {
+            scope.allowedTemplates = templates;
+        }
+        return scope;
     }
 
     async function handleSubmit(event: React.FormEvent) {
@@ -236,7 +309,7 @@ export function CredentialPanel({namespace, pool}: Props) {
         const credentialName = name.trim();
         setSaving(true);
         try {
-            const metadata = await services.runnerFleet.setCredential(namespace, pool, credentialName, parsed.entries);
+            const metadata = await services.runnerFleet.setCredential(namespace, pool, credentialName, parsed.entries, scopeToStore());
             const version = typeof metadata?.version === 'number' ? ` (version ${metadata.version})` : '';
             notifications.show({content: `Saved credential ${credentialName}${version}`, type: NotificationType.Success});
             setFormOpen(false);
@@ -307,6 +380,7 @@ export function CredentialPanel({namespace, pool}: Props) {
                                 <tr>
                                     <th>Name</th>
                                     <th>Keys</th>
+                                    <th>Usable by</th>
                                     <th>Version</th>
                                     <th>Updated</th>
                                     <th>Actions</th>
@@ -320,7 +394,7 @@ export function CredentialPanel({namespace, pool}: Props) {
                                             <div className='runner-fleet__meta'>by {credential.updatedBy || credential.createdBy || 'unknown'}</div>
                                         </td>
                                         <td>
-                                            {(credential.keys || []).length > 0 ? (
+                                            {hasItems(credential.keys) ? (
                                                 <div className='runner-fleet__labels'>
                                                     {credential.keys.map(key => (
                                                         <span key={key} className='runner-fleet__label-chip'>
@@ -332,19 +406,38 @@ export function CredentialPanel({namespace, pool}: Props) {
                                                 <span className='runner-fleet__meta'>—</span>
                                             )}
                                         </td>
+                                        <td>
+                                            {hasItems(credential.allowedServiceAccounts) || hasItems(credential.allowedTemplates) ? (
+                                                <>
+                                                    <ScopeList label='Service accounts' items={credential.allowedServiceAccounts} />
+                                                    <ScopeList label='Templates' items={credential.allowedTemplates} />
+                                                </>
+                                            ) : (
+                                                <span className='runner-fleet__meta'>Any job</span>
+                                            )}
+                                        </td>
                                         <td>{credential.version}</td>
                                         <td>
                                             <Timestamp date={credential.updatedAt} />
                                         </td>
                                         <td>
-                                            <button
-                                                type='button'
-                                                className='argo-button argo-button--base-o argo-button--sm'
-                                                disabled={deleting !== null}
-                                                aria-busy={deleting === credential.name}
-                                                onClick={() => handleDelete(credential)}>
-                                                Delete
-                                            </button>
+                                            <div className='runner-fleet__actions'>
+                                                <button
+                                                    type='button'
+                                                    className='argo-button argo-button--base-o argo-button--sm'
+                                                    disabled={deleting !== null}
+                                                    onClick={() => openForm(credential)}>
+                                                    Update
+                                                </button>
+                                                <button
+                                                    type='button'
+                                                    className='argo-button argo-button--base-o argo-button--sm'
+                                                    disabled={deleting !== null}
+                                                    aria-busy={deleting === credential.name}
+                                                    onClick={() => handleDelete(credential)}>
+                                                    Delete
+                                                </button>
+                                            </div>
                                         </td>
                                     </tr>
                                 ))}
@@ -356,6 +449,12 @@ export function CredentialPanel({namespace, pool}: Props) {
 
             {formOpen ? (
                 <form className='credential-panel__form' noValidate onSubmit={handleSubmit}>
+                    {existing && (
+                        <p id={replaceHintId} className='credential-panel__help' role='status'>
+                            Replacing <strong>{existing.name}</strong> (version {existing.version}). Enter its values again; the scope fields start from the stored ones, so leave
+                            them unchanged to keep them.
+                        </p>
+                    )}
                     <div className='credential-panel__field'>
                         <label htmlFor={nameInputId} className='credential-panel__label'>
                             Credential name
@@ -369,7 +468,7 @@ export function CredentialPanel({namespace, pool}: Props) {
                             spellCheck={false}
                             placeholder='registry-credentials'
                             aria-invalid={attempted && !!nameError}
-                            aria-describedby={[nameHelpId, attempted && nameError ? nameErrorId : null].filter(Boolean).join(' ') || undefined}
+                            aria-describedby={[nameHelpId, attempted && nameError ? nameErrorId : null, existing ? replaceHintId : null].filter(Boolean).join(' ') || undefined}
                             onChange={event => setName(event.target.value)}
                         />
                         {attempted && nameError && (
@@ -378,7 +477,8 @@ export function CredentialPanel({namespace, pool}: Props) {
                             </span>
                         )}
                         <span id={nameHelpId} className='credential-panel__help'>
-                            A DNS label of at most {MAX_CREDENTIAL_NAME_LENGTH} characters. Jobs request it under <code>credentials</code> in the runner plugin body.
+                            A DNS label of at most {MAX_CREDENTIAL_NAME_LENGTH} characters. Jobs request it under <code>credentials</code> in the runner plugin body. Saving with
+                            the name of an existing credential replaces it.
                         </span>
                     </div>
                     <div className='credential-panel__field'>
@@ -406,6 +506,50 @@ export function CredentialPanel({namespace, pool}: Props) {
                             <code>\t</code> and <code>\&quot;</code> escapes.
                         </span>
                     </div>
+                    <div className='credential-panel__field'>
+                        <label htmlFor={serviceAccountsInputId} className='credential-panel__label'>
+                            Allowed service accounts (optional)
+                        </label>
+                        <textarea
+                            id={serviceAccountsInputId}
+                            className='argo-field'
+                            value={serviceAccountsText}
+                            rows={2}
+                            spellCheck={false}
+                            placeholder={'build-bot\ndeploy-bot'}
+                            aria-describedby={serviceAccountsHelpId}
+                            onChange={event => {
+                                setServiceAccountsText(event.target.value);
+                                setScopeEdited(edited => ({...edited, serviceAccounts: true}));
+                            }}
+                        />
+                        <span id={serviceAccountsHelpId} className='credential-panel__help'>
+                            Comma- or newline-separated service accounts. Only jobs whose run executes as one of them receive the credential; leave empty to allow any service
+                            account.
+                        </span>
+                    </div>
+                    <div className='credential-panel__field'>
+                        <label htmlFor={templatesInputId} className='credential-panel__label'>
+                            Allowed templates (optional)
+                        </label>
+                        <textarea
+                            id={templatesInputId}
+                            className='argo-field'
+                            value={templatesText}
+                            rows={2}
+                            spellCheck={false}
+                            placeholder={'deploy\nrelease'}
+                            aria-describedby={templatesHelpId}
+                            onChange={event => {
+                                setTemplatesText(event.target.value);
+                                setScopeEdited(edited => ({...edited, templates: true}));
+                            }}
+                        />
+                        <span id={templatesHelpId} className='credential-panel__help'>
+                            Comma- or newline-separated WorkflowTemplate or ClusterWorkflowTemplate names. Only jobs submitted from one of them receive the credential; leave empty
+                            to allow any template.
+                        </span>
+                    </div>
                     <div className='credential-panel__form-actions'>
                         <button type='submit' className='argo-button argo-button--base' disabled={saving}>
                             {saving ? 'Saving…' : 'Save credential'}
@@ -428,7 +572,7 @@ export function CredentialPanel({namespace, pool}: Props) {
             ) : (
                 credentials && (
                     <div>
-                        <button type='button' className='argo-button argo-button--base-o' onClick={() => setFormOpen(true)}>
+                        <button type='button' className='argo-button argo-button--base-o' onClick={() => openForm()}>
                             <i className='fa fa-plus' aria-hidden='true' /> Add or update credential
                         </button>
                     </div>
@@ -437,8 +581,27 @@ export function CredentialPanel({namespace, pool}: Props) {
 
             <p className='credential-panel__note'>
                 Values are write-only: the broker stores them encrypted and only ever returns the key names listed here. Jobs that name a credential under <code>credentials</code>{' '}
-                receive its values as secret environment variables, and a job-supplied variable with the same name is dropped. Changes apply to jobs claimed after the update.
+                receive its values as secret environment variables, and a job-supplied variable with the same name is dropped. A job that does not match the credential’s service
+                accounts or templates is rejected when it asks for the credential. Changes apply to jobs claimed after the update.
             </p>
         </section>
+    );
+}
+
+// One scope list of a credential: its chips, or "Any" when it is not restricted.
+function ScopeList({label, items}: {label: string; items: string[] | undefined}) {
+    return (
+        <div className='runner-fleet__labels'>
+            <span className='runner-fleet__meta'>{label}</span>
+            {hasItems(items) ? (
+                (items || []).map(item => (
+                    <span key={item} className='runner-fleet__label-chip'>
+                        {item}
+                    </span>
+                ))
+            ) : (
+                <span className='runner-fleet__meta'>Any</span>
+            )}
+        </div>
     );
 }

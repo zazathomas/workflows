@@ -5,7 +5,7 @@ import * as React from 'react';
 import {Context} from '../shared/context';
 import {services} from '../shared/services';
 import {CredentialMetadata} from '../shared/services/runner-fleet-service';
-import {CredentialPanel, describeLoadError, parseEnvEntries, validateCredentialName} from './credential-panel';
+import {CredentialPanel, describeLoadError, parseEnvEntries, parseScopeList, validateCredentialName} from './credential-panel';
 
 const registry: CredentialMetadata = {
     name: 'registry',
@@ -14,7 +14,9 @@ const registry: CredentialMetadata = {
     createdBy: 'ops@example.com',
     updatedBy: 'alice@example.com',
     createdAt: '2026-04-01T09:00:00Z',
-    updatedAt: '2026-04-02T11:30:00Z'
+    updatedAt: '2026-04-02T11:30:00Z',
+    allowedServiceAccounts: ['build-bot', 'deploy-bot'],
+    allowedTemplates: ['deploy']
 };
 
 const dockerHub: CredentialMetadata = {
@@ -23,13 +25,23 @@ const dockerHub: CredentialMetadata = {
     version: 1,
     updatedBy: 'bob@example.com',
     createdAt: '2026-04-03T08:00:00Z',
-    updatedAt: '2026-04-03T08:00:00Z'
+    updatedAt: '2026-04-03T08:00:00Z',
+    allowedTemplates: ['nightly']
+};
+
+const cache: CredentialMetadata = {
+    name: 'cache',
+    keys: ['CACHE_TOKEN'],
+    version: 2,
+    createdBy: 'bob@example.com',
+    createdAt: '2026-04-04T08:00:00Z',
+    updatedAt: '2026-04-05T08:00:00Z'
 };
 
 function renderPanel(options: {confirmResult?: boolean; list?: jest.Mock} = {}) {
     const confirm = jest.fn().mockResolvedValue(options.confirmResult ?? true);
     const show = jest.fn();
-    const list = jest.spyOn(services.runnerFleet, 'listCredentials').mockImplementation(options.list || jest.fn().mockResolvedValue({credentials: [registry, dockerHub]}));
+    const list = jest.spyOn(services.runnerFleet, 'listCredentials').mockImplementation(options.list || jest.fn().mockResolvedValue({credentials: [registry, dockerHub, cache]}));
     render(
         <Context.Provider value={{popup: {confirm}, notifications: {show}, navigation: {goto: jest.fn()}} as any}>
             <CredentialPanel namespace='builds' pool='build' />
@@ -42,12 +54,23 @@ async function waitForTable() {
     return screen.findByRole('table', {name: 'Credentials for builds/build'});
 }
 
-function openForm() {
-    fireEvent.click(screen.getByRole('button', {name: 'Add or update credential'}));
+function formFields() {
     return {
         name: screen.getByRole('textbox', {name: 'Credential name'}) as HTMLInputElement,
-        values: screen.getByRole('textbox', {name: 'Values'}) as HTMLTextAreaElement
+        values: screen.getByRole('textbox', {name: 'Values'}) as HTMLTextAreaElement,
+        serviceAccounts: screen.getByRole('textbox', {name: 'Allowed service accounts (optional)'}) as HTMLTextAreaElement,
+        templates: screen.getByRole('textbox', {name: 'Allowed templates (optional)'}) as HTMLTextAreaElement
     };
+}
+
+function openForm() {
+    fireEvent.click(screen.getByRole('button', {name: 'Add or update credential'}));
+    return formFields();
+}
+
+function updateButton(table: HTMLElement, name: string) {
+    const row = within(table).getByText(name).closest('tr') as HTMLElement;
+    return within(row).getByRole('button', {name: 'Update'});
 }
 
 function alerts(): string[] {
@@ -58,23 +81,33 @@ afterEach(() => {
     jest.restoreAllMocks();
 });
 
-test('lists credential metadata only: name, key names, version and last writer', async () => {
+test('lists credential metadata only: name, key names, scope, version and last writer', async () => {
     const {list} = renderPanel();
 
     const table = await waitForTable();
     expect(list).toHaveBeenCalledWith('builds', 'build');
 
     const rows = within(table).getAllByRole('row');
-    expect(rows).toHaveLength(3);
+    expect(rows).toHaveLength(4);
     expect(within(rows[1]).getByText('registry')).toBeInTheDocument();
     expect(within(rows[1]).getByText('REGISTRY_USERNAME')).toBeInTheDocument();
     expect(within(rows[1]).getByText('REGISTRY_PASSWORD')).toBeInTheDocument();
+    expect(within(rows[1]).getByText('Service accounts')).toBeInTheDocument();
+    expect(within(rows[1]).getByText('build-bot')).toBeInTheDocument();
+    expect(within(rows[1]).getByText('deploy-bot')).toBeInTheDocument();
+    expect(within(rows[1]).getByText('Templates')).toBeInTheDocument();
+    expect(within(rows[1]).getByText('deploy')).toBeInTheDocument();
     expect(within(rows[1]).getByText('3')).toBeInTheDocument();
     expect(within(rows[1]).getByText('by alice@example.com')).toBeInTheDocument();
     expect(within(rows[2]).getByText('docker-hub')).toBeInTheDocument();
     expect(within(rows[2]).getByText('DOCKER_CONFIG_JSON')).toBeInTheDocument();
+    // A credential restricted by templates alone allows any service account.
+    expect(within(rows[2]).getAllByText('Any')).toHaveLength(1);
+    expect(within(rows[2]).getByText('nightly')).toBeInTheDocument();
     expect(within(rows[2]).getByText('1')).toBeInTheDocument();
     expect(within(rows[2]).getByText('by bob@example.com')).toBeInTheDocument();
+    expect(within(rows[3]).getByText('cache')).toBeInTheDocument();
+    expect(within(rows[3]).getByText('Any job')).toBeInTheDocument();
 
     expect(screen.getByText(/Values are write-only/)).toHaveTextContent('credentials');
     expect(screen.getByRole('button', {name: 'Add or update credential'})).toBeInTheDocument();
@@ -101,13 +134,20 @@ test('submits the parsed KEY=VALUE entries in the request body and reloads the l
 
     fireEvent.click(screen.getByRole('button', {name: 'Save credential'}));
 
+    // Typing the name of a stored credential replaces it, so its scope is sent as stored.
     await waitFor(() =>
-        expect(setCredential).toHaveBeenCalledWith('builds', 'build', 'registry', [
-            {name: 'REGISTRY_USERNAME', value: 'robot'},
-            {name: 'REGISTRY_PASSWORD', value: 's3c"ret'},
-            {name: 'REGISTRY_HOST', value: 'hub.internal'},
-            {name: 'REGISTRY_TTY', value: ''}
-        ])
+        expect(setCredential).toHaveBeenCalledWith(
+            'builds',
+            'build',
+            'registry',
+            [
+                {name: 'REGISTRY_USERNAME', value: 'robot'},
+                {name: 'REGISTRY_PASSWORD', value: 's3c"ret'},
+                {name: 'REGISTRY_HOST', value: 'hub.internal'},
+                {name: 'REGISTRY_TTY', value: ''}
+            ],
+            {allowedServiceAccounts: ['build-bot', 'deploy-bot'], allowedTemplates: ['deploy']}
+        )
     );
     await waitFor(() => expect(show).toHaveBeenCalledWith({content: 'Saved credential registry (version 4)', type: NotificationType.Success}));
     expect(list).toHaveBeenCalledTimes(2);
@@ -157,7 +197,87 @@ test('blocks submission while the name or the values are invalid', async () => {
     expect(name).not.toHaveAttribute('aria-invalid', 'true');
     fireEvent.click(screen.getByRole('button', {name: 'Save credential'}));
 
-    await waitFor(() => expect(setCredential).toHaveBeenCalledWith('builds', 'build', 'docker-hub', [{name: 'TOKEN', value: 'a'}]));
+    // docker-hub restricts templates only, so that list is sent as stored and the other is left out.
+    await waitFor(() => expect(setCredential).toHaveBeenCalledWith('builds', 'build', 'docker-hub', [{name: 'TOKEN', value: 'a'}], {allowedTemplates: ['nightly']}));
+});
+
+test('starts an update from the stored scope and sends the edited lists', async () => {
+    renderPanel();
+    const setCredential = jest.spyOn(services.runnerFleet, 'setCredential').mockResolvedValue({...registry, version: 4});
+    const table = await waitForTable();
+
+    fireEvent.click(updateButton(table, 'registry'));
+
+    const {name, values, serviceAccounts, templates} = formFields();
+    expect(name).toHaveValue('registry');
+    expect(serviceAccounts).toHaveValue('build-bot\ndeploy-bot');
+    expect(templates).toHaveValue('deploy');
+    expect(screen.getByRole('status')).toHaveTextContent('Replacing registry (version 3). Enter its values again');
+    expect(screen.getByRole('textbox', {name: 'Credential name'})).toHaveAccessibleDescription(/Replacing registry \(version 3\)/);
+
+    fireEvent.change(values, {target: {value: 'REGISTRY_USERNAME=robot\nREGISTRY_PASSWORD=s3cret'}});
+    fireEvent.change(serviceAccounts, {target: {value: ' build-bot, release-bot\n\ndeploy-bot\n'}});
+    fireEvent.click(screen.getByRole('button', {name: 'Save credential'}));
+
+    // Lists are trimmed, split on commas and newlines and cleared of empty items.
+    await waitFor(() =>
+        expect(setCredential).toHaveBeenCalledWith(
+            'builds',
+            'build',
+            'registry',
+            [
+                {name: 'REGISTRY_USERNAME', value: 'robot'},
+                {name: 'REGISTRY_PASSWORD', value: 's3cret'}
+            ],
+            {allowedServiceAccounts: ['build-bot', 'release-bot', 'deploy-bot'], allowedTemplates: ['deploy']}
+        )
+    );
+});
+
+test('sends empty lists to clear a stored scope and none for a credential without one', async () => {
+    renderPanel();
+    const setCredential = jest.spyOn(services.runnerFleet, 'setCredential').mockResolvedValue({...registry, version: 4});
+    const table = await waitForTable();
+
+    fireEvent.click(updateButton(table, 'registry'));
+    let fields = formFields();
+    fireEvent.change(fields.values, {target: {value: 'TOKEN=a'}});
+    fireEvent.change(fields.serviceAccounts, {target: {value: '   '}});
+    fireEvent.change(fields.templates, {target: {value: ' \n '}});
+    fireEvent.click(screen.getByRole('button', {name: 'Save credential'}));
+
+    await waitFor(() =>
+        expect(setCredential).toHaveBeenCalledWith('builds', 'build', 'registry', [{name: 'TOKEN', value: 'a'}], {allowedServiceAccounts: [], allowedTemplates: []})
+    );
+
+    // A credential without restrictions sends no lists when the fields stay empty.
+    fireEvent.click(await screen.findByRole('button', {name: 'Add or update credential'}));
+    fields = formFields();
+    expect(fields.serviceAccounts).toHaveValue('');
+    fireEvent.change(fields.name, {target: {value: 'cache'}});
+    fireEvent.change(fields.values, {target: {value: 'TOKEN=a'}});
+    fireEvent.click(screen.getByRole('button', {name: 'Save credential'}));
+
+    await waitFor(() => expect(setCredential).toHaveBeenLastCalledWith('builds', 'build', 'cache', [{name: 'TOKEN', value: 'a'}], {}));
+});
+
+test('pre-fills the scope when the name of a stored credential is typed and keeps edited fields', async () => {
+    renderPanel();
+    await waitForTable();
+
+    const {name, serviceAccounts, templates} = openForm();
+    // A field the user has already typed in is not overwritten.
+    fireEvent.change(templates, {target: {value: 'release'}});
+    fireEvent.change(name, {target: {value: 'registry'}});
+
+    expect(serviceAccounts).toHaveValue('build-bot\ndeploy-bot');
+    expect(templates).toHaveValue('release');
+    expect(screen.getByRole('status')).toHaveTextContent('Replacing registry (version 3).');
+
+    // The hint goes away with the match, and the typed text stays.
+    fireEvent.change(name, {target: {value: 'registry-new'}});
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(serviceAccounts).toHaveValue('build-bot\ndeploy-bot');
 });
 
 test('reports a rejected save with the server message', async () => {
@@ -287,6 +407,18 @@ describe('parseEnvEntries', () => {
         const large = 'x'.repeat(128 * 1024);
         expect(parseEnvEntries(`A=${large}\nB=${large}`)).toEqual({error: 'Credential values are limited to 256 KiB in total.'});
         expect(parseEnvEntries(`A=${large}\nB=${large.slice(0, large.length - 1024)}`)).toMatchObject({entries: [{name: 'A'}, {name: 'B'}]});
+    });
+});
+
+describe('parseScopeList', () => {
+    test('splits on commas and newlines, trims and drops empty items and repeats', () => {
+        expect(parseScopeList(' build-bot,\n deploy-bot\r\nrelease,release,, ')).toEqual(['build-bot', 'deploy-bot', 'release']);
+        expect(parseScopeList('single')).toEqual(['single']);
+    });
+
+    test('returns nothing for blank input', () => {
+        expect(parseScopeList('')).toEqual([]);
+        expect(parseScopeList(' , \n ,')).toEqual([]);
     });
 });
 

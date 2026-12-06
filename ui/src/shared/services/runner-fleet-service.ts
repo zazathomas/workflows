@@ -75,6 +75,11 @@ export interface CredentialMetadata {
     updatedBy?: string;
     createdAt: string;
     updatedAt: string;
+    // Optional scoping: a restricted credential is handed only to jobs that run
+    // as one of these service accounts and come from one of these templates.
+    // Absent or empty means any job in the pool may request it.
+    allowedServiceAccounts?: string[];
+    allowedTemplates?: string[];
 }
 
 export interface CredentialEntry {
@@ -88,6 +93,16 @@ export interface CredentialsResponse {
 
 export interface CredentialsPutRequest {
     entries: CredentialEntry[];
+    allowedServiceAccounts?: string[];
+    allowedTemplates?: string[];
+}
+
+// The scope stored with a credential by setCredential. Each list is sent only
+// when defined and then replaces the stored one, so an empty array clears a
+// restriction while an omitted list leaves the request without it.
+export interface CredentialScope {
+    allowedServiceAccounts?: string[];
+    allowedTemplates?: string[];
 }
 
 function poolPath(namespace: string, pool: string): string {
@@ -116,8 +131,15 @@ export const RunnerFleetService = {
     },
 
     // Creates or replaces the credential; values travel only in this request body.
-    setCredential(namespace: string, pool: string, name: string, entries: CredentialEntry[]): Promise<CredentialMetadata> {
+    // The scope lists go with it when the caller provides them.
+    setCredential(namespace: string, pool: string, name: string, entries: CredentialEntry[], scope: CredentialScope = {}): Promise<CredentialMetadata> {
         const body: CredentialsPutRequest = {entries};
+        if (scope.allowedServiceAccounts !== undefined) {
+            body.allowedServiceAccounts = scope.allowedServiceAccounts;
+        }
+        if (scope.allowedTemplates !== undefined) {
+            body.allowedTemplates = scope.allowedTemplates;
+        }
         return requests
             .put(`${poolPath(namespace, pool)}/credentials/${encodeURIComponent(name)}`)
             .send(body)

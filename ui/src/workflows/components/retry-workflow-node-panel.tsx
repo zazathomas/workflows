@@ -1,11 +1,13 @@
 import {Checkbox} from 'argo-ui/src/components/checkbox';
-import React, {useState} from 'react';
+import React, {useContext, useState} from 'react';
 
 import {ErrorNotice} from '../../shared/components/error-notice';
 import {getValueFromParameter, ParametersInput} from '../../shared/components/parameters-input';
 import {Tooltip} from '../../shared/components/tooltip';
+import {Context} from '../../shared/context';
 import {Parameter, RetryOpts, Workflow} from '../../shared/models';
 import {services} from '../../shared/services';
+import {showReplaceWarning} from './submit-workflow-panel';
 
 interface Props {
     nodeId: string;
@@ -16,6 +18,7 @@ interface Props {
 }
 
 export function RetryWorkflowNode(props: Props) {
+    const {notifications} = useContext(Context);
     const [overrideParameters, setOverrideParameters] = useState(false);
     const [restartSuccessful, setRestartSuccessful] = useState(false);
     const [workflowParameters, setWorkflowParameters] = useState<Parameter[]>(structuredClone(props.workflow.spec.arguments.parameters || []));
@@ -32,9 +35,11 @@ export function RetryWorkflowNode(props: Props) {
         };
 
         try {
-            props.isArchived && !props.isWorkflowInCluster
-                ? await services.workflows.retryArchived(props.workflow.metadata.uid, props.workflow.metadata.namespace, opts)
-                : await services.workflows.retry(props.workflow.metadata.name, props.workflow.metadata.namespace, opts);
+            const retried =
+                props.isArchived && !props.isWorkflowInCluster
+                    ? await services.workflows.retryArchived(props.workflow.metadata.uid, props.workflow.metadata.namespace, opts)
+                    : await services.workflows.retry(props.workflow.metadata.name, props.workflow.metadata.namespace, opts);
+            showReplaceWarning(notifications, retried);
             props.onRetrySuccess();
         } catch (err) {
             setError(err);

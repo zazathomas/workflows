@@ -57,8 +57,9 @@ func NewServerCommand() *cobra.Command {
 		kubeAPIQPS               float32
 		kubeAPIBurst             int
 		allowedLinkProtocol      []string
-		logFormat                string // --log-format
-		logLevel                 string // --loglevel
+		tokenReviewCacheTTL      time.Duration // --token-review-cache-ttl
+		logFormat                string        // --log-format
+		logLevel                 string        // --loglevel
 	)
 
 	command := cobra.Command{
@@ -152,6 +153,12 @@ See %s`, help.ArgoServer()),
 				logger.Warn(ctx, "You are running without client authentication. Learn how to enable client authentication: https://argo-workflows.readthedocs.io/en/latest/argo-server-auth-mode/")
 			}
 
+			reviewCacheTTL, err := resolveTokenReviewCacheTTL(c, tokenReviewCacheTTL)
+			if err != nil {
+				return err
+			}
+			logger.WithField("tokenReviewCacheTTL", reviewCacheTTL).Info(ctx, "Successful client-token reviews are cached for this long; a token revoked in Kubernetes keeps working until then")
+
 			opts := apiserver.ArgoServerOpts{
 				BaseHRef:                 baseHRef,
 				TLSConfig:                tlsConfig,
@@ -171,6 +178,7 @@ See %s`, help.ArgoServer()),
 				AccessControlAllowOrigin: accessControlAllowOrigin,
 				APIRateLimit:             apiRateLimit,
 				AllowedLinkProtocol:      allowedLinkProtocol,
+				TokenReviewCacheTTL:      &reviewCacheTTL,
 			}
 			browserOpenFunc := func(url string) {}
 			if enableOpenBrowser {
@@ -210,6 +218,7 @@ See %s`, help.ArgoServer()),
 	command.Flags().StringVar(&accessControlAllowOrigin, "access-control-allow-origin", "", "Set Access-Control-Allow-Origin header in HTTP responses.")
 	command.Flags().Uint64Var(&apiRateLimit, "api-rate-limit", 1000, "Set limit per IP for api ratelimiter")
 	command.Flags().StringArrayVar(&allowedLinkProtocol, "allowed-link-protocol", []string{"http", "https"}, "Allowed protocols for links feature.")
+	command.Flags().DurationVar(&tokenReviewCacheTTL, "token-review-cache-ttl", auth.DefaultTokenReviewCacheTTL, fmt.Sprintf("How long a successful client-token review is reused before the token is checked with the API server again. Defaults to %s or %s; 0 checks every request.", tokenReviewCacheTTLEnv, auth.DefaultTokenReviewCacheTTL))
 	command.Flags().StringVar(&logFormat, "log-format", "text", "The formatter to use for logs. One of: text|json")
 	command.Flags().Float32Var(&kubeAPIQPS, "kube-api-qps", 20.0, "QPS to use while talking with kube-apiserver.")
 	command.Flags().IntVar(&kubeAPIBurst, "kube-api-burst", 30, "Burst to use while talking with kube-apiserver.")
@@ -240,4 +249,34 @@ See %s`, help.ArgoServer()),
 	})
 
 	return &command
+}
+
+// tokenReviewCacheTTLFlag is the name of the flag that sets the token review cache TTL.
+const tokenReviewCacheTTLFlag = "token-review-cache-ttl"
+
+// tokenReviewCacheTTLEnv overrides the token review cache TTL when the flag is not given.
+const tokenReviewCacheTTLEnv = "ARGO_SERVER_TOKEN_REVIEW_CACHE_TTL"
+
+// resolveTokenReviewCacheTTL returns the flag value when it was given, otherwise the
+// ARGO_SERVER_TOKEN_REVIEW_CACHE_TTL environment variable, otherwise the default.
+// A negative TTL is rejected; zero disables the cache so every request is reviewed.
+func resolveTokenReviewCacheTTL(cmd *cobra.Command, flagValue time.Duration) (time.Duration, error) {
+	if cmd.Flags().Changed(tokenReviewCacheTTLFlag) {
+		if flagValue < 0 {
+			return 0, fmt.Errorf("--%s must not be negative", tokenReviewCacheTTLFlag)
+		}
+		return flagValue, nil
+	}
+	value := os.Getenv(tokenReviewCacheTTLEnv)
+	if value == "" {
+		return auth.DefaultTokenReviewCacheTTL, nil
+	}
+	ttl, err := time.ParseDuration(value)
+	if err != nil {
+		return 0, fmt.Errorf("%s must be a duration such as 1m: %q", tokenReviewCacheTTLEnv, value)
+	}
+	if ttl < 0 {
+		return 0, fmt.Errorf("%s must not be negative: %q", tokenReviewCacheTTLEnv, value)
+	}
+	return ttl, nil
 }

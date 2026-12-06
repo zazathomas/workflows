@@ -84,6 +84,33 @@ ConfigMap-backed parameter sources need no host entry, but they still need the c
 Run-action hosts do not grant the server network egress, and users still need permission to read workflow and pod logs.
 For the [synthetic Run-action demo](run-actions.md#try-the-demo-job), set the second value to `example.com` on a disposable installation.
 
+## Client-token sessions
+
+When you paste a token into the sign-in page, the server checks it with a `SelfSubjectReview` and keeps it in an `HttpOnly`, `SameSite=Strict` cookie that your browser sends with every request.
+The cookie is a copy of the token, and the server cannot invalidate a copy that has already left; Kubernetes token expiry and revocation end it.
+Two timeouts bound how long an idle or forgotten browser keeps sending the copy.
+
+| Variable | What it bounds | Default |
+| --- | --- | --- |
+| `ARGO_SERVER_SESSION_MAX_AGE` | How long after you sign in the server accepts the session, however active it is | `12h` |
+| `ARGO_SERVER_SESSION_IDLE_TIMEOUT` | How long your browser keeps the session without a request; activity re-issues the cookie up to the max age. Set `0` to keep the session for the max age | `2h` |
+
+Both accept Go durations such as `30m` or `12h`, and a value that does not parse stops the server at startup.
+The idle timeout never exceeds the max age.
+When you sign in, the server writes the session cookie with a `Max-Age` of the idle timeout and a companion cookie that carries the absolute deadline, signed with a key generated when the server starts.
+When a request arrives more than a minute after the previous re-issue, the server sends a fresh `Max-Age`, so the idle timeout slides with activity while the absolute deadline stays fixed.
+After the max age the server drops the cookie from the request and tells the browser to delete it, and the UI returns to the sign-in page.
+A client cannot extend the deadline, because the companion signature covers the token and the deadline and the key never leaves the server process.
+
+Each replica holds its own signing key, so use session affinity when you run several replicas.
+A request that reaches a replica which did not sign the session is accepted without being re-issued: the idle timeout still applies through the browser's `Max-Age`, but only the issuing replica enforces the absolute deadline.
+The server accepts cookies written before the companion existed, and SSO cookies, until their own `Max-Age` or `Expires` passes.
+
+The server remembers a successful token review for `--token-review-cache-ttl`, or for `ARGO_SERVER_TOKEN_REVIEW_CACHE_TTL` when you do not give the flag, so it does not ask the API server about the same token on every request; the default is `1m`.
+That delay is also how long a token that you revoke, or that expires in Kubernetes, keeps working in argo-server.
+Lower the value to shorten the window, or set it to `0` to review every request at the cost of one API server call per request.
+Signing out clears the cookie on that browser only.
+
 ## Verify and roll back
 
 Check the same things for either path:
@@ -104,7 +131,9 @@ Either way, keep the controller, executor, and CRDs on a release listed in the c
 ## Security notes
 
 The patch sets `--auth-mode=client`, which the parameter-source extension needs; keep your own auth, TLS, and namespace arguments if they differ.
-The example sets `IP_KEY_FUNC_HEADERS=X-Forwarded-For`; use it only behind an ingress that overwrites that header, or remove the setting.
+Both deploy examples show `IP_KEY_FUNC_HEADERS=X-Forwarded-For` commented out, because it lets the API rate limiter key clients by that header instead of their connection address.
+Enable it only behind a trusted ingress that overwrites the header; otherwise any client can choose its own rate-limit key or spend another client's budget.
+The server logs one warning when a request arrives with several values in a configured header, which usually means the ingress appends to, rather than replaces, the client's value.
 Size `--api-rate-limit` for aggregate gateway traffic, and set replicas, resource requests, and a disruption budget to suit your cluster.
 Do not put port 2746 on the internet without an ingress or gateway that enforces TLS, access controls, and request limits.
 Do not expose server auth mode to untrusted users, because it uses the server's service account.

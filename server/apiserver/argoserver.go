@@ -71,7 +71,6 @@ import (
 	"github.com/argoproj/argo-workflows/v4/server/workflowarchive"
 	"github.com/argoproj/argo-workflows/v4/server/workflowtemplate"
 	"github.com/argoproj/argo-workflows/v4/ui"
-	envutil "github.com/argoproj/argo-workflows/v4/util/env"
 	grpcutil "github.com/argoproj/argo-workflows/v4/util/grpc"
 	"github.com/argoproj/argo-workflows/v4/util/instanceid"
 	"github.com/argoproj/argo-workflows/v4/util/json"
@@ -113,6 +112,8 @@ type argoServer struct {
 	restConfig               *rest.Config
 	logger                   logging.Logger
 	maxGRPCMessageSize       int
+	// session issues and verifies the browser sessions that /auth/token creates for client tokens; nil disables them.
+	session *authcookie.Session
 }
 
 type ArgoServerOpts struct {
@@ -135,7 +136,20 @@ type ArgoServerOpts struct {
 	AccessControlAllowOrigin string
 	APIRateLimit             uint64
 	AllowedLinkProtocol      []string
+	// TokenReviewCacheTTL bounds how long a successful client-token review is reused before the token is
+	// checked with the API server again. Nil selects the default; zero reviews every request.
+	TokenReviewCacheTTL *time.Duration
 }
+
+const (
+	// sessionMaxAgeEnv bounds a client-token session from the moment of login.
+	sessionMaxAgeEnv = "ARGO_SERVER_SESSION_MAX_AGE"
+	// sessionIdleTimeoutEnv bounds how long the browser keeps a client-token session without activity; 0 disables it.
+	sessionIdleTimeoutEnv = "ARGO_SERVER_SESSION_IDLE_TIMEOUT"
+
+	defaultSessionMaxAge      = 12 * time.Hour
+	defaultSessionIdleTimeout = 2 * time.Hour
+)
 
 func getResourceCacheNamespace(managedNamespace string) string {
 	if managedNamespace != "" {
@@ -170,10 +184,19 @@ func NewArgoServer(ctx context.Context, opts ArgoServerOpts) (Server, error) {
 	} else {
 		log.Info(ctx, "SSO disabled")
 	}
-	gatekeeper, err := auth.NewGatekeeper(opts.AuthModes, opts.Clients, opts.RestConfig, ssoIf, auth.DefaultClientForAuthorization, opts.Namespace, opts.SSONamespace, opts.Namespaced, resourceCache, envutil.LookupEnvDurationOr(ctx, "ARGO_SERVER_TOKEN_REVIEW_CACHE_TTL", time.Minute))
+	gatekeeper, err := newGatekeeper(ctx, opts, ssoIf, resourceCache, auth.DefaultClientForAuthorization)
 	if err != nil {
 		return nil, err
 	}
+	sessionMaxAge, sessionIdleTimeout, err := sessionTimeouts()
+	if err != nil {
+		return nil, err
+	}
+	session, err := authcookie.NewSession(sessionMaxAge, sessionIdleTimeout, time.Now)
+	if err != nil {
+		return nil, err
+	}
+	log.WithFields(logging.Fields{"maxAge": sessionMaxAge, "idleTimeout": sessionIdleTimeout}).Info(ctx, "Client-token session timeouts")
 	store, err := memorystore.New(&memorystore.Config{
 		Tokens:   opts.APIRateLimit,
 		Interval: time.Second,
@@ -210,7 +233,52 @@ func NewArgoServer(ctx context.Context, opts ArgoServerOpts) (Server, error) {
 		restConfig:               opts.RestConfig,
 		logger:                   log,
 		maxGRPCMessageSize:       maxGRPCMessageSize,
+		session:                  session,
 	}, nil
+}
+
+// newGatekeeper builds the gatekeeper with the token review cache TTL configured on the server.
+func newGatekeeper(ctx context.Context, opts ArgoServerOpts, ssoIf sso.Interface, resourceCache *cache.ResourceCache, clientForAuthorization auth.ClientForAuthorization) (auth.Gatekeeper, error) {
+	tokenReviewCacheTTL := auth.DefaultTokenReviewCacheTTL
+	if opts.TokenReviewCacheTTL != nil {
+		if *opts.TokenReviewCacheTTL < 0 {
+			return nil, errors.New("token review cache TTL must not be negative")
+		}
+		tokenReviewCacheTTL = *opts.TokenReviewCacheTTL
+	}
+	return auth.NewGatekeeper(opts.AuthModes, opts.Clients, opts.RestConfig, ssoIf, clientForAuthorization, opts.Namespace, opts.SSONamespace, opts.Namespaced, resourceCache, tokenReviewCacheTTL)
+}
+
+// sessionTimeouts reads the client-token session timeouts from the environment.
+func sessionTimeouts() (maxAge, idleTimeout time.Duration, err error) {
+	maxAge, err = lookupDuration(sessionMaxAgeEnv, defaultSessionMaxAge)
+	if err != nil {
+		return 0, 0, err
+	}
+	if maxAge <= 0 {
+		return 0, 0, fmt.Errorf("%s must be positive", sessionMaxAgeEnv)
+	}
+	idleTimeout, err = lookupDuration(sessionIdleTimeoutEnv, defaultSessionIdleTimeout)
+	if err != nil {
+		return 0, 0, err
+	}
+	if idleTimeout < 0 {
+		return 0, 0, fmt.Errorf("%s must not be negative", sessionIdleTimeoutEnv)
+	}
+	return maxAge, idleTimeout, nil
+}
+
+// lookupDuration parses an environment variable that holds a Go duration, falling back to def when unset.
+func lookupDuration(name string, def time.Duration) (time.Duration, error) {
+	value := os.Getenv(name)
+	if value == "" {
+		return def, nil
+	}
+	d, err := time.ParseDuration(value)
+	if err != nil {
+		return 0, fmt.Errorf("%s must be a duration such as 30m or 12h: %w", name, err)
+	}
+	return d, nil
 }
 
 var backoff = wait.Backoff{
@@ -447,8 +515,9 @@ func (as *argoServer) newHTTPServer(ctx context.Context, port int, artifactServe
 	log := logging.RequireLoggerFromContext(ctx)
 	endpoint := fmt.Sprintf("localhost:%d", port)
 	ipKeyFunc := httplimit.IPKeyFunc()
+	var ipKeyFuncHeaders []string
 	if ipKeyFuncHeadersStr := env.GetString("IP_KEY_FUNC_HEADERS", ""); ipKeyFuncHeadersStr != "" {
-		ipKeyFuncHeaders := strings.Split(ipKeyFuncHeadersStr, ",")
+		ipKeyFuncHeaders = strings.Split(ipKeyFuncHeadersStr, ",")
 		ipKeyFunc = httplimit.IPKeyFunc(ipKeyFuncHeaders...)
 	}
 
@@ -460,7 +529,12 @@ func (as *argoServer) newHTTPServer(ctx context.Context, port int, artifactServe
 
 	mux := http.NewServeMux()
 	loggingInterceptor := accesslog.NewLoggingInterceptor(log)
-	handler := rateLimitMiddleware.Handle(loggingInterceptor.Interceptor(mux))
+	handler := as.clientSession(mux)
+	handler = loggingInterceptor.Interceptor(handler)
+	handler = rateLimitMiddleware.Handle(handler)
+	if len(ipKeyFuncHeaders) > 0 {
+		handler = newMultiValueHeaderWarning(ipKeyFuncHeaders, log)(handler)
+	}
 	dialOpts := []grpc.DialOption{
 		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(as.maxGRPCMessageSize)),
 	}
@@ -567,6 +641,104 @@ func (as *argoServer) newHTTPServer(ctx context.Context, port int, artifactServe
 	// we only enable HTST if we are secure mode, otherwise you would never be able access the UI
 	mux.HandleFunc("/", static.NewFilesServer(as.baseHRef, as.tlsConfig != nil && as.hsts, as.xframeOptions, as.accessControlAllowOrigin, ui.Embedded).ServerFiles)
 	return handler
+}
+
+// clientSession enforces the timeouts of the browser sessions that /auth/token creates.
+// A session past its absolute deadline is removed from the request before any handler or the gatekeeper
+// sees it, and the browser is told to forget it, so the request continues as an anonymous one.
+// An active session is re-issued once a minute so its idle timeout slides with activity.
+// Cookies this process did not sign, such as SSO cookies, are left alone.
+func (as *argoServer) clientSession(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if as.session == nil || r.URL.Path == tokenLoginEndpoint || r.URL.Path == logout.LogoutEndpoint {
+			next.ServeHTTP(w, r)
+			return
+		}
+		state := as.session.Inspect(r)
+		switch state.Status {
+		case authcookie.ExpiredSession:
+			as.serverLogger().WithField("path", r.URL.Path).Info(r.Context(), "Rejecting client-token session past its max age")
+			authcookie.ClearAuthCookie(w, authcookie.NormalizePath(as.baseHRef), requestSecure(r))
+			withoutCookies(r, authcookie.AuthorizationCookieName, authcookie.SessionExpiryCookieName)
+		case authcookie.ActiveSession:
+			if state.RenewDue {
+				as.session.Renew(w, state, authcookie.NormalizePath(as.baseHRef), requestSecure(r))
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// serverLogger returns the server logger, which HTTP handlers mounted outside the gRPC interceptors lack in their context.
+func (as *argoServer) serverLogger() logging.Logger {
+	if as.logger != nil {
+		return as.logger
+	}
+	return logging.NewSlogLogger(logging.Info, logging.Text)
+}
+
+// newMultiValueHeaderWarning returns middleware that logs one warning the first time a request carries more than
+// one value in any of headers. For the rate-limit key headers that usually means the ingress forwards client-supplied
+// values, so clients can choose their own rate-limit key.
+func newMultiValueHeaderWarning(headers []string, log logging.Logger) func(http.Handler) http.Handler {
+	var once sync.Once
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if header := multiValueHeader(r, headers); header != "" {
+				once.Do(func() {
+					log.WithField("header", header).Warn(r.Context(), "A rate-limit key header arrived with several values; the ingress may be forwarding client-supplied values, so clients can choose their own rate-limit key")
+				})
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// multiValueHeader returns the first of headers that the request sends more than once or as a comma-separated list, or "".
+func multiValueHeader(r *http.Request, headers []string) string {
+	for _, header := range headers {
+		values := r.Header.Values(header)
+		if len(values) > 1 {
+			return header
+		}
+		for _, value := range values {
+			if strings.Contains(value, ",") {
+				return header
+			}
+		}
+	}
+	return ""
+}
+
+// requestSecure reports whether the browser reached the server over TLS, directly or through an ingress that sets X-Forwarded-Proto.
+func requestSecure(r *http.Request) bool {
+	return r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+}
+
+// withoutCookies removes the named cookies from the request, leaving every other cookie in place.
+func withoutCookies(r *http.Request, names ...string) {
+	var kept []string
+	for _, line := range r.Header.Values("Cookie") {
+		parsed := (&http.Request{Header: http.Header{"Cookie": []string{line}}}).Cookies()
+		var remaining []string
+		for _, c := range parsed {
+			if !slices.Contains(names, c.Name) {
+				remaining = append(remaining, c.String())
+			}
+		}
+		if len(remaining) == len(parsed) {
+			kept = append(kept, line)
+			continue
+		}
+		if len(remaining) > 0 {
+			kept = append(kept, strings.Join(remaining, "; "))
+		}
+	}
+	if len(kept) == 0 {
+		r.Header.Del("Cookie")
+		return
+	}
+	r.Header["Cookie"] = kept
 }
 
 func (as *argoServer) authenticatedHandler(next http.Handler) http.Handler {

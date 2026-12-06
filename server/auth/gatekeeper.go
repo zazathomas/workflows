@@ -82,6 +82,9 @@ type gatekeeper struct {
 // SelfSubjectReview is remembered.
 const tokenReviewCacheSize = 1000
 
+// DefaultTokenReviewCacheTTL is how long a successful client-token review is remembered when no TTL is configured.
+const DefaultTokenReviewCacheTTL = time.Minute
+
 func NewGatekeeper(modes Modes, clients *servertypes.Clients, restConfig *rest.Config, ssoIf sso.Interface, clientForAuthorization ClientForAuthorization, namespace string, ssoNamespace string, namespaced bool, resourceCache *cache.ResourceCache, tokenReviewCacheTTL time.Duration) (Gatekeeper, error) {
 	if len(modes) == 0 {
 		return nil, fmt.Errorf("must specify at least one auth mode")
@@ -103,7 +106,8 @@ func NewGatekeeper(modes Modes, clients *servertypes.Clients, restConfig *rest.C
 // reviewToken validates the caller's credentials with the API server via a SelfSubjectReview.
 // Endpoints that never call Kubernetes would otherwise accept any token that merely looks like a
 // bearer token. Successful reviews are remembered for tokenReviewCacheTTL so that the API server
-// is not consulted on every request; failures are never cached.
+// is not consulted on every request; failures are never cached. The TTL is therefore also how long
+// a token revoked in Kubernetes keeps working, and it is exposed as --token-review-cache-ttl.
 func (s *gatekeeper) reviewToken(ctx context.Context, authorization string, kubeClient kubernetes.Interface) error {
 	digest := sha256.Sum256([]byte(authorization))
 	key := hex.EncodeToString(digest[:])

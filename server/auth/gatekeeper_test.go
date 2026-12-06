@@ -198,6 +198,17 @@ func TestServer_GetWFClient(t *testing.T) {
 		}
 		assert.Equal(t, 2, *reviews, "a zero TTL disables the cache")
 	})
+	t.Run("ClientTokenReviewCachedForDefaultTTL", func(t *testing.T) {
+		// --token-review-cache-ttl and ARGO_SERVER_TOKEN_REVIEW_CACHE_TTL both fall back to this default.
+		accepting, reviews := reviewingClientForAuthorization(nil)
+		g, err := NewGatekeeper(Modes{Client: true}, clients, &rest.Config{Username: "my-username"}, nil, accepting, "", "", true, resourceCache, DefaultTokenReviewCacheTTL)
+		require.NoError(t, err)
+		for range 2 {
+			_, err = g.Context(x(logging.TestContext(t.Context()), "Bearer one"))
+			require.NoError(t, err)
+		}
+		assert.Equal(t, 1, *reviews, "the default TTL caches a successful review")
+	})
 	t.Run("Server", func(t *testing.T) {
 		g, err := NewGatekeeper(Modes{Server: true}, clients, &rest.Config{Username: "my-username"}, nil, clientForAuthorization, "", "", true, resourceCache, time.Minute)
 		require.NoError(t, err)

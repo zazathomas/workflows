@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
 
 	"google.golang.org/grpc/metadata"
 
@@ -14,11 +13,18 @@ import (
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 )
 
+// tokenLoginEndpoint validates caller credentials before creating a browser session.
+const tokenLoginEndpoint = "/auth/token"
+
 // tokenLoginHandler validates caller credentials before creating a browser session.
 func (as *argoServer) tokenLoginHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
 		http.Error(w, "POST required", http.StatusMethodNotAllowed)
+		return
+	}
+	if as.session == nil {
+		http.Error(w, "client-token sessions are not configured", http.StatusInternalServerError)
 		return
 	}
 	origin, err := url.Parse(r.Header.Get("Origin"))
@@ -44,10 +50,7 @@ func (as *argoServer) tokenLoginHandler(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "client authentication is unavailable", http.StatusForbidden)
 		return
 	}
-	logger := as.logger
-	if logger == nil {
-		logger = logging.NewSlogLogger(logging.Info, logging.Text)
-	}
+	logger := as.serverLogger()
 	ctx := logging.WithLogger(r.Context(), logger)
 	ctx = metadata.NewIncomingContext(ctx, metadata.Pairs(authcookie.AuthorizationMetadataKey, token))
 	authenticated, err := as.gatekeeper.Context(ctx)
@@ -59,7 +62,7 @@ func (as *argoServer) tokenLoginHandler(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "client authentication is unavailable", http.StatusForbidden)
 		return
 	}
-	secure := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
-	authcookie.SetAuthCookie(w, token, authcookie.NormalizePath(as.baseHRef), time.Time{}, secure)
+	// The session carries the token for the idle timeout and no longer than its max age.
+	as.session.Issue(w, token, authcookie.NormalizePath(as.baseHRef), requestSecure(r))
 	w.WriteHeader(http.StatusNoContent)
 }

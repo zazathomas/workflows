@@ -3,9 +3,11 @@ server:
     registry: ghcr.io
     repository: zazathomas/workflows
     tag: '4.1.6'
-  # Use only with a trusted ingress that overwrites X-Forwarded-For.
-  # When combining with existing values, retain the existing extraEnv entries.
-  extraEnv:
-    - name: IP_KEY_FUNC_HEADERS
-      value: X-Forwarded-For
-    # Configure notification delivery on the separate fork worker.
+  # This list replaces the chart's `server.extraEnv`. When combining with existing
+  # values, start from `helm get values RELEASE -n argo` and keep the entries you need.
+  extraEnv: []
+    # Rate-limit clients by a request header. Uncomment only behind a trusted ingress
+    # that overwrites X-Forwarded-For; otherwise clients can choose their own rate-limit
+    # key. The server logs a warning when the header arrives with several values.
+    # - name: IP_KEY_FUNC_HEADERS
+    #   value: X-Forwarded-For

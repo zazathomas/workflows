@@ -8,7 +8,10 @@ Set these on the **argo-server Deployment**, never in the upstream controller's 
 | `ARGO_SERVER_RUN_ACTION_ALLOW_HOSTS` | Comma-separated exact DNS hostnames users may open from [Run actions](run-actions.md). Empty (default) offers no links. Malformed names stop the server. This policy grants no server egress. |
 | `ARGO_SERVER_RUNNER_BROKERS` | JSON array of standalone [runner broker](runner-broker.md) admin endpoints (`namespace`, `pool`, `url`, `tokenFile` or `token`, optional `caFile` or `caPEM`) used by the Runner Fleet page and live remote step logs. Empty (default) disables Runner Fleet integration. |
 | `ARGO_SERVER_RUNNER_BROKERS_FILE` | Path to a JSON file with the same schema as `ARGO_SERVER_RUNNER_BROKERS`. Set at most one of the two variables. |
-| `IP_KEY_FUNC_HEADERS` | Header names used for HTTP rate-limit keys, for the API limiter. The deployment examples use `X-Forwarded-For`; only enable it behind an ingress that overwrites the header. |
+| `IP_KEY_FUNC_HEADERS` | Header names used for HTTP rate-limit keys, for the API limiter. The deployment examples show `X-Forwarded-For` commented out; enable it only behind an ingress that overwrites the header. The server logs one warning when a configured header arrives with several values. |
+| `ARGO_SERVER_SESSION_MAX_AGE` | How long after a token sign-in the server accepts the browser session, however active it is. A Go duration; default `12h`. See [Client-token sessions](deployment.md#client-token-sessions). |
+| `ARGO_SERVER_SESSION_IDLE_TIMEOUT` | How long the browser keeps a client-token session without a request; activity re-issues the cookie up to the max age. A Go duration; default `2h`, and `0` keeps the session for the max age. |
+| `ARGO_SERVER_TOKEN_REVIEW_CACHE_TTL` | How long a successful client-token review is reused before the token is checked again; `--token-review-cache-ttl` overrides it. A Go duration; default `1m`, and `0` reviews every request. |
 
 All other argo-server runtime variables keep their upstream meaning; see [upstream's reference](https://argo-workflows.readthedocs.io/en/latest/environment-variables/).
 

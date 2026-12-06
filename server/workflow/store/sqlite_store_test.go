@@ -1,6 +1,7 @@
 package store
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"testing"
@@ -54,6 +55,8 @@ func TestInitDB(t *testing.T) {
 		require.NoError(t, err)
 		assert.Contains(t, indexes, "idx_instanceid")
 		assert.Contains(t, indexes, "idx_name_value")
+		assert.Contains(t, indexes, "idx_name_lower")
+		assert.Contains(t, indexes, "idx_title_lower")
 	})
 	t.Run("TestForeignKeysAdded", func(t *testing.T) {
 		err = sqlitex.Execute(conn, `pragma foreign_key_list('argo_workflows_labels')`, &sqlitex.ExecOptions{
@@ -99,6 +102,7 @@ func TestStoreOperation(t *testing.T) {
 	t.Run("TestUpdateWorkflow", func(t *testing.T) {
 		wf := generateWorkflow(now, 0)
 		wf.Labels["test-label-2"] = "value-2"
+		wf.Annotations = map[string]string{annotationKeyTitle: "Updated title"}
 		require.NoError(t, store.Update(wf))
 		// workflow is updated
 		require.NoError(t, sqlitex.Execute(conn, `select workflow from argo_workflows where uid = 'uid-0'`, &sqlitex.ExecOptions{
@@ -109,6 +113,8 @@ func TestStoreOperation(t *testing.T) {
 				return nil
 			},
 		}))
+		// the title column follows the annotation
+		assertTitle(t, conn, "uid-0", "Updated title")
 		require.NoError(t, sqlitex.Execute(conn, `select count(*) from argo_workflows_labels where name = 'test-label-2' and value = 'value-2'`, &sqlitex.ExecOptions{
 			ResultFunc: func(stmt *sqlite.Stmt) error {
 				assert.Equal(t, 1, stmt.ColumnInt(0))
@@ -231,6 +237,92 @@ func TestStoreOperation(t *testing.T) {
 		num, err := store.CountWorkflows(ctx, "argo", "", "", "", metav1.ListOptions{})
 		require.NoError(t, err)
 		assert.Equal(t, int64(9), num)
+	})
+}
+
+// assertTitle checks the title column of the stored workflow with the given uid.
+func assertTitle(t *testing.T, conn *sqlite.Conn, uid, expected string) {
+	t.Helper()
+	found := false
+	err := sqlitex.Execute(conn, `select title from argo_workflows where uid = ?`, &sqlitex.ExecOptions{
+		Args: []any{uid},
+		ResultFunc: func(stmt *sqlite.Stmt) error {
+			found = true
+			assert.Equal(t, expected, stmt.ColumnText(0))
+			return nil
+		},
+	})
+	require.NoError(t, err)
+	require.True(t, found, "workflow %s not stored", uid)
+}
+
+func TestTitleColumn(t *testing.T) {
+	conn, err := initDB()
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		require.NoError(t, conn.Close())
+	})
+	store := SQLiteStore{conn: conn, instanceService: instanceid.NewService("my-instanceid")}
+	ctx := logging.TestContext(t.Context())
+	now := time.Now().UTC()
+
+	titled := generateWorkflow(now, 0)
+	titled.Annotations = map[string]string{annotationKeyTitle: "Nightly 100%_! report"}
+	require.NoError(t, store.Add(titled))
+	untitled := generateWorkflow(now, 1)
+	require.NoError(t, store.Add(untitled))
+
+	t.Run("TestTitleStored", func(t *testing.T) {
+		assertTitle(t, conn, "uid-0", "Nightly 100%_! report")
+		// no annotation, no title
+		assertTitle(t, conn, "uid-1", "")
+	})
+	t.Run("TestTitleUpdated", func(t *testing.T) {
+		untitled.Annotations = map[string]string{annotationKeyTitle: "Re-run"}
+		require.NoError(t, store.Update(untitled))
+		assertTitle(t, conn, "uid-1", "Re-run")
+		// removing the annotation empties the column rather than leaving the old title behind
+		untitled.Annotations = nil
+		require.NoError(t, store.Update(untitled))
+		assertTitle(t, conn, "uid-1", "")
+	})
+	t.Run("TestTitleReplaced", func(t *testing.T) {
+		untitled.Annotations = map[string]string{annotationKeyTitle: "Replaced"}
+		require.NoError(t, store.Replace([]any{titled, untitled}, "1"))
+		assertTitle(t, conn, "uid-0", "Nightly 100%_! report")
+		assertTitle(t, conn, "uid-1", "Replaced")
+		untitled.Annotations = nil
+		require.NoError(t, store.Replace([]any{titled, untitled}, "2"))
+		assertTitle(t, conn, "uid-1", "")
+	})
+	t.Run("TestNameTitleContains", func(t *testing.T) {
+		// Searching by title matches case-insensitively, treats LIKE metacharacters as literal text
+		// and still finds workflows by name.
+		for _, tt := range []struct {
+			name, term string
+			want       []string
+		}{
+			{name: "title, case-insensitive", term: "NIGHTLY 100%_! REPORT", want: []string{"workflow-0"}},
+			{name: "title, LIKE metacharacters are literal", term: "100%_!", want: []string{"workflow-0"}},
+			{name: "escaped metacharacters do not act as wildcards", term: "100x_!", want: nil},
+			{name: "name", term: "WORKFLOW-1", want: []string{"workflow-1"}},
+			{name: "name or title", term: "R", want: []string{"workflow-0", "workflow-1"}},
+			{name: "no match", term: "does-not-exist", want: nil},
+		} {
+			t.Run(tt.name, func(t *testing.T) {
+				listOptions := metav1.ListOptions{Limit: 10, FieldSelector: "ext.nameTitleContains=" + hex.EncodeToString([]byte(tt.term))}
+				wfList, err := store.ListWorkflows(ctx, "argo", "", "", "", listOptions)
+				require.NoError(t, err)
+				var names []string
+				for _, wf := range wfList.Items {
+					names = append(names, wf.Name)
+				}
+				assert.ElementsMatch(t, tt.want, names)
+				num, err := store.CountWorkflows(ctx, "argo", "", "", "", listOptions)
+				require.NoError(t, err)
+				assert.Equal(t, int64(len(tt.want)), num)
+			})
+		}
 	})
 }
 

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/upper/db/v4"
@@ -32,6 +33,9 @@ const (
 	// Default timeout in seconds for database queries in GetWorkflowForEstimator to prevent blocking workflow execution
 	// Can be overridden by WORKFLOW_ESTIMATION_DB_QUERY_TIMEOUT_SECONDS environment variable
 	defaultEstimationDBQueryTimeoutSeconds = 5
+	// How long the startup probe for the archive's title column may take before it is left to the
+	// first search by title to repeat.
+	titleColumnProbeTimeout = 5 * time.Second
 )
 
 type archivedWorkflowMetadata struct {
@@ -96,6 +100,7 @@ type workflowArchive struct {
 	managedNamespace  string
 	instanceIDService instanceid.Service
 	dbType            sqldb.DBType
+	titleColumn       archiveTitleColumn
 }
 
 func (r *workflowArchive) IsEnabled() bool {
@@ -104,7 +109,93 @@ func (r *workflowArchive) IsEnabled() bool {
 
 // NewWorkflowArchive returns a new workflowArchive
 func NewWorkflowArchive(sessionProxy *sqldb.SessionProxy, clusterName, managedNamespace string, instanceIDService instanceid.Service) WorkflowArchive {
-	return &workflowArchive{sessionProxy: sessionProxy, clusterName: clusterName, managedNamespace: managedNamespace, instanceIDService: instanceIDService, dbType: sessionProxy.DBType()}
+	archive := &workflowArchive{sessionProxy: sessionProxy, clusterName: clusterName, managedNamespace: managedNamespace, instanceIDService: instanceIDService, dbType: sessionProxy.DBType()}
+	// Find out now whether the database has the title column, so that the first search by title does
+	// not have to. The archive is created without a context to log with, so this probe is
+	// best-effort: when it fails here it is repeated, and logged, when a search next needs the answer.
+	ctx, cancel := context.WithTimeout(context.Background(), titleColumnProbeTimeout)
+	defer cancel()
+	if sess := sessionProxy.Session(ctx); sess != nil {
+		if exists, err := archiveHasTitleColumn(sess, archive.dbType); err == nil {
+			archive.titleColumn.remember(exists)
+		}
+	}
+	return archive
+}
+
+// archiveTitleColumn remembers whether argo_archived_workflows has the generated title column added
+// by the migration. An archive without it keeps working: title searches then extract the annotation
+// from the workflow JSON of every row, as they did before the column existed.
+//
+// Only a definitive answer from the database is remembered, so a probe that fails (for example,
+// because the database is unreachable) is repeated the next time the answer is needed rather than
+// pinning the archive to the slower search.
+type archiveTitleColumn struct {
+	mtx    sync.Mutex
+	known  bool
+	exists bool
+}
+
+// remember records a definitive answer.
+func (c *archiveTitleColumn) remember(exists bool) {
+	c.mtx.Lock()
+	defer c.mtx.Unlock()
+	c.known, c.exists = true, exists
+}
+
+// use reports whether a title search can read the title from the indexed column rather than from
+// the workflow JSON, probing the database if the answer is not known yet. Nothing is probed unless
+// the options actually search by title.
+func (c *archiveTitleColumn) use(ctx context.Context, s db.Session, dialect sqldb.DBType, options sutils.ListOptions) bool {
+	if options.NameTitleContains == "" {
+		return false
+	}
+	c.mtx.Lock()
+	defer c.mtx.Unlock()
+	if c.known {
+		return c.exists
+	}
+	logger := logging.RequireLoggerFromContext(ctx)
+	exists, err := archiveHasTitleColumn(s, dialect)
+	if err != nil {
+		logger.WithError(err).Warn(ctx, "Unable to tell whether the workflow archive has a title column; searching by title extracts the title from the workflow JSON until the database can be queried")
+		return false
+	}
+	c.known, c.exists = true, exists
+	if exists {
+		logger.Debug(ctx, "Workflow archive has a title column")
+	} else {
+		logger.Warn(ctx, "Workflow archive has no title column; searching by title extracts the title from the workflow JSON. Run the database migration to index title searches")
+	}
+	return exists
+}
+
+// archiveTitleColumnQuery tells whether the archive table has a title column. It is scoped to the
+// schema in which the archive queries resolve the table, so that a same-named table in another
+// schema cannot produce a false positive.
+func archiveTitleColumnQuery(dialect sqldb.DBType) string {
+	scope := "table_schema = database()"
+	if dialect == sqldb.Postgres {
+		scope = "table_catalog = current_database() and table_schema = current_schema()"
+	}
+	return "select 1 from information_schema.columns where table_name = '" + archiveTableName + "' and column_name = 'title' and " + scope
+}
+
+func archiveHasTitleColumn(s db.Session, dialect sqldb.DBType) (exists bool, err error) {
+	rows, err := s.SQL().Query(archiveTitleColumnQuery(dialect))
+	if err != nil {
+		return false, err
+	}
+	defer func() {
+		tmpErr := rows.Close()
+		if err == nil {
+			err = tmpErr
+		}
+	}()
+	if rows.Next() {
+		return true, nil
+	}
+	return false, rows.Err()
 }
 
 func (r *workflowArchive) ArchiveWorkflow(ctx context.Context, wf *wfv1.Workflow) error {
@@ -197,7 +288,7 @@ func (r *workflowArchive) ListWorkflows(ctx context.Context, options sutils.List
 				Where(r.clusterManagedNamespaceAndInstanceID())
 
 			var err error
-			selectQuery, err = BuildArchivedWorkflowSelector(selectQuery, archiveTableName, archiveLabelsTableName, r.dbType, options, false)
+			selectQuery, err = BuildArchivedWorkflowSelector(selectQuery, archiveTableName, archiveLabelsTableName, r.dbType, options, false, r.titleColumn.use(ctx, s, r.dbType, options))
 			if err != nil {
 				return err
 			}
@@ -222,7 +313,7 @@ func (r *workflowArchive) ListWorkflows(ctx context.Context, options sutils.List
 				Where(r.clusterManagedNamespaceAndInstanceID())
 
 			var err error
-			cteSelector, err = BuildArchivedWorkflowSelector(cteSelector, archiveTableName, archiveLabelsTableName, r.dbType, options, false)
+			cteSelector, err = BuildArchivedWorkflowSelector(cteSelector, archiveTableName, archiveLabelsTableName, r.dbType, options, false, r.titleColumn.use(ctx, s, r.dbType, options))
 			if err != nil {
 				return err
 			}
@@ -363,7 +454,7 @@ func (r *workflowArchive) CountWorkflows(ctx context.Context, options sutils.Lis
 			Where(r.clusterManagedNamespaceAndInstanceID())
 
 		var err error
-		selector, err = BuildArchivedWorkflowSelector(selector, archiveTableName, archiveLabelsTableName, r.dbType, options, true)
+		selector, err = BuildArchivedWorkflowSelector(selector, archiveTableName, archiveLabelsTableName, r.dbType, options, true, r.titleColumn.use(ctx, s, r.dbType, options))
 		if err != nil {
 			return err
 		}
@@ -493,7 +584,7 @@ func (r *workflowArchive) HasMoreWorkflows(ctx context.Context, options sutils.L
 
 		if len(options.LabelRequirements) > 0 || options.HasSubstringSearch() {
 			var err error
-			selector, err = BuildArchivedWorkflowSelector(selector, archiveTableName, archiveLabelsTableName, r.dbType, options, false)
+			selector, err = BuildArchivedWorkflowSelector(selector, archiveTableName, archiveLabelsTableName, r.dbType, options, false, r.titleColumn.use(ctx, s, r.dbType, options))
 			if err != nil {
 				return err
 			}
@@ -686,12 +777,13 @@ func (r *workflowArchive) GetWorkflowForEstimator(ctx context.Context, namespace
 			And(phaseEqual(string(wfv1.NodeSucceeded)))
 
 		var err error
-		selector, err = BuildArchivedWorkflowSelector(selector, archiveTableName, archiveLabelsTableName, r.dbType, sutils.ListOptions{
+		options := sutils.ListOptions{
 			Namespace:         namespace,
 			LabelRequirements: requirements,
 			Limit:             1,
 			Offset:            0,
-		}, false)
+		}
+		selector, err = BuildArchivedWorkflowSelector(selector, archiveTableName, archiveLabelsTableName, r.dbType, options, false, r.titleColumn.use(ctx, s, r.dbType, options))
 		if err != nil {
 			return err
 		}

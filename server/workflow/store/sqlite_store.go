@@ -22,12 +22,19 @@ import (
 )
 
 const (
-	workflowTableName        = "argo_workflows"
-	workflowLabelsTableName  = "argo_workflows_labels"
+	workflowTableName       = "argo_workflows"
+	workflowLabelsTableName = "argo_workflows_labels"
+	// annotationKeyTitle is the annotation the UI displays as a workflow's title. It is stored in
+	// its own indexed column so that searching by title does not have to parse the workflow JSON of
+	// every row.
+	annotationKeyTitle = "workflows.argoproj.io/title"
+	// The title column sits before the workflow column: SQLite keeps large values in overflow pages,
+	// so reading a column that follows the workflow JSON means walking those pages for every row.
 	tableInitializationQuery = `create table if not exists argo_workflows (
   uid varchar(128) not null,
   instanceid varchar(64),
   name varchar(256),
+  title text not null default '',
   namespace varchar(256),
   phase varchar(25),
   startedat timestamp,
@@ -37,6 +44,8 @@ const (
   primary key (uid)
 );
 create index if not exists idx_instanceid on argo_workflows (instanceid);
+create index if not exists idx_name_lower on argo_workflows (lower(name));
+create index if not exists idx_title_lower on argo_workflows (lower(title));
 create table if not exists argo_workflows_labels (
   uid varchar(128) not null,
   name varchar(317) not null,
@@ -46,7 +55,7 @@ create table if not exists argo_workflows_labels (
 );
 create index if not exists idx_name_value on argo_workflows_labels (name, value);
 `
-	insertWorkflowQuery      = `insert into argo_workflows (uid, instanceid, name, namespace, phase, startedat, finishedat, workflow, resourceversion) values (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+	insertWorkflowQuery      = `insert into argo_workflows (uid, instanceid, name, title, namespace, phase, startedat, finishedat, workflow, resourceversion) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 	insertWorkflowLabelQuery = `insert into argo_workflows_labels (uid, name, value) values (?, ?, ?)`
 	deleteWorkflowQuery      = `delete from argo_workflows where uid = ?`
 )
@@ -101,7 +110,7 @@ where instanceid = ?
 `
 	args := []any{s.instanceService.InstanceID()}
 
-	query, args, err = persist.BuildWorkflowSelector(query, args, workflowTableName, workflowLabelsTableName, sqldb.SQLite, options, false)
+	query, args, err = persist.BuildWorkflowSelector(query, args, workflowTableName, workflowLabelsTableName, sqldb.SQLite, options, false, true)
 	if err != nil {
 		return nil, err
 	}
@@ -144,7 +153,7 @@ where instanceid = ?
 
 	options.Limit = 0
 	options.Offset = 0
-	query, args, err = persist.BuildWorkflowSelector(query, args, workflowTableName, workflowLabelsTableName, sqldb.SQLite, options, true)
+	query, args, err = persist.BuildWorkflowSelector(query, args, workflowTableName, workflowLabelsTableName, sqldb.SQLite, options, true, true)
 	if err != nil {
 		return 0, err
 	}
@@ -258,7 +267,7 @@ func (s *SQLiteStore) upsertWorkflow(wf *wfv1.Workflow) error {
 	}
 	err = sqlitex.Execute(s.conn, insertWorkflowQuery,
 		&sqlitex.ExecOptions{
-			Args: []any{string(wf.UID), s.instanceService.InstanceID(), wf.Name, wf.Namespace, wf.Status.Phase, wf.Status.StartedAt.Time, wf.Status.FinishedAt.Time, string(workflow), wf.ResourceVersion},
+			Args: []any{string(wf.UID), s.instanceService.InstanceID(), wf.Name, workflowTitle(wf), wf.Namespace, wf.Status.Phase, wf.Status.StartedAt.Time, wf.Status.FinishedAt.Time, string(workflow), wf.ResourceVersion},
 		},
 	)
 	if err != nil {
@@ -280,6 +289,11 @@ func (s *SQLiteStore) upsertWorkflow(wf *wfv1.Workflow) error {
 		}
 	}
 	return nil
+}
+
+// workflowTitle returns the workflow's title annotation, which is stored in the title column.
+func workflowTitle(wf *wfv1.Workflow) string {
+	return wf.GetAnnotations()[annotationKeyTitle]
 }
 
 func (s *SQLiteStore) replaceWorkflows(workflows []*wfv1.Workflow) error {
@@ -306,17 +320,18 @@ func (s *SQLiteStore) replaceWorkflows(workflows []*wfv1.Workflow) error {
 		stmt.BindText(1, string(wf.UID))
 		stmt.BindText(2, s.instanceService.InstanceID())
 		stmt.BindText(3, wf.Name)
-		stmt.BindText(4, wf.Namespace)
-		stmt.BindText(5, string(wf.Status.Phase))
-		stmt.BindText(6, wf.Status.StartedAt.String())
-		stmt.BindText(7, wf.Status.FinishedAt.String())
+		stmt.BindText(4, workflowTitle(wf))
+		stmt.BindText(5, wf.Namespace)
+		stmt.BindText(6, string(wf.Status.Phase))
+		stmt.BindText(7, wf.Status.StartedAt.String())
+		stmt.BindText(8, wf.Status.FinishedAt.String())
 		var workflow []byte
 		workflow, err = json.Marshal(wf)
 		if err != nil {
 			return err
 		}
-		stmt.BindText(8, string(workflow))
-		stmt.BindText(9, wf.ResourceVersion)
+		stmt.BindText(9, string(workflow))
+		stmt.BindText(10, wf.ResourceVersion)
 		if _, err = stmt.Step(); err != nil {
 			return err
 		}

@@ -27,6 +27,7 @@ import (
 // setupMySQLArchiveTest starts a MySQL or MariaDB container, runs migrations, and returns a WorkflowArchive.
 func setupMySQLArchiveTest(ctx context.Context, t *testing.T, v usqldb.MySQLVariant) WorkflowArchive {
 	t.Helper()
+	skipWithoutDocker(t)
 
 	c, err := testmysql.Run(ctx,
 		v.Image,

@@ -3,7 +3,7 @@
 Use native Argo templates for Kubernetes steps and the `runner` executor plugin for remote steps.
 The stock controller and agent run both kinds of step without `disableAgentPodCreation`.
 The plugin submits the resolved step and polls for its result over HTTPS.
-The standalone broker keeps queue and attempt state in PostgreSQL and stores job credentials encrypted under its own key; the remote `argo-runner` still enrolls and polls over its existing signed protocol.
+The standalone broker keeps queue and attempt state in PostgreSQL and stores job credentials encrypted under a keyring of local keys or under data keys wrapped by your key management service; the remote `argo-runner` still enrolls and polls over its existing signed protocol.
 Neither the broker nor remote workers need Kubernetes credentials.
 
 ## Install for one trust domain
@@ -17,6 +17,7 @@ Each broker deployment serves one namespace and pool; use separate credentials a
    Run `argo-runner-broker migrate` with `BROKER_DATABASE_URL` before starting the broker.
 3. In `runner-system`, create Secrets `runner-broker-database` (key `url`), `runner-broker-tls` (`tls.crt` and `tls.key`), and `runner-broker-plugin` (`token`).
    Generate the key that encrypts stored credentials and keep it in the Secret `runner-broker-credential-key` (key `key`); [Manage credentials](#manage-credentials) describes how the broker uses it.
+   Store this Secret in a different backup set from the database, because a database backup plus the key reveals every credential.
 
    ```bash
    argo-runner-broker credential keygen \
@@ -55,12 +56,16 @@ If the template uses Argo `retryStrategy`, also include `retry: "{{retries}}"` i
 Repeated plugin calls with the same workflow UID, node name, retry index, and input body return the same job.
 If a worker misses its lease, the broker can give the job another attempt; it rejects results and uploads from the previous claim.
 Jobs with external side effects still need idempotency because execution is at least once.
-The broker asks the worker to stop on heartbeat if Argo has not polled the step for two minutes or the deadline expires.
+Each poll of the step refreshes the job's interest window, which lasts `BROKER_INTEREST_SECONDS` (default `900`, or 15 minutes).
+The broker asks the worker to stop on heartbeat once Argo has not polled the step for that long or the deadline expires.
+Maintenance that stops the controller's agent from polling for longer than the interest window, such as a controller upgrade, a leader election, or an agent pod restart, fails every in-flight remote step in the pool, even on healthy workers.
+Raise `BROKER_INTEREST_SECONDS` before such maintenance, lower it again afterwards, and set the same value on every replica.
 The deadline includes time spent queued and defaults to 30 minutes.
 
 The broker supports parameters, inline raw inputs and UTF-8 output artifacts, with a combined maximum of four artifacts and caps of 256 KiB on aggregate input data and on each output.
 Logs are persisted in PostgreSQL with a per-attempt cap of 1 MiB.
-To enable the operator-scoped **Runner Fleet** page (`/runners`) and live remote step log streaming in the Run's Logs panel, configure a dedicated `BROKER_ADMIN_TOKEN_FILE` on each broker and point `argo-server` at those brokers with `ARGO_SERVER_RUNNER_BROKERS` or `ARGO_SERVER_RUNNER_BROKERS_FILE`.
+To enable the operator-scoped **Runner Fleet** page (`/runners`) and live remote step log streaming in the Run's Logs panel, configure [scoped admin tokens](#scoped-admin-tokens) on each broker with `BROKER_ADMIN_TOKENS_FILE` and point `argo-server` at those brokers with `ARGO_SERVER_RUNNER_BROKERS` or `ARGO_SERVER_RUNNER_BROKERS_FILE`.
+Each open Logs panel holds one live stream, and an argo-server replica serves at most `ARGO_SERVER_MAX_REMOTE_LOG_STREAMS` of them at once (default `64`); a stream opened beyond that cap answers `429` with `Retry-After`.
 Viewing the Runner Fleet page and draining or revoking workers requires caller-scoped authentication (client auth or SSO with RBAC) with Kubernetes RBAC to `update` `workflowtasksets` in the pool's namespace.
 Managing credentials needs the same access plus `update` on `secrets` in the pool's namespace; see [Manage credentials](#manage-credentials).
 Streaming live logs for a remote step requires read access to the Workflow in Kubernetes.
@@ -73,43 +78,160 @@ Drain any old runs before updating argo-server; the embedded dispatcher and its 
 For rollback, drain the broker before returning to the previous server image and controller configuration.
 Pending broker jobs do not transfer back to the previous dispatcher.
 
+## Scoped admin tokens
+
+The broker's `/v1/admin/*` endpoints accept bearer tokens, and each token carries a subset of these scopes:
+
+| Scope | What it allows |
+| --- | --- |
+| `fleet:read` | Read the fleet snapshot with `GET /v1/admin/fleet`, which the Runner Fleet page shows. |
+| `fleet:write` | Drain or revoke a worker with `POST /v1/admin/workers/{id}/drain` and `/revoke`. |
+| `credentials:read` | List credentials with `GET /v1/admin/credentials` and read one with `GET /v1/admin/credentials/{name}`; neither returns a value. |
+| `credentials:write` | Store, replace, or delete a credential with `PUT` and `DELETE /v1/admin/credentials/{name}`. |
+| `logs:read` | Read remote step logs with `GET /v1/admin/logs`, which the live log stream polls. |
+
+Set `BROKER_ADMIN_TOKENS_FILE` to a JSON file that lists each token with its scopes, for example one mounted from a Secret:
+
+```json
+[
+  {"token": "<random string for argo-server>", "scopes": ["fleet:read", "logs:read", "credentials:read"]},
+  {"token": "<a different random string for operators>", "scopes": ["fleet:read", "fleet:write", "credentials:read", "credentials:write"]}
+]
+```
+
+Each token has 32 to 128 characters without whitespace, each entry lists at least one known scope, and no token appears twice.
+A file that breaks these rules stops the broker at startup; a later edit that breaks them keeps the last good tokens and logs the reason without echoing a token.
+Send the broker `SIGHUP` to load a changed file without a restart; the same signal also re-reads `BROKER_CREDENTIAL_KEY_FILE`.
+The broker image is distroless and has no shell, so send the signal from a debug container that shares the broker's process namespace, which requires permission to create ephemeral containers:
+
+```bash
+kubectl -n runner-system debug deploy/runner-broker --image=busybox:1.36 --target=broker -- sh -c 'kill -HUP 1'
+```
+
+The broker answers `401` with `WWW-Authenticate: Bearer` when the token is missing or unknown, and `403` naming the missing scope when a valid token lacks it.
+argo-server turns both into a `502` on the Runner Fleet page: the first means the broker rejected the token configured on this server, the second that the token is not allowed to do that on the runner broker.
+
+Give argo-server the smallest set of scopes it needs: `fleet:read` for the Runner Fleet page, `logs:read` for live remote step logs, `credentials:read` for the credentials panel, and `fleet:write` and `credentials:write` only when operators may drain, revoke, or write credentials from the UI.
+To keep the token that argo-server sends on every call read-only, list the write scopes on a second token and configure it as `writeToken` or `writeTokenFile` in that broker's `ARGO_SERVER_RUNNER_BROKERS` entry; argo-server uses it only for the calls that change broker state.
+Keep a separate token with the write scopes for operator tooling that calls the admin API directly, and never place it in argo-server's configuration or the plugin.
+The `argo-runner-broker` commands `mint`, `drain`, `revoke`, and `credential` write to the database directly and need no admin token.
+
+`BROKER_ADMIN_TOKEN_FILE` and `BROKER_ADMIN_TOKEN` hold a single token that carries every scope.
+Use them only when you do not need scopes; `BROKER_ADMIN_TOKENS_FILE` takes precedence when both are set.
+
 ## Manage credentials
 
 Register job credentials on the broker instead of placing `.env` files on runner hosts.
 The broker stores each credential in PostgreSQL with its values encrypted (AES-256-GCM) and injects the values into the job environment only when a runner claims a job that asks for the credential.
-No API returns a value: list, read, and write responses carry the name, the key names, the version, timestamps, and the last writer.
+No API returns a value: list, read, and write responses carry the name, the key names, the version, the key that sealed it, timestamps, the allowlists, and the last writer.
 
 ### Provision the key
 
 1. Generate a key with `argo-runner-broker credential keygen`.
 2. Store the output, unchanged, in the Secret `runner-broker-credential-key` (key `key`) in `runner-system`.
    `broker.yaml` mounts that Secret read-only at `/etc/broker-credential-key/key` and sets `BROKER_CREDENTIAL_KEY_FILE` to the path.
-3. Use the same key on every broker replica and in the operator environment where you run the `credential` commands.
+   The file holds one key, or a [keyring](#rotate-keys-and-use-a-kms) of several keys with one named as current.
+3. Use the same file on every broker replica and in the operator environment where you run the `credential` commands, with the same `BROKER_CREDENTIAL_KMS`.
 
-Without a key the broker still starts, but its credential endpoints answer `503 runner credentials are not configured on this broker` and every job that names a credential fails instead of running.
-Back up the key with the database: the stored values are unreadable without it, and anyone who holds both the key and a database backup can read every credential.
+Without a keyring and without a KMS the broker still starts, but its credential endpoints answer `503 runner credentials are not configured on this broker` and every job that names a credential fails instead of running.
+Back up the key Secret and the PostgreSQL database in separate backup sets with separate access controls.
+The stored values are unreadable without the key, so losing the key loses every credential.
+The key Secret **MUST NOT** be stored in the same backup set as the PostgreSQL database, because anyone who holds both can read every credential.
+With a KMS configured, a database backup alone reveals nothing, because the data keys stay wrapped; keep the KMS key just as separate from the database backups.
 Keep the key off the runner hosts and out of the plugin.
 
 ### Register, rotate, and delete credentials
 
-Run the CLI with the broker configuration (`BROKER_DATABASE_URL`, `BROKER_NAMESPACE`, `BROKER_POOL`, and `BROKER_CREDENTIAL_KEY_FILE`); it writes to the database directly and needs no admin token.
+Run the CLI with the broker configuration (`BROKER_DATABASE_URL`, `BROKER_NAMESPACE`, `BROKER_POOL`, `BROKER_CREDENTIAL_KEY_FILE`, and, when the broker uses one, `BROKER_CREDENTIAL_KMS`); it writes to the database directly and needs no admin token.
 
 ```bash
 argo-runner-broker credential import ansible.env --name ansible  # migrate an existing .env file
+argo-runner-broker credential set deploy-key --from-env deploy.env --allow-service-account deploy --allow-template release-pipeline
 argo-runner-broker credential list
 argo-runner-broker credential delete ansible
 ```
 
 `import` accepts the format the runner used to load from host `.env` files: `KEY=VALUE` lines, `#` comments, optional `export ` prefixes, single or double quotes, and `\n` escapes.
-`set` writes or replaces the entries of one credential without a file.
+`set` writes or replaces the entries of one credential with `--entry KEY=VALUE` flags or a `--from-env FILE`.
+Both take `--allow-service-account` and `--allow-template` to set the credential's [allowlists](#restrict-a-credential-to-selected-workflows).
 You can also open the pool's credentials panel on the Runner Fleet page to list credentials, create or replace one, and delete one.
 A credential name is a DNS-1123 label of at most 32 characters.
 A pool stores at most 64 credentials (a further write fails with `409 credential limit reached`), one job requests at most 16, and the plaintext of one credential is at most 256 KiB.
 
-Replacing a credential with `import`, `set`, or the page creates a new version.
+Replacing a credential with `import`, `set`, or the page creates a new version and replaces its allowlists.
 A claim that starts afterwards receives the new values; an attempt that has already started keeps the values it was given.
-`argo-runner-broker credential rekey` re-encrypts every stored credential under a new key.
-Run it with the current key in `BROKER_CREDENTIAL_KEY_FILE` and a fresh key from `credential keygen`, then restart the broker with the new key.
+`argo-runner-broker credential rekey` re-encrypts every stored credential under the current key: the keyring's current key, or the KMS in envelope mode.
+Run it with the same keyring file and `BROKER_CREDENTIAL_KMS` as the broker, because the commands encrypt what the broker must decrypt.
+It works in batches while the broker keeps serving.
+
+### Rotate keys and use a KMS
+
+The file behind `BROKER_CREDENTIAL_KEY_FILE` is a keyring.
+Each credential row records the key that sealed it (`keyId` in `credential list --json`), new credentials are sealed under the current key, and every key in the keyring opens the rows that name it.
+The file takes three forms:
+
+- one base64 key from `credential keygen`, the original format, which the broker keeps as key `default`;
+- one `id:base64` pair per line, with `#` comments allowed, where the first line names the current key;
+- a JSON object such as `{"current":"k2","keys":{"k1":"<base64>","k2":"<base64>"}}`.
+
+Rotate the local keys without restarting the broker:
+
+1. Add the new key to the file and make it current, keeping the old key in place.
+2. Update the Secret, wait for the kubelet to project the file into each broker pod, and send each broker `SIGHUP` as [described above](#scoped-admin-tokens).
+   The broker re-reads the file, seals new writes under the new key, and still opens the rows sealed under the old one.
+   A file that does not parse leaves the current keys in place and logs the reason.
+3. Run `argo-runner-broker credential rekey` with the same file to re-seal every stored credential under the current key.
+4. Remove the old key from the file and send `SIGHUP` again, once no row names it.
+
+Errors name a key's identifier, never its value.
+
+### Envelope encryption with a KMS
+
+Set `BROKER_CREDENTIAL_KMS` to wrap each credential's data key with a key management service instead of sealing credentials under local keys alone:
+
+| Value | Service | Credentials it reads |
+| --- | --- | --- |
+| `local`, or empty | None: the keyring keys seal credentials directly with AES-256-GCM. | `BROKER_CREDENTIAL_KEY_FILE` or `BROKER_CREDENTIAL_KEY` |
+| `vault://HOST/v1/MOUNT/keys/NAME` | HashiCorp Vault Transit | `VAULT_TOKEN` or `VAULT_TOKEN_FILE`; optional `VAULT_NAMESPACE` and `VAULT_CACERT` |
+| `awskms://KEY-ID-OR-ARN[?region=REGION]` | AWS KMS, with requests signed by SigV4 | The AWS SDK's default credential chain, and `AWS_REGION` unless the ARN or the query names the region |
+| `gcpkms://projects/P/locations/L/keyRings/R/cryptoKeys/K` | Google Cloud KMS | Application Default Credentials |
+
+In this mode the broker seals each credential under a random data key, stores the ciphertext together with the data key wrapped by the KMS, and binds both to the pool and the credential name.
+A database backup therefore reveals nothing on its own, and denying the broker access to the KMS key makes every stored credential unreadable.
+The broker calls the KMS each time it opens or seals a credential, so a job that requests credentials can only be claimed while the service is reachable.
+Rows sealed under keyring keys stay readable while the keyring is configured, and `credential rekey` moves them to the KMS.
+With `BROKER_CREDENTIAL_KMS` alone and no keyring, the broker and the `credential` commands run in envelope mode only.
+A KMS that wraps keys must also be able to unwrap the rows a previous key sealed, so keep the old KMS key enabled until a rekey has moved its rows.
+
+### Restrict a credential to selected workflows
+
+By default every workflow in the pool may request any credential, so register a credential without restrictions only when every job author in the pool may use it.
+To narrow that, give a credential an `allowedServiceAccounts` list, an `allowedTemplates` list, or both.
+The plugin forwards two identities with every submission: the workflow's `spec.serviceAccountName`, and the name of the WorkflowTemplate, ClusterWorkflowTemplate, or CronWorkflow that started the workflow.
+The broker compares them with the credential's lists:
+
+- `allowedServiceAccounts`: only a workflow whose `spec.serviceAccountName` is in the list receives the credential. A workflow that leaves `serviceAccountName` empty matches no restricted credential, so set it explicitly in templates that use one.
+- `allowedTemplates`: only a workflow started from a WorkflowTemplate, ClusterWorkflowTemplate, or CronWorkflow with a name in the list receives the credential. A workflow submitted directly matches no restricted credential.
+
+An empty list imposes no restriction, each list holds at most 32 DNS-1123 subdomains, and a credential with both lists must match both.
+The broker checks the lists when the plugin submits the step, so a mismatch fails the step before it is queued.
+It checks them again when a runner claims the job, so a job queued before you tightened a credential is held to the new lists too.
+The node message names the credential and the restriction that failed, never the identity it was compared against.
+
+Set the lists when you write a credential:
+
+```bash
+argo-runner-broker credential set deploy-key --from-env deploy.env \
+  --allow-service-account deploy \
+  --allow-template release-pipeline
+```
+
+The `PUT /v1/admin/credentials/{name}` body takes the same values as `allowedServiceAccounts` and `allowedTemplates`, and the credentials panel on the Runner Fleet page offers the two lists as comma-separated fields.
+`credential list` shows the stored lists in its `SERVICE_ACCOUNTS` and `TEMPLATES` columns, and the panel displays them under the credential.
+Replacing a credential replaces its lists as well; omit them, or send them empty, to lift a restriction.
+
+The broker trusts the identity the plugin forwards, so the lists constrain job authors and not a holder of the plugin token, who can submit directly with any identity.
+Restricting by service account is only as strong as your control over who may set `serviceAccountName` in the namespace; pair it with admission policy or operator-owned templates, and keep the runner policy's `credentials` allow-list as the last control.
 
 ### Reference credentials from a template
 
@@ -124,7 +246,7 @@ plugin:
     args: [site.yml]
 ```
 
-The broker validates the names when the plugin submits the step, so an unknown name fails the step before it is queued.
+The broker validates the names and the credential's allowlists when the plugin submits the step, so an unknown name, or a workflow that a restricted credential does not allow, fails the step before it is queued with the reason in the node message.
 When a runner claims the job, the broker decrypts the credentials and adds each entry to the job's environment as a secret variable tagged with the credential name.
 The values are not stored with the job's request and do not change its idempotency fingerprint.
 A job-supplied variable with the same name is dropped in favour of the credential value.
@@ -135,7 +257,7 @@ Request a credential only from a template you trust, because the job container c
 
 ### Required RBAC on argo-server
 
-argo-server proxies `/api/v1/extensions/runner-fleet/pools/{namespace}/{pool}/credentials` and `/credentials/{name}` to the broker's admin API, so credential management needs the `BROKER_ADMIN_TOKEN_FILE` and `ARGO_SERVER_RUNNER_BROKERS` configuration described above.
+argo-server proxies `/api/v1/extensions/runner-fleet/pools/{namespace}/{pool}/credentials` and `/credentials/{name}` to the broker's admin API, so credential management needs a broker admin token with `credentials:read`, and `credentials:write` for changes, on each broker and the `ARGO_SERVER_RUNNER_BROKERS` configuration described above.
 Both paths require caller-scoped authentication (client auth or SSO with RBAC):
 
 - Listing and reading credentials require `update` on `workflowtasksets` in the pool's namespace, the same check as the Runner Fleet page.

@@ -43,14 +43,20 @@ func TestLogoutHandler(t *testing.T) {
 			assert.Equal(t, http.StatusOK, response.StatusCode)
 			assert.JSONEq(t, `{"redirect":`+fmt.Sprintf("%q", tt.wantRedirect)+`}`, recorder.Body.String())
 			cookies := response.Cookies()
-			require.Len(t, cookies, len(tt.wantPaths))
-			for i, cookie := range cookies {
-				assert.Equal(t, authcookie.AuthorizationCookieName, cookie.Name)
-				assert.Empty(t, cookie.Value)
-				assert.Equal(t, tt.wantPaths[i], cookie.Path)
-				assert.Equal(t, -1, cookie.MaxAge)
-				assert.Equal(t, tt.secure, cookie.Secure)
-				assert.Equal(t, http.SameSiteStrictMode, cookie.SameSite)
+			require.Len(t, cookies, 2*len(tt.wantPaths), "the authorization cookie and its session companion are cleared on every path")
+			for _, path := range tt.wantPaths {
+				var names []string
+				for _, cookie := range cookies {
+					if cookie.Path != path {
+						continue
+					}
+					names = append(names, cookie.Name)
+					assert.Empty(t, cookie.Value)
+					assert.Equal(t, -1, cookie.MaxAge)
+					assert.Equal(t, tt.secure, cookie.Secure)
+					assert.Equal(t, http.SameSiteStrictMode, cookie.SameSite)
+				}
+				assert.ElementsMatch(t, []string{authcookie.AuthorizationCookieName, authcookie.SessionExpiryCookieName}, names, "cookies cleared on path %q", path)
 			}
 		})
 	}

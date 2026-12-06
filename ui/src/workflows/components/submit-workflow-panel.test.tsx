@@ -1,4 +1,5 @@
 import {fireEvent, render, waitFor} from '@testing-library/react';
+import {NotificationType} from 'argo-ui/src/components/notifications/notifications';
 import {createMemoryHistory} from 'history';
 import * as React from 'react';
 
@@ -8,6 +9,8 @@ import {RunActionContext} from '../../shared/run-action-context';
 import {ACTION_MARKER_ANNOTATION} from '../../shared/run-actions';
 import {services} from '../../shared/services';
 import {SubmitWorkflowPanel} from './submit-workflow-panel';
+
+const REPLACE_WARNING = 'workflows.argoproj.io/replace-warning';
 
 describe('SubmitWorkflowPanel', () => {
     it.each([false, true])('shows parameter descriptions on the submit form (dynamic sources: %s)', dynamic => {
@@ -193,5 +196,45 @@ describe('SubmitWorkflowPanel', () => {
         const entrypoint = getByText('Entrypoint');
         expect(entrypoint).toBeInTheDocument();
         expect(advancedConfiguration.compareDocumentPosition(entrypoint)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    });
+
+    function renderWithNotifications(submitted: any) {
+        const history = createMemoryHistory();
+        const show = jest.fn();
+        const context = {navigation: {goto: jest.fn()}, popup: {}, notifications: {show}, history} as any;
+        const submit = jest.spyOn(services.workflows, 'submit').mockResolvedValue(submitted);
+        const {getByRole} = render(
+            <Context.Provider value={context}>
+                <SubmitWorkflowPanel kind='WorkflowTemplate' namespace='argo' name='example' entrypoint='main' templates={[]} workflowParameters={[]} history={history} />
+            </Context.Provider>
+        );
+        return {show, submit, context, getByRole};
+    }
+
+    it('shows a warning notification when the returned run carries a replace warning', async () => {
+        const message = 'Started example-123, but the run it replaces (example-abc) could not be stopped: operator may not patch workflows.';
+        const {show, submit, context, getByRole} = renderWithNotifications({
+            metadata: {namespace: 'argo', name: 'example-123', uid: 'uid-123', annotations: {[REPLACE_WARNING]: message}}
+        });
+
+        fireEvent.click(getByRole('button', {name: 'Run job'}));
+
+        await waitFor(() => expect(submit).toHaveBeenCalled());
+        expect(show).toHaveBeenCalledTimes(1);
+        expect(show).toHaveBeenCalledWith({content: message, type: NotificationType.Warning});
+        // The run still opens: the new workflow exists even though the older one keeps going.
+        expect(context.navigation.goto).toHaveBeenCalledWith('/workflows/argo/example-123');
+    });
+
+    it('shows no notification when the returned run has no replace warning', async () => {
+        const {show, submit, context, getByRole} = renderWithNotifications({
+            metadata: {namespace: 'argo', name: 'example-123', uid: 'uid-123', annotations: {[REPLACE_WARNING]: '  '}}
+        });
+
+        fireEvent.click(getByRole('button', {name: 'Run job'}));
+
+        await waitFor(() => expect(submit).toHaveBeenCalled());
+        expect(show).not.toHaveBeenCalled();
+        expect(context.navigation.goto).toHaveBeenCalledWith('/workflows/argo/example-123');
     });
 });

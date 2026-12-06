@@ -15,6 +15,7 @@ import {Context} from '../../shared/context';
 import {getWorkflowParametersFromQuery} from '../../shared/get_workflow_params';
 import {Artifact, Parameter, Template} from '../../shared/models';
 import {parseParameterSources} from '../../shared/parameter-sources';
+import {showReplaceWarning} from '../../shared/replace-warning';
 import {RunActionContext} from '../../shared/run-action-context';
 import {ACTION_CONTAINER_ANNOTATION, ACTION_MARKER_ANNOTATION, configFromAnnotations, submitAnnotations} from '../../shared/run-actions';
 import {services} from '../../shared/services';
@@ -44,7 +45,7 @@ const defaultTemplate: Template = {
 };
 
 export function SubmitWorkflowPanel(props: Props) {
-    const {navigation} = useContext(Context);
+    const {navigation, notifications} = useContext(Context);
     const runActions = useContext(RunActionContext);
     const [entrypoint, setEntrypoint] = useState(props.entrypoint || workflowEntrypoint);
     const [showAdvancedConfiguration, setShowAdvancedConfiguration] = useState(false);
@@ -161,6 +162,7 @@ export function SubmitWorkflowPanel(props: Props) {
                 annotations,
                 artifacts: artifactOverrides.length > 0 ? artifactOverrides : undefined
             });
+            showReplaceWarning(notifications, submitted);
             if (actionConfig) {
                 runActions?.track({
                     ...submitted,

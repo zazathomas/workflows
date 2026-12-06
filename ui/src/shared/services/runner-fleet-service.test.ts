@@ -10,7 +10,9 @@ const sampleMetadata: CredentialMetadata = {
     createdBy: 'ops@example.com',
     updatedBy: 'alice@example.com',
     createdAt: '2026-04-01T09:00:00Z',
-    updatedAt: '2026-04-02T11:30:00Z'
+    updatedAt: '2026-04-02T11:30:00Z',
+    allowedServiceAccounts: ['build-bot', 'deploy-bot'],
+    allowedTemplates: ['deploy', 'release']
 };
 
 describe('runner fleet service credentials', () => {
@@ -60,6 +62,35 @@ describe('runner fleet service credentials', () => {
             await RunnerFleetService.setCredential('builds', 'build', 'my credential', [{name: 'TOKEN', value: 'x'}]);
 
             expect(requests.put).toHaveBeenCalledWith('api/v1/extensions/runner-fleet/pools/builds/build/credentials/my%20credential');
+            expect(request.send).toHaveBeenCalledWith({entries: [{name: 'TOKEN', value: 'x'}]});
+        });
+
+        test('sends the scope lists that are provided and returns the stored metadata', async () => {
+            const request = {send: jest.fn().mockResolvedValue({body: sampleMetadata})};
+            jest.spyOn(requests, 'put').mockReturnValue(request as any);
+            const entries = [{name: 'TOKEN', value: 'x'}];
+
+            const result = await RunnerFleetService.setCredential('builds', 'build', 'registry', entries, {
+                allowedServiceAccounts: ['build-bot', 'deploy-bot'],
+                allowedTemplates: ['deploy']
+            });
+
+            expect(result).toStrictEqual(sampleMetadata);
+            expect(request.send).toHaveBeenCalledWith({
+                entries,
+                allowedServiceAccounts: ['build-bot', 'deploy-bot'],
+                allowedTemplates: ['deploy']
+            });
+        });
+
+        test('sends an empty list to clear a restriction and leaves an omitted list out of the body', async () => {
+            const request = {send: jest.fn().mockResolvedValue({body: sampleMetadata})};
+            jest.spyOn(requests, 'put').mockReturnValue(request as any);
+
+            await RunnerFleetService.setCredential('builds', 'build', 'registry', [{name: 'TOKEN', value: 'x'}], {allowedServiceAccounts: []});
+
+            expect(request.send).toHaveBeenCalledWith({entries: [{name: 'TOKEN', value: 'x'}], allowedServiceAccounts: []});
+            expect(request.send.mock.calls[0][0]).not.toHaveProperty('allowedTemplates');
         });
     });
 

@@ -4,6 +4,7 @@ import {useContext, useMemo} from 'react';
 
 import {Context} from '../../../shared/context';
 import {isArchivedWorkflow, isWorkflowInCluster, Workflow} from '../../../shared/models';
+import {showReplaceWarning} from '../../../shared/replace-warning';
 import {services} from '../../../shared/services';
 import * as Actions from '../../../shared/workflow-operations-map';
 import {WorkflowOperation, WorkflowOperationAction, WorkflowOperationName} from '../../../shared/workflow-operations-map';
@@ -20,6 +21,24 @@ interface WorkflowsToolbarProps {
 interface WorkflowsOperation extends WorkflowOperation {
     isDisabled: boolean;
     action: () => Promise<any>;
+}
+
+// Describes why a bulk operation rejected. The reason can be anything: a
+// superagent error with the server's message under `response.body`, an Error, a
+// plain object with `content`, a string, or nothing at all.
+export function describeFailure(reason: any): string {
+    const detail = [reason?.response?.body?.message, reason?.content, reason?.message].find(candidate => typeof candidate === 'string' && candidate.trim() !== '');
+    if (detail !== undefined) {
+        return detail.trim();
+    }
+    if (reason === null || reason === undefined) {
+        return 'Unknown error';
+    }
+    try {
+        return String(reason);
+    } catch {
+        return 'Unknown error';
+    }
 }
 
 export function WorkflowsToolbar(props: WorkflowsToolbarProps) {
@@ -75,7 +94,7 @@ export function WorkflowsToolbar(props: WorkflowsToolbarProps) {
                     promises.push(
                         services.workflows.delete(wf.metadata.name, wf.metadata.namespace).catch(reason =>
                             notifications.show({
-                                content: `Unable to delete workflow ${wf.metadata.name} in the cluster: ${reason.toString()}`,
+                                content: `Unable to delete workflow ${wf.metadata.name} in the cluster: ${describeFailure(reason)}`,
                                 type: NotificationType.Error
                             })
                         )
@@ -85,7 +104,7 @@ export function WorkflowsToolbar(props: WorkflowsToolbarProps) {
                     promises.push(
                         services.workflows.deleteArchived(wf.metadata.uid, wf.metadata.namespace).catch(reason =>
                             notifications.show({
-                                content: `Unable to delete workflow ${wf.metadata.name} in database: ${reason.toString()}`,
+                                content: `Unable to delete workflow ${wf.metadata.name} in database: ${describeFailure(reason)}`,
                                 type: NotificationType.Error
                             })
                         )
@@ -93,12 +112,14 @@ export function WorkflowsToolbar(props: WorkflowsToolbarProps) {
                 }
             } else {
                 promises.push(
-                    action(wf).catch(reason => {
-                        notifications.show({
-                            content: `Unable to ${title} workflow: ${reason.content.toString()}`,
-                            type: NotificationType.Error
-                        });
-                    })
+                    action(wf)
+                        .then(result => showReplaceWarning(notifications, result))
+                        .catch(reason => {
+                            notifications.show({
+                                content: `Unable to ${title} workflow: ${describeFailure(reason)}`,
+                                type: NotificationType.Error
+                            });
+                        })
                 );
             }
         });

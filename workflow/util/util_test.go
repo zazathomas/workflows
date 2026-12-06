@@ -1460,6 +1460,36 @@ func TestFormulateResubmitWorkflow(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "modified", wf.Spec.Arguments.Parameters[0].Value.String())
 	})
+	t.Run("JobControls", func(t *testing.T) {
+		// The resubmitted run enforces the same Job controls as the run it
+		// replaces: the server reads the policy from these annotations and the
+		// lock from the spec, which must both survive the resubmit.
+		for _, memoized := range []bool{false, true} {
+			wf := &wfv1.Workflow{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "run-1",
+					Namespace: "ns",
+					Labels:    map[string]string{common.LabelKeyWorkflowTemplate: "tpl"},
+					Annotations: map[string]string{
+						common.AnnotationKeyMaxConcurrentRuns: "2",
+						common.AnnotationKeyOnConflict:        "reject",
+						"unrelated":                           "kept too",
+					},
+				},
+				Spec: wfv1.WorkflowSpec{Synchronization: &wfv1.Synchronization{
+					Semaphores: []*wfv1.SemaphoreRef{{ConfigMapKeyRef: &v1.ConfigMapKeySelector{Key: "job-wt-tpl"}}},
+				}},
+				Status: wfv1.WorkflowStatus{Phase: wfv1.WorkflowFailed},
+			}
+			newWf, err := FormulateResubmitWorkflow(ctx, wf, memoized, nil)
+			require.NoError(t, err, "memoized=%t", memoized)
+			assert.Equal(t, "2", newWf.Annotations[common.AnnotationKeyMaxConcurrentRuns])
+			assert.Equal(t, "reject", newWf.Annotations[common.AnnotationKeyOnConflict])
+			assert.Equal(t, "kept too", newWf.Annotations["unrelated"])
+			assert.Equal(t, "job-wt-tpl", newWf.Spec.Synchronization.Semaphores[0].ConfigMapKeyRef.Key)
+			assert.Equal(t, "tpl", newWf.Labels[common.LabelKeyWorkflowTemplate])
+		}
+	})
 }
 
 var deepDeleteOfNodes = `

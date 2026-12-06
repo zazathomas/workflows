@@ -2,8 +2,10 @@ package workflow
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 
 	"google.golang.org/grpc/codes"
 	corev1 "k8s.io/api/core/v1"
@@ -25,6 +27,12 @@ const (
 	OnConflictQueue         = "queue"
 	OnConflictReplace       = "replace"
 	OnConflictReject        = "reject"
+
+	// ReplaceWarningAnnotation is set on the Workflow the server returns when
+	// on-conflict=replace could not stop every previous run of the Job. Its
+	// value names the runs that may still be running. The server never
+	// persists it: it describes the response, not the run.
+	ReplaceWarningAnnotation = "workflows.argoproj.io/replace-warning"
 )
 
 // jobControlAnnotationKeys are the exact Job control keys the server submit
@@ -83,6 +91,17 @@ func jobConcurrency(wf *wfv1.Workflow) (max int, onConflict string, err error) {
 	return max, onConflict, nil
 }
 
+// prepareJobRun applies the Job controls to a run before it is validated and
+// created. jobAnnotations are the control annotations of the Job the run is
+// submitted from, or nil when the run carries its own (a direct create or a
+// resubmit); the run's own values win over the Job's. The max-concurrent-runs
+// cap becomes the controller-enforced lock. An invalid control annotation is
+// an error.
+func prepareJobRun(wf *wfv1.Workflow, jobAnnotations map[string]string) error {
+	copyJobAnnotations(wf, jobAnnotations)
+	return injectConcurrency(wf)
+}
+
 // injectConcurrency adds a controller-enforced job lock. For limits above one
 // the administrator provisions the named semaphore's capacity in a ConfigMap.
 func injectConcurrency(wf *wfv1.Workflow) error {
@@ -118,7 +137,10 @@ func injectConcurrency(wf *wfv1.Workflow) error {
 }
 
 // jobMutexName is the synchronization mutex name of a workflow's Job. It is
-// stable for the same Job across runs and distinct between Jobs.
+// stable for the same Job across runs and distinct between Jobs. A workflow
+// without a Job label is its own Job: its name identifies it, or its
+// generateName when it has none yet, so the runs of one manifest share a
+// lock instead of every unnamed run sharing the same one.
 func jobMutexName(wf *wfv1.Workflow) string {
 	if name := wf.Labels[common.LabelKeyWorkflowTemplate]; name != "" {
 		return "job-wt-" + name
@@ -129,66 +151,127 @@ func jobMutexName(wf *wfv1.Workflow) string {
 	if name := wf.Labels[common.LabelKeyCronWorkflow]; name != "" {
 		return "job-cron-" + name
 	}
-	return "job-wf-" + wf.Name
+	if wf.Name != "" {
+		return "job-wf-" + wf.Name
+	}
+	return "job-wf-" + wf.GenerateName
 }
 
-// resolveConflict enforces the on-conflict policy against the running runs
-// of the same Job before a new run is created:
-//
-//   - queue (default): nothing to do here; the injected mutex makes the new
-//     run wait its turn.
-//   - replace: the previous run is stopped (its onExit handlers still run),
-//     so the new run replaces it.
-//   - reject: the submission is refused while a run of the Job is active.
-//
-// Only workflows submitted from a Job (a template or cron label) have a
-// conflict to resolve; a directly created workflow's Job is itself, and
-// workflow names are unique, so there is never a previous run to replace.
-func (s *workflowServer) resolveConflict(ctx context.Context, wfClient versioned.Interface, wf *wfv1.Workflow) error {
-	// StopWorkflow requires a logger in the context (the gRPC
-	// interceptors put one there; be defensive for other callers).
-	if logging.GetLoggerFromContextOrNil(ctx) == nil {
-		ctx = logging.WithLogger(ctx, logging.NewSlogLogger(logging.Info, logging.Text))
-	}
+// runActivation distinguishes a run that is about to be created, or was just
+// created, from one that a retry re-activated in place. Both are excluded
+// from their own conflicts by name. A new run does not supersede runs created
+// after it, which won a race against it; a re-activated run keeps the name
+// and creation time of the run it retried, and supersedes every other active
+// run of its Job.
+type runActivation int
+
+const (
+	newRun runActivation = iota
+	reactivatedRun
+)
+
+// enforceOnConflictReject applies on-conflict=reject before a run is created
+// or re-activated: while another run of its Job is active, the request fails
+// with AlreadyExists and nothing changes. The other policies pass, but an
+// invalid control annotation is reported here, before anything is created.
+// Only workflows with a Job label (a template or cron) have a conflict to
+// resolve; a workflow without one is its own Job.
+func (s *workflowServer) enforceOnConflictReject(ctx context.Context, wfClient versioned.Interface, wf *wfv1.Workflow, activation runActivation) error {
 	_, onConflict, err := jobConcurrency(wf)
 	if err != nil {
-		return err
+		return sutils.ToStatusError(err, codes.InvalidArgument)
 	}
-	if onConflict == OnConflictQueue {
+	if onConflict != OnConflictReject {
 		return nil
 	}
-	running, err := listRunningWorkflowsOfJob(ctx, wfClient, wf)
+	running, err := listRunningWorkflowsOfJob(ctx, wfClient, wf, activation)
 	if err != nil {
 		return err
 	}
 	if len(running) == 0 {
 		return nil
 	}
-	if onConflict == OnConflictReject {
-		return sutils.ToStatusError(
-			fmt.Errorf("a run of this Job is already active (%s); %s is set to %q", running[0].Name, common.AnnotationKeyOnConflict, OnConflictReject),
-			codes.AlreadyExists)
+	return sutils.ToStatusError(
+		fmt.Errorf("a run of this Job is already active (%s); %s is set to %q", runNames(running), common.AnnotationKeyOnConflict, OnConflictReject),
+		codes.AlreadyExists)
+}
+
+// enforceOnConflictReplace applies on-conflict=replace once a run has been
+// created or re-activated: the previous active runs of its Job are stopped,
+// their onExit handlers still running. It is best-effort and never fails the
+// request. A run that could not be stopped is logged, and
+// ReplaceWarningAnnotation on wf names it for the caller, who returns wf
+// without persisting the annotation.
+func (s *workflowServer) enforceOnConflictReplace(ctx context.Context, wfClient versioned.Interface, wf *wfv1.Workflow, activation runActivation) {
+	_, onConflict, err := jobConcurrency(wf)
+	if err != nil || onConflict != OnConflictReplace {
+		return
 	}
-	// Best-effort replacement: report partial failure without skipping other runs.
-	var failed int
+	// StopWorkflow logs, and requires a logger in the context (the gRPC
+	// interceptors put one there; be defensive for other callers).
+	ctx = withLogger(ctx)
 	logger := logging.RequireLoggerFromContext(ctx)
+	fields := logging.Fields{"namespace": wf.Namespace, "workflow": wf.Name, "policy": OnConflictReplace}
+	running, err := listRunningWorkflowsOfJob(ctx, wfClient, wf, activation)
+	if err != nil {
+		logger.WithError(err).WithFields(fields).Error(ctx, "workflow created but the previous runs it replaces could not be listed")
+		setReplaceWarning(wf, fmt.Sprintf("the previous runs of this Job could not be listed to stop them: %v", err))
+		return
+	}
+	var failed []string
 	for _, previous := range running {
-		if err := util.StopWorkflow(ctx, wfClient.ArgoprojV1alpha1().Workflows(previous.Namespace), s.hydrator, previous.Name, "", "superseded by a newer run of the same Job"); err != nil && !apierrors.IsNotFound(err) {
-			failed++
+		err := util.StopWorkflow(ctx, wfClient.ArgoprojV1alpha1().Workflows(previous.Namespace), s.hydrator, previous.Name, "", "superseded by a newer run of the same Job")
+		var alreadyShutdown util.AlreadyShutdownError
+		switch {
+		case err == nil, apierrors.IsNotFound(err), errors.As(err, &alreadyShutdown):
+			// Stopped, already gone, or finished on its own: nothing is left running.
+		default:
+			failed = append(failed, fmt.Sprintf("%s (%v)", previous.Name, err))
 			logger.WithError(err).WithFields(logging.Fields{
 				"namespace": previous.Namespace, "previousWorkflow": previous.Name, "replacementWorkflow": wf.Name,
 			}).Warn(ctx, "could not stop previous run")
 		}
 	}
-	if failed > 0 {
-		return sutils.ToStatusError(fmt.Errorf("could not stop %d of %d previous runs", failed, len(running)), codes.Internal)
+	if len(failed) == 0 {
+		return
 	}
-	return nil
+	warning := fmt.Sprintf("%s is %q but %d of %d previous runs of this Job could not be stopped and may still be running: %s",
+		common.AnnotationKeyOnConflict, OnConflictReplace, len(failed), len(running), strings.Join(failed, ", "))
+	logger.WithFields(fields).Error(ctx, "workflow created but replacement was incomplete: "+warning)
+	setReplaceWarning(wf, warning)
+}
+
+// setReplaceWarning records on wf the previous runs that on-conflict=replace
+// could not stop. The annotation is only set on the object returned to the
+// caller; the server never writes it back to Kubernetes.
+func setReplaceWarning(wf *wfv1.Workflow, message string) {
+	if wf.Annotations == nil {
+		wf.Annotations = map[string]string{}
+	}
+	wf.Annotations[ReplaceWarningAnnotation] = message
+}
+
+func runNames(running []wfv1.Workflow) string {
+	names := make([]string, len(running))
+	for i := range running {
+		names[i] = running[i].Name
+	}
+	return strings.Join(names, ", ")
+}
+
+// withLogger makes sure the context carries a logger.
+func withLogger(ctx context.Context) context.Context {
+	if logging.GetLoggerFromContextOrNil(ctx) == nil {
+		return logging.WithLogger(ctx, logging.NewSlogLogger(logging.Info, logging.Text))
+	}
+	return ctx
 }
 
 // listRunningWorkflowsOfJob lists the active runs of the workflow's Job (by
-// template label). A workflow with no Job label returns nothing.
-func listRunningWorkflowsOfJob(ctx context.Context, wfClient versioned.Interface, wf *wfv1.Workflow) ([]wfv1.Workflow, error) {
+// template label) that conflict with it, leaving out the run itself. A new
+// run also leaves out runs created after it (see runActivation). A workflow
+// with no Job label returns nothing.
+func listRunningWorkflowsOfJob(ctx context.Context, wfClient versioned.Interface, wf *wfv1.Workflow, activation runActivation) ([]wfv1.Workflow, error) {
 	labelSelector := jobLabelSelector(wf)
 	if labelSelector == "" {
 		return nil, nil
@@ -205,7 +288,7 @@ func listRunningWorkflowsOfJob(ctx context.Context, wfClient versioned.Interface
 	var running []wfv1.Workflow
 	for i := range list.Items {
 		candidate := list.Items[i]
-		if candidate.Name == wf.Name || (!wf.CreationTimestamp.IsZero() && candidate.CreationTimestamp.After(wf.CreationTimestamp.Time)) {
+		if candidate.Name == wf.Name || (activation == newRun && !wf.CreationTimestamp.IsZero() && candidate.CreationTimestamp.After(wf.CreationTimestamp.Time)) {
 			continue
 		}
 		switch candidate.Status.Phase {

@@ -805,8 +805,11 @@ func FormulateResubmitWorkflow(ctx context.Context, wf *wfv1.Workflow, memoized 
 	// Append an additional label so it's easy for user to see the
 	// name of the original workflow that has been resubmitted.
 	newWF.Labels[common.LabelKeyPreviousWorkflowName] = wf.Name
+	// The annotations of the previous run carry over as well. The Job controls
+	// (max-concurrent-runs and on-conflict) must survive the resubmit: the
+	// server enforces them on the resubmitted run as it does on a submission.
 	if newWF.Annotations == nil {
-		newWF.Annotations = make(map[string]string)
+		newWF.Annotations = make(map[string]string, len(wf.Annotations))
 	}
 	maps.Copy(newWF.Annotations, wf.Annotations)
 

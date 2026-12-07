@@ -54,6 +54,7 @@ node_modules
 result
 
 # Playwright UI e2e tests
+.playwright-cli/
 /ui/playwright-report/
 /ui/test-results/
 /ui/e2e/.auth/

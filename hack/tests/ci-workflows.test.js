@@ -41,6 +41,17 @@ test('one CI invocation owns change filtering, contracts, runner checks, and mai
     // Single required check aggregates every conditional job.
     assert.deepEqual(dependencies(ci.jobs['ci-gate']), ['changes', 'compatibility', 'image', 'server', 'ui', 'ui-e2e']);
     assert.equal(ci.jobs['ci-gate'].if, 'always()');
+    const publish = ci.jobs['publish-main-images'];
+    assert.deepEqual(dependencies(publish), ['ci-gate']);
+    assert.equal(publish.if, "github.event_name == 'push' && github.ref == 'refs/heads/main'");
+    const publishBuilds = actionSteps(publish, 'docker/build-push-action');
+    assert.deepEqual(publishBuilds.map(step => step.with.file), [undefined, 'Dockerfile.runner', 'Dockerfile.runner-broker']);
+    for (const build of publishBuilds) {
+        assert.equal(build.with.platforms, 'linux/amd64,linux/arm64');
+        assert.equal(build.with.push, true);
+        assert.match(build.with.tags, /\$\{\{ github\.ref_name \}\}/);
+    }
+    assert.match(commands(publish), /cosign sign --yes/);
 });
 
 test('one contract job still fetches and checks every registered release', () => {
@@ -75,8 +86,10 @@ test('each image has one producer, gzip artifacts are not recompressed, and PRs 
     const runnerBuilds = [...Object.values(ci.jobs), ...Object.values(compatibility.jobs)]
         .flatMap(job => actionSteps(job, 'docker/build-push-action'))
         .filter(step => step.with.file === 'Dockerfile.runner');
-    assert.equal(runnerBuilds.length, 1);
-    assert.match(runnerBuilds[0].with['cache-to'], /github\.event_name != 'pull_request'/);
+    assert.equal(runnerBuilds.length, 2);
+    const compatibilityRunnerBuild = runnerBuilds.find(step =>
+        step.with.tags === 'workflows-runner:compatibility');
+    assert.match(compatibilityRunnerBuild.with['cache-to'], /github\.event_name != 'pull_request'/);
     const prImageBuild = actionSteps(ci.jobs.image, 'docker/build-push-action')[0];
     assert.match(prImageBuild.with['cache-to'], /github\.event_name != 'pull_request'/);
 });
@@ -162,6 +175,14 @@ test('release validates its tag before compatibility and keeps architecture cach
     assert.equal(release.jobs.compatibility.with.scope, 'full');
     assert.deepEqual(dependencies(release.jobs.release), ['compatibility', 'guard']);
     assert.deepEqual(dependencies(release.jobs['runner-image']), ['compatibility', 'guard']);
+    const broker = release.jobs['runner-broker-image'];
+    assert.deepEqual(dependencies(broker), ['compatibility', 'guard']);
+    const brokerBuild = broker.steps.find(step => step.id === 'publish-broker');
+    assert.equal(brokerBuild.with.file, 'Dockerfile.runner-broker');
+    assert.equal(brokerBuild.with.platforms, 'linux/amd64,linux/arm64');
+    assert.equal(brokerBuild.with.push, true);
+    assert.match(brokerBuild.with.tags, /\$\{\{ steps\.meta\.outputs\.image \}\}:\$\{\{ github\.ref_name \}\}/);
+    assert.match(commands(broker), /cosign sign --yes/);
     for (const arch of ['amd64', 'arm64']) {
         const build = release.jobs.release.steps.find(step => step.id === arch);
         assert.equal(build.with['cache-from'].trim(),

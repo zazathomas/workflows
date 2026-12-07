@@ -73,7 +73,8 @@ FROM docker:29.10.0-dind-rootless@sha256:5a703ad0d72cd5e4fb4beca8024d6eddef6d22a
 USER root
 # Jobs run images; the worker does not need Docker's build/Compose plugins or
 # the ctr debugging client. Keep the daemon, shim, runc and rootless support.
-RUN rm -rf /usr/local/libexec/docker/cli-plugins /usr/local/bin/docker-compose /usr/local/bin/ctr
+RUN apk upgrade --no-cache && \
+    rm -rf /usr/local/libexec/docker/cli-plugins /usr/local/bin/docker-compose /usr/local/bin/ctr
 COPY --from=runtime-tools /out/ /usr/local/bin/
 USER rootless
 

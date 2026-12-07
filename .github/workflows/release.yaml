@@ -155,7 +155,7 @@ jobs:
           ARM64: ${{ steps.arm64.outputs.digest }}
         run: |
           set -euo pipefail
-          mkdir -p artifacts
+          mkdir -p artifacts "$RUNNER_TEMP/trivy-cache"
           scanner=aquasec/trivy:0.67.2
           scanner+=@sha256:\
           e2b22eac59c02003d8749f5b8d9bd073b62e30fefaef5b7c8371204e0a4b0c08
@@ -171,9 +171,11 @@ jobs:
               --format '{{.Os}}/{{.Architecture}}' "$target")
             [[ "$platform" == "linux/$arch" ]]
             docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+              -v "$RUNNER_TEMP/trivy-cache:/root/.cache" \
               "$scanner" image --image-src docker --scanners vuln \
               --severity HIGH,CRITICAL --exit-code 1 "$target"
             docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+              -v "$RUNNER_TEMP/trivy-cache:/root/.cache" \
               -v "$PWD/artifacts:/artifacts" "$scanner" \
               image --image-src docker --format cyclonedx \
               --output "/artifacts/sbom-$arch.cdx.json" "$target"
@@ -239,15 +241,17 @@ jobs:
           workflows-runner:release version
       - name: Scan runner image and generate SBOM
         run: |
-          mkdir -p runner-artifacts
+          mkdir -p runner-artifacts "$RUNNER_TEMP/trivy-cache"
           scanner=aquasec/trivy:0.67.2
           scanner+=@sha256:\
           e2b22eac59c02003d8749f5b8d9bd073b62e30fefaef5b7c8371204e0a4b0c08
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$RUNNER_TEMP/trivy-cache:/root/.cache" \
             -v "$PWD/runner-artifacts:/artifacts" "$scanner" \
             image --image-src docker --scanners vuln \
             --severity HIGH,CRITICAL --exit-code 1 workflows-runner:release
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$RUNNER_TEMP/trivy-cache:/root/.cache" \
             -v "$PWD/runner-artifacts:/artifacts" "$scanner" \
             image --image-src docker --format cyclonedx \
             --output /artifacts/runner-sbom.cdx.json workflows-runner:release

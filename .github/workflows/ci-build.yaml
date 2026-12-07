@@ -21,7 +21,40 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Pull requests skip unaffected subsystems; pushes to main and nightly runs
+  # always enable every check.
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      server: ${{ steps.classify.outputs.server }}
+      ui: ${{ steps.classify.outputs.ui }}
+      contract: ${{ steps.classify.outputs.contract }}
+      runner: ${{ steps.classify.outputs.runner }}
+      image: ${{ steps.classify.outputs.image }}
+    steps:
+      - if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - name: Classify changes
+        id: classify
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [[ "$EVENT_NAME" != 'pull_request' ]]; then
+            printf '%s\n' \
+              server=true ui=true contract=true runner=true image=true \
+              >> "$GITHUB_OUTPUT"
+          else
+            python3 hack/ci-changes.py \
+              --event-name "$EVENT_NAME" --git-diff \
+              >> "$GITHUB_OUTPUT"
+          fi
+
   server:
+    needs: changes
+    if: needs.changes.outputs.server == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     services:
@@ -60,15 +93,39 @@ jobs:
           BROKER_TEST_DATABASE_URL: "postgres://broker:broker-ci-only@\
             127.0.0.1:${{ job.services.broker-postgres.ports['5432'] }}/broker?\
             sslmode=disable"
-        run: go test -p 2 ./...
+        run: go test -p 4 ./...
       - name: Check the API fixtures exist
         env:
           GOFLAGS: -mod=mod
         run: go test -tags=api,kubernetes_protomessage_one_more_release ./test/e2e -run '^TestAPIFixturesExist$'
 
   ui:
+    needs: changes
+    if: needs.changes.outputs.ui == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 20
+    env:
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # actions/setup-node v7.1.0
+      - uses: >-
+          actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24'
+          cache: yarn
+          cache-dependency-path: ui/yarn.lock
+      - run: yarn --cwd ui install --frozen-lockfile
+      - name: Check CI coverage and artifact wiring
+        run: node --test hack/tests/ci-workflows.test.js
+      - run: yarn --cwd ui test --maxWorkers=2
+      - run: yarn --cwd ui lint
+
+  ui-e2e:
+    needs: changes
+    if: needs.changes.outputs.ui == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
     container:
       # Keep this version aligned with @playwright/test in ui/yarn.lock.
       image: mcr.microsoft.com/playwright:v1.64.0
@@ -77,16 +134,14 @@ jobs:
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      # actions/setup-node v7.1.0
+      - uses: >-
+          actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: '24'
           cache: yarn
           cache-dependency-path: ui/yarn.lock
       - run: yarn --cwd ui install --frozen-lockfile
-      - name: Check CI coverage and artifact wiring
-        run: node --test hack/tests/ci-workflows.test.js
-      - run: yarn --cwd ui test --runInBand
-      - run: yarn --cwd ui lint
       - name: Verify the Playwright container matches the test package
         run: |
           node <<'JS'
@@ -106,18 +161,28 @@ jobs:
       - run: yarn --cwd ui playwright test -c playwright.mock.config.ts
 
   # Keep image producers and consumers in the same run: main's DinD checks
-  # and runner conformance download the same runner artifact, never rebuild it.
+  # and runner conformance share the same runner image build, never rebuild it.
   compatibility:
+    needs: changes
+    if: >-
+      github.event_name != 'pull_request' ||
+      needs.changes.outputs.contract == 'true' ||
+      needs.changes.outputs.runner == 'true'
     uses: ./.github/workflows/compatibility.yaml
     with:
       scope: ${{ github.event_name == 'push' && 'full' || 'contract' }}
-      runner-tests: true
+      contract: ${{ needs.changes.outputs.contract == 'true' }}
+      runner-tests: ${{ needs.changes.outputs.runner == 'true' }}
 
   image:
     # `main` is covered by the compatibility matrix, which builds this image for
     # its cluster runs; the release builds and scans it again. Building here on
     # every push only duplicates that work.
-    if: github.event_name == 'pull_request' || github.event_name == 'schedule'
+    needs: changes
+    if: >-
+      (github.event_name == 'pull_request' &&
+      needs.changes.outputs.image == 'true') ||
+      github.event_name == 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -134,22 +199,70 @@ jobs:
           build-args: |
             VERSION=ci
             GIT_COMMIT=${{ github.sha }}
-          # Reuse compatible layers across CI and releases. Final Go linking
-          # still depends on the version metadata supplied by each workflow.
+          # Reuse compatible layers across CI and releases. Pull requests read
+          # only so they cannot evict main's warm cache.
           cache-from: type=gha,scope=server-image
-          cache-to: type=gha,mode=max,scope=server-image
+          cache-to: >-
+            ${{ github.event_name != 'pull_request' &&
+            'type=gha,mode=max,scope=server-image' || '' }}
       - run: docker run --rm workflows:verify version
       # Dev and build dependencies never reach the image, and advisories
       # change without a code change: one nightly scan covers them.
       - name: Scan source and build dependencies
         if: github.event_name == 'schedule'
         run: |
+          mkdir -p "$RUNNER_TEMP/trivy-cache"
           docker run --rm -v "$PWD:/src:ro" \
+            -v "$RUNNER_TEMP/trivy-cache:/root/.cache" \
             aquasec/trivy:0.67.2@sha256:e2b22eac59c02003d8749f5b8d9bd073b62e30fefaef5b7c8371204e0a4b0c08 \
             fs --scanners vuln --include-dev-deps --severity HIGH,CRITICAL --exit-code 1 \
             --skip-dirs /src/node_modules --skip-dirs /src/ui/node_modules --skip-dirs /src/vendor /src
       - name: Scan runtime image
         run: |
+          mkdir -p "$RUNNER_TEMP/trivy-cache"
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$RUNNER_TEMP/trivy-cache:/root/.cache" \
             aquasec/trivy:0.67.2@sha256:e2b22eac59c02003d8749f5b8d9bd073b62e30fefaef5b7c8371204e0a4b0c08 \
             image --image-src docker --scanners vuln --severity HIGH,CRITICAL --exit-code 1 workflows:verify
+
+  # Single required check for branch protection so PRs that legitimately skip
+  # unaffected suites still merge cleanly while any failure or cancel blocks.
+  ci-gate:
+    needs:
+      - changes
+      - server
+      - ui
+      - ui-e2e
+      - compatibility
+      - image
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify every applicable job succeeded
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          SERVER_RESULT: ${{ needs.server.result }}
+          UI_RESULT: ${{ needs.ui.result }}
+          UI_E2E_RESULT: ${{ needs.ui-e2e.result }}
+          COMPAT_RESULT: ${{ needs.compatibility.result }}
+          IMAGE_RESULT: ${{ needs.image.result }}
+        run: |
+          set -euo pipefail
+          if [[ "$CHANGES_RESULT" != 'success' ]]; then
+            echo "changes job result: $CHANGES_RESULT" >&2
+            exit 1
+          fi
+          for pair in \
+            "server:$SERVER_RESULT" \
+            "ui:$UI_RESULT" \
+            "ui-e2e:$UI_E2E_RESULT" \
+            "compatibility:$COMPAT_RESULT" \
+            "image:$IMAGE_RESULT"; do
+            name="${pair%%:*}"
+            result="${pair#*:}"
+            if [[ "$result" != 'success' && "$result" != 'skipped' ]]; then
+              echo "$name job result: $result" >&2
+              exit 1
+            fi
+          done

@@ -19,7 +19,13 @@ COPY go.mod .
 COPY go.sum .
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 
-COPY . .
+COPY Makefile version.go ./
+COPY cmd cmd
+COPY errors errors
+COPY pkg pkg
+COPY runner runner
+COPY util util
+COPY workflow workflow
 
 ARG VERSION
 ARG GIT_COMMIT

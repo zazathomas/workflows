@@ -20,6 +20,10 @@ on:
         description: 'full enables clusters; contract skips them'
         type: string
         default: full
+      contract:
+        description: 'Run upstream API contract checks'
+        type: boolean
+        default: true
       runner-tests:
         description: 'Run DinD and executor tests using the shared runner image'
         type: boolean
@@ -34,6 +38,7 @@ concurrency:
 
 jobs:
   registry:
+    if: github.event_name != 'pull_request' && inputs.scope != 'contract'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -52,6 +57,7 @@ jobs:
 
   # One checkout and runner, but still every registered release and pinned SHA.
   contract:
+    if: github.event_name != 'workflow_call' || inputs.contract
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -63,7 +69,6 @@ jobs:
 
   # Each image has its own producer, so unrelated builds cannot delay a suite.
   server-image:
-    needs: registry
     if: github.event_name != 'pull_request' && inputs.scope != 'contract'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -108,7 +113,6 @@ jobs:
           if-no-files-found: error
 
   runner-image:
-    needs: registry
     if: >-
       inputs.runner-tests ||
       (github.event_name != 'pull_request' && inputs.scope != 'contract')
@@ -139,16 +143,20 @@ jobs:
             GIT_TREE_STATE=clean
             BUILD_DATE=${{ steps.meta.outputs.date }}
           cache-from: type=gha,scope=runner-image
-          cache-to: type=gha,mode=max,scope=runner-image
+          cache-to: >-
+            ${{ github.event_name != 'pull_request' &&
+            'type=gha,mode=max,scope=runner-image' || '' }}
       - run: >-
           docker run --rm --entrypoint argo-runner
           workflows-runner:compatibility version
       - name: Export the shared runner image
+        if: github.event_name != 'pull_request' && inputs.scope != 'contract'
         run: |
           docker save workflows-runner:compatibility |
             gzip -1 > workflows-runner-image.tar.gz
       # actions/upload-artifact v7.0.2
-      - uses: >-
+      - if: github.event_name != 'pull_request' && inputs.scope != 'contract'
+        uses: >-
           actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: workflows-runner-image
@@ -156,9 +164,39 @@ jobs:
           compression-level: 0
           retention-days: 3
           if-no-files-found: error
+      # Run the runner entrypoint smoke test directly on the built image so PRs
+      # avoid serializing, uploading, and reloading the image tarball.
+      - name: Start a limited job through the runner image entrypoint
+        if: inputs.runner-tests
+        run: hack/test-runner-dind.sh workflows-runner:compatibility
+
+  # Runs in parallel with runner-image: exercises the Go executor against a
+  # throwaway DinD daemon without waiting for Dockerfile.runner to build.
+  runner-integration:
+    if: inputs.runner-tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - name: Run executor integration tests against a throwaway Docker daemon
+        run: |
+          set -euo pipefail
+          trap 'docker rm -fv dind >/dev/null 2>&1 || true' EXIT
+          docker run -d --name dind --privileged -p 127.0.0.1:23750:2375 \
+            -e DOCKER_TLS_CERTDIR= docker:27-dind
+          for _ in $(seq 1 60); do
+            docker exec dind docker info > /dev/null 2>&1 && break
+            sleep 2
+          done
+          RUNNER_DOCKER_INTEGRATION=1 DOCKER_HOST=tcp://127.0.0.1:23750 \
+            go test -mod=mod \
+            -tags=kubernetes_protomessage_one_more_release -count=1 \
+            -timeout 300s -run TestIntegrationExecutor ./runner/ -v
 
   broker-image:
-    needs: registry
     if: github.event_name != 'pull_request' && inputs.scope != 'contract'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -192,41 +230,6 @@ jobs:
           compression-level: 0
           retention-days: 3
           if-no-files-found: error
-
-  # These CI checks consume exactly the image used by runner conformance.
-  # They do not wait for the server/broker builds or either cluster suite.
-  runner:
-    needs: runner-image
-    if: inputs.runner-tests
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # actions/download-artifact v7.0.0
-      - uses: >-
-          actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
-        with:
-          name: workflows-runner-image
-      - name: Load the shared runner image
-        run: docker load < workflows-runner-image.tar.gz
-      - name: Start a limited job through the runner image entrypoint
-        run: hack/test-runner-dind.sh workflows-runner:compatibility
-      - name: Run executor integration tests against a throwaway Docker daemon
-        run: |
-          docker network create runner-integration
-          docker run -d --name dind --network runner-integration --privileged \
-            -e DOCKER_TLS_CERTDIR= docker:27-dind
-          for _ in $(seq 1 60); do
-            docker exec dind docker info > /dev/null 2>&1 && break
-            sleep 2
-          done
-          docker run --rm --network runner-integration \
-            -v "$PWD":/src -w /src \
-            -e RUNNER_DOCKER_INTEGRATION=1 -e DOCKER_HOST=tcp://dind:2375 \
-            golang:1.27.3-alpine3.23 \
-            sh -c 'go test -mod=mod \
-              -tags=kubernetes_protomessage_one_more_release -count=1 \
-              -timeout 300s -run TestIntegrationExecutor ./runner/ -v'
 
   # Branch pushes test oldest/newest patches; weekly/manual/release test all.
   conformance:

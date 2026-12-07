@@ -17,11 +17,14 @@ const clusterCondition = "github.event_name != 'pull_request' && inputs.scope !=
 
 // These checks exercise workflow wiring that actionlint cannot validate:
 // artifact producer/consumer identity, retained test commands, and event scope.
-test('one CI invocation owns contracts, runner checks, and main-branch clusters', () => {
+test('one CI invocation owns change filtering, contracts, runner checks, and main-branch clusters', () => {
     assert.deepEqual(Object.keys(ci.on).sort(), ['pull_request', 'push', 'schedule']);
     assert.deepEqual(ci.on.push.branches, ['main']);
+    assert.ok(ci.jobs.changes);
+    assert.deepEqual(Object.keys(ci.jobs.changes.outputs).sort(), ['contract', 'image', 'runner', 'server', 'ui']);
     assert.equal(ci.jobs.compatibility.uses, './.github/workflows/compatibility.yaml');
-    assert.equal(ci.jobs.compatibility.with['runner-tests'], true);
+    assert.equal(ci.jobs.compatibility.with.contract, "${{ needs.changes.outputs.contract == 'true' }}");
+    assert.equal(ci.jobs.compatibility.with['runner-tests'], "${{ needs.changes.outputs.runner == 'true' }}");
     assert.equal(ci.jobs.compatibility.with.scope, "${{ github.event_name == 'push' && 'full' || 'contract' }}");
     assert.equal(compatibility.on.pull_request, undefined);
     assert.equal(compatibility.on.push, undefined);
@@ -29,21 +32,26 @@ test('one CI invocation owns contracts, runner checks, and main-branch clusters'
     assert.deepEqual(compatibility.on.workflow_dispatch.inputs.scope.options, ['full', 'contract']);
     assert.equal(compatibility.on.workflow_dispatch.inputs.scope.default, 'full');
     assert.equal(compatibility.on.workflow_call.inputs.scope.default, 'full');
+    assert.equal(compatibility.on.workflow_call.inputs.contract.default, true);
     assert.equal(compatibility.on.workflow_call.inputs['runner-tests'].default, false);
     // Called workflows inherit github.workflow; distinct prefixes avoid
     // cancelling the caller when compatibility starts.
     assert.notEqual(compatibility.concurrency.group, ci.concurrency.group);
     assert.notEqual(compatibility.concurrency.group, release.concurrency.group);
+    // Single required check aggregates every conditional job.
+    assert.deepEqual(dependencies(ci.jobs['ci-gate']), ['changes', 'compatibility', 'image', 'server', 'ui', 'ui-e2e']);
+    assert.equal(ci.jobs['ci-gate'].if, 'always()');
 });
 
 test('one contract job still fetches and checks every registered release', () => {
     const contract = compatibility.jobs.contract;
     assert.equal(contract.strategy, undefined);
+    assert.equal(contract.if, "github.event_name != 'workflow_call' || inputs.contract");
     assert.match(commands(contract), /^make upstream-versions$/m);
     assert.match(commands(contract), /^make upstream-contract$/m);
 });
 
-test('each image has one producer and gzip artifacts are not recompressed', () => {
+test('each image has one producer, gzip artifacts are not recompressed, and PRs do not write build cache', () => {
     const expected = {
         'server-image': ['workflows-image', 'Dockerfile'],
         'runner-image': ['workflows-runner-image', 'Dockerfile.runner'],
@@ -51,6 +59,8 @@ test('each image has one producer and gzip artifacts are not recompressed', () =
     };
     for (const [jobName, [artifact, dockerfile]] of Object.entries(expected)) {
         const job = compatibility.jobs[jobName];
+        // Image builders must not wait for the registry job.
+        assert.deepEqual(dependencies(job), []);
         const builds = actionSteps(job, 'docker/build-push-action');
         assert.equal(builds.length, 1);
         assert.equal(builds[0].with.file || 'Dockerfile', dockerfile);
@@ -66,25 +76,33 @@ test('each image has one producer and gzip artifacts are not recompressed', () =
         .flatMap(job => actionSteps(job, 'docker/build-push-action'))
         .filter(step => step.with.file === 'Dockerfile.runner');
     assert.equal(runnerBuilds.length, 1);
+    assert.match(runnerBuilds[0].with['cache-to'], /github\.event_name != 'pull_request'/);
+    const prImageBuild = actionSteps(ci.jobs.image, 'docker/build-push-action')[0];
+    assert.match(prImageBuild.with['cache-to'], /github\.event_name != 'pull_request'/);
 });
 
-test('runner tests and conformance consume the same image artifact within one run', () => {
-    for (const jobName of ['runner', 'runner-conformance']) {
-        const job = compatibility.jobs[jobName];
-        assert.ok(dependencies(job).includes('runner-image'));
-        const downloads = actionSteps(job, 'actions/download-artifact')
-            .filter(step => step.with.name === 'workflows-runner-image');
-        assert.equal(downloads.length, 1);
-        assert.equal(downloads[0].with['run-id'], undefined);
-        assert.match(commands(job), /docker load < workflows-runner-image\.tar\.gz/);
-        assert.match(commands(job), /workflows-runner:compatibility/);
-    }
+test('runner tests run directly on the built runner image and conformance reuses that artifact', () => {
+    assert.equal(compatibility.jobs.runner, undefined);
+    const runnerImage = compatibility.jobs['runner-image'];
+    const exportStep = runnerImage.steps.find(step => step.name === 'Export the shared runner image');
+    const uploadStep = actionSteps(runnerImage, 'actions/upload-artifact')[0];
+    assert.equal(exportStep.if, clusterCondition);
+    assert.equal(uploadStep.if, clusterCondition);
+
+    const conformance = compatibility.jobs['runner-conformance'];
+    assert.ok(dependencies(conformance).includes('runner-image'));
+    const downloads = actionSteps(conformance, 'actions/download-artifact')
+        .filter(step => step.with.name === 'workflows-runner-image');
+    assert.equal(downloads.length, 1);
+    assert.equal(downloads[0].with['run-id'], undefined);
+    assert.match(commands(conformance), /docker load < workflows-runner-image\.tar\.gz/);
+    assert.match(commands(conformance), /workflows-runner:compatibility/);
 });
 
 test('cluster suites wait only for the images they actually consume', () => {
+    assert.equal(compatibility.jobs.registry.if, clusterCondition);
     assert.deepEqual(dependencies(compatibility.jobs.conformance), ['registry', 'server-image']);
     assert.deepEqual(dependencies(compatibility.jobs['runner-conformance']), ['broker-image', 'registry', 'runner-image']);
-    assert.deepEqual(dependencies(compatibility.jobs.runner), ['runner-image']);
     for (const jobName of ['conformance', 'runner-conformance']) {
         const job = compatibility.jobs[jobName];
         assert.equal(job.if, clusterCondition);
@@ -94,38 +112,49 @@ test('cluster suites wait only for the images they actually consume', () => {
     for (const jobName of ['server-image', 'broker-image']) {
         assert.equal(compatibility.jobs[jobName].if, clusterCondition);
     }
-    assert.equal(compatibility.jobs.runner.if, 'inputs.runner-tests');
     assert.equal(compatibility.jobs['runner-image'].if, `inputs.runner-tests || (${clusterCondition})`);
 });
 
 test('Go, database, runner integration, and security checks remain enabled', () => {
-    assert.match(commands(ci.jobs.server), /^go test -p 2 \.\/\.\.\.$/m);
+    assert.match(commands(ci.jobs.server), /^go test -p 4 \.\/\.\.\.$/m);
     assert.match(commands(ci.jobs.server), /TestAPIFixturesExist/);
     assert.ok(ci.jobs.server.services['broker-postgres']);
     const goTest = ci.jobs.server.steps.find(step => step.name === 'Test every Go package');
     assert.equal(goTest.env.BROKER_TEST_DATABASE_URL,
         "postgres://broker:broker-ci-only@127.0.0.1:${{ job.services.broker-postgres.ports['5432'] }}/broker?sslmode=disable");
-    assert.match(commands(compatibility.jobs.runner), /hack\/test-runner-dind\.sh workflows-runner:compatibility/);
-    assert.match(commands(compatibility.jobs.runner), /RUNNER_DOCKER_INTEGRATION=1/);
-    assert.match(commands(compatibility.jobs.runner), /-count=1/);
-    assert.match(commands(compatibility.jobs.runner), /TestIntegrationExecutor/);
+    const runnerImage = compatibility.jobs['runner-image'];
+    const runnerIntegration = compatibility.jobs['runner-integration'];
+    assert.deepEqual(dependencies(runnerIntegration), []);
+    assert.equal(runnerIntegration.if, 'inputs.runner-tests');
+    assert.equal(actionSteps(runnerIntegration, 'actions/setup-go').length, 1);
+    assert.match(commands(runnerImage), /hack\/test-runner-dind\.sh workflows-runner:compatibility/);
+    assert.match(commands(runnerIntegration), /RUNNER_DOCKER_INTEGRATION=1/);
+    assert.match(commands(runnerIntegration), /-count=1/);
+    assert.match(commands(runnerIntegration), /TestIntegrationExecutor/);
     assert.match(commands(ci.jobs.image), /fs --scanners vuln --include-dev-deps/);
     assert.match(commands(ci.jobs.image), /image --image-src docker --scanners vuln/);
+    assert.match(commands(ci.jobs.image), /\$RUNNER_TEMP\/trivy-cache:\/root\/\.cache/);
 });
 
-test('Playwright container matches the lockfile and retains all UI checks', () => {
+test('UI unit/lint and Playwright browser tests run in parallel with matching container version', () => {
     const lock = fs.readFileSync(path.join(root, 'ui/yarn.lock'), 'utf8');
     const version = lock.match(/^"@playwright\/test@[^"\n]+":\n  version "([^"\n]+)"/m)?.[1];
     assert.ok(version);
     const ui = ci.jobs.ui;
-    assert.equal(ui.container.image, `mcr.microsoft.com/playwright:v${version}`);
+    const uiE2e = ci.jobs['ui-e2e'];
+    assert.equal(ui.container, undefined);
     assert.equal(ui.env.PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD, '1');
     assert.equal(actionSteps(ui, 'actions/setup-node')[0].with['node-version'], '24');
-    assert.match(commands(ui), /^yarn --cwd ui test --runInBand$/m);
+    assert.match(commands(ui), /^yarn --cwd ui test --maxWorkers=2$/m);
     assert.match(commands(ui), /^yarn --cwd ui lint$/m);
-    assert.match(commands(ui), /^yarn --cwd ui playwright test -c playwright\.mock\.config\.ts$/m);
     assert.doesNotMatch(commands(ui), /playwright install/);
-    assert.match(commands(ui), /assert\.equal\(pkg\.version, image\.driverVersion/);
+
+    assert.equal(uiE2e.container.image, `mcr.microsoft.com/playwright:v${version}`);
+    assert.equal(uiE2e.env.PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD, '1');
+    assert.equal(actionSteps(uiE2e, 'actions/setup-node')[0].with['node-version'], '24');
+    assert.match(commands(uiE2e), /^yarn --cwd ui playwright test -c playwright\.mock\.config\.ts$/m);
+    assert.doesNotMatch(commands(uiE2e), /playwright install/);
+    assert.match(commands(uiE2e), /assert\.equal\(pkg\.version, image\.driverVersion/);
 });
 
 test('release validates its tag before compatibility and keeps architecture caches', () => {
@@ -142,6 +171,8 @@ test('release validates its tag before compatibility and keeps architecture cach
     }
     assert.match(commands(release.jobs.release), /for arch in amd64 arm64/);
     assert.match(commands(release.jobs.release), /--severity HIGH,CRITICAL --exit-code 1/);
+    assert.match(commands(release.jobs.release), /\$RUNNER_TEMP\/trivy-cache:\/root\/\.cache/);
     assert.match(commands(release.jobs.release), /cosign attest/);
+    assert.match(commands(release.jobs['runner-image']), /\$RUNNER_TEMP\/trivy-cache:\/root\/\.cache/);
     assert.match(commands(release.jobs['runner-image']), /cosign attest/);
 });

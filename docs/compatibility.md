@@ -27,8 +27,9 @@ The image is published only after both checks pass for every listed release:
 A second disposable cluster per release runs stock Argo pods, the standalone PostgreSQL broker, and a Docker runner outside Kubernetes through `hack/conformance-runner-version.sh`.
 
 [`.github/workflows/ci-build.yaml`](../.github/workflows/ci-build.yaml) calls [the reusable compatibility workflow](../.github/workflows/compatibility.yaml) on pull requests, pushes to `main`, and nightly.
-One contract job fetches every registered tag and checks every pinned commit with `make upstream-versions` and `make upstream-contract`.
-Pull requests and nightly CI skip cluster suites but retain the runner image entrypoint and executor integration tests alongside the server, UI, and image checks.
+Pull requests classify changed paths through [`hack/ci-changes.py`](../hack/ci-changes.py) to skip unaffected suites while still running full security and dependency gates whenever code, dependencies, Dockerfiles, or workflows change; pushes to `main` and nightly runs always enable every check.
+One contract job fetches missing tags in a single Git fetch and checks every pinned commit with `make upstream-versions` and `make upstream-contract`.
+Pull requests and nightly CI skip cluster suites, and UI unit/lint checks run in parallel with the Playwright browser suite.
 
 Pushes to `main` run both cluster suites against the oldest and newest supported patch in each minor line, selected numerically from the registry by [`hack/compatibility-matrix.py`](../hack/compatibility-matrix.py).
 For the current registry, that means v4.1.0 and v4.1.6: four cluster jobs instead of fourteen.
@@ -36,8 +37,8 @@ A minor line with only one registered release runs that release once per suite.
 Weekly runs (Sunday at 03:45 UTC), manual `scope: full` runs, and release runs retain every registered release, including intermediate patches whose controller behavior may differ despite matching schemas.
 A manual `scope: contract` run skips image builds and cluster jobs.
 
-Server, runner, and broker images build in separate jobs, and each cluster suite waits only for its own images.
-The runner entrypoint tests and runner conformance download the same runner-image artifact within the CI run.
+Server, runner, and broker images build in separate jobs without waiting for `registry`, and each cluster suite waits only for its own images.
+The runner entrypoint smoke test runs directly inside `runner-image` (so pull requests avoid serializing and reloading a tarball) while Go executor integration tests run in parallel in `runner-integration`; when cluster suites run, `runner-image` exports the same image as an artifact for `runner-conformance`.
 Image archives use gzip once; artifact uploads disable additional compression.
 Release publication still builds images with release-tag metadata rather than promoting the compatibility-tagged images.
 
@@ -46,9 +47,7 @@ Test those against a disposable installation with your own configuration before 
 
 ### Required CI checks
 
-After the first run of the reorganized CI workflow, update branch protection or repository rulesets to require the consolidated `compatibility / contract` check instead of the old `contract v4.1.x` matrix checks.
-The runner check moves from `runner` to `compatibility / runner`.
-Keep the server, UI, and production-image checks required, and select the new check names shown by GitHub before removing the old requirements.
+Require `ci-gate` in branch protection or repository rulesets: it depends on `changes`, `server`, `ui`, `ui-e2e`, `compatibility`, and `image`, passes when unaffected PR suites are cleanly skipped, and fails if any applicable job fails or is cancelled.
 
 ## Run one release locally
 

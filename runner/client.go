@@ -25,6 +25,7 @@ type Client struct {
 	runnerID  string
 	now       func() time.Time
 	userAgent string
+	network   *api.RunnerNetwork
 }
 
 // NewClient creates a client for the given server base URL.
@@ -82,10 +83,17 @@ func (c *Client) Enrol(ctx context.Context, publicKey ed25519.PublicKey, joinTok
 	return resp, err
 }
 
+// SetNetwork attaches informational interface metadata to subsequent signed claims.
+func (c *Client) SetNetwork(n api.RunnerNetwork) { c.network = &n }
+
 // Claim long-polls for a job.
 func (c *Client) Claim(ctx context.Context) (api.ClaimResponse, error) {
 	var resp api.ClaimResponse
-	err := c.post(ctx, "/claim", nil, &resp)
+	var body any
+	if c.network != nil {
+		body = c.network
+	}
+	err := c.post(ctx, "/claim", body, &resp)
 	return resp, err
 }
 
@@ -101,6 +109,10 @@ func (c *Client) Heartbeat(ctx context.Context, jobID, token string) (api.Heartb
 func (c *Client) Result(ctx context.Context, jobID, token string, result api.Result) error {
 	req := api.ResultRequest{JobID: jobID, Token: token, Result: result}
 	return c.post(ctx, "/result", req, nil)
+}
+
+func (c *Client) Update(ctx context.Context, metadata api.UpdateMetadata) error {
+	return c.post(ctx, "/update", metadata, nil)
 }
 
 // Rotate replaces the signing key. The request is signed with the current key,

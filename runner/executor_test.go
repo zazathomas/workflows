@@ -620,6 +620,20 @@ func TestExecutorAppliesDefaultResourceLimits(t *testing.T) {
 	assert.Equal(t, int64(2000), docker.created[1].CPUMillis)
 }
 
+func TestExecutorExplicitWorkspaceQuota(t *testing.T) {
+	docker := newFakeDocker()
+	docker.files["/work/message.txt"] = "hello"
+	policy := testPolicy()
+	policy.WorkspaceMB = 32
+	result := NewExecutor(docker, policy).Execute(t.Context(), testJob())
+	require.Equal(t, api.PhaseError, result.Phase)
+	require.Empty(t, docker.created)
+	require.Contains(t, result.Message, "workspaceMB")
+	policy.AllowUnenforcedWorkspaceQuota = true
+	result = NewExecutor(docker, policy).Execute(t.Context(), testJob())
+	require.Equal(t, api.PhaseSucceeded, result.Phase, result.Message)
+}
+
 func TestExecutorWarnsWhenWorkspaceQuotaUnsupported(t *testing.T) {
 	// The daemon reports that it cannot enforce the quota: the job still
 	// runs, and the executor asks the operator's logger to warn.

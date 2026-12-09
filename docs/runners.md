@@ -4,7 +4,15 @@ Deploy the [standalone broker and stock Argo plugin](runner-broker.md) before en
 Set the runner's server URL to the broker's HTTPS origin and verify its certificate.
 Workers use single-use, pool-scoped join tokens, then sign requests with their enrolled Ed25519 key.
 
+Prefer a dedicated Linux account with an existing **rootless host daemon**: `argo-runner run --docker-host unix:///run/user/1000/docker.sock --policy /etc/argo-runner/policy.json` (replace 1000 with that account's UID).
+This avoids nested Docker and its outer-container exemptions; the runner still controls every container and volume owned by that daemon.
+Never give job containers the socket.
+See the [broker admin token schema](runner-broker.md#scoped-admin-tokens) and [strict-reference workflow example](runner-broker.md#install-for-one-trust-domain).
+
 ## Containerised runner (DinD)
+
+The release image is `ghcr.io/zazathomas/workflows-runner:4.1.6` for release 4.1.6; use a build containing these changes for the new commands.
+For stronger job isolation, install the runtime and use the [Sysbox](../deploy/runners/policy-sysbox.json) or [gVisor](../deploy/runners/policy-gvisor.json) policy.
 
 `Dockerfile.runner` builds one image with the runner binary and a Docker daemon.
 It pins Docker 29.10.0 rootless DinD and rebuilds runc 1.5.3, RootlessKit 3.3.0 and the containerd 2.4.2 shim with `golang.org/x/net` 0.62.0 to fix vulnerabilities in the bundled helpers.
@@ -15,37 +23,57 @@ The default flavour is rootless DinD; the operator picks the flavour at start wi
 
 | Mode | Start with | Notes |
 | --- | --- | --- |
-| `rootless` (default) | UID 1000 with mount and user namespace support | dockerd runs under RootlessKit. Docker's standard rootless DinD launch still uses a privileged outer container; use a runtime that grants the required capabilities if you cannot allow that. Verify cgroup delegation before relying on job resource limits. |
+| `rootless` (default) | UID 1000, `--device /dev/fuse --device /dev/net/tun --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined` | dockerd runs under RootlessKit. These flags avoid a privileged outer container but remove its default syscall, AppArmor and masked-path protections. Verify cgroup delegation before relying on job resource limits. |
 | `privileged` | `-u 0 --privileged --cgroupns=private -e DIND_MODE=privileged` | Works with Linux containers on Docker Desktop for macOS and with Docker Engine on Linux. Use on a trusted, dedicated or disposable host: a container escape can reach the Docker host. |
 | `sysbox` | `-u 0 --runtime=sysbox-runc -e DIND_MODE=sysbox` | dockerd runs inside Sysbox without `--privileged`. Requires a Linux host with Sysbox installed. |
 
 The runner starts the bundled Docker entrypoint to prepare nested cgroups before accepting jobs.
 Use a private cgroup namespace, and do not mount the host cgroup tree or Docker socket into DinD.
 The inner daemon listens only on its Unix socket, which the executor never mounts into jobs.
-On Linux, rootless mode needs unprivileged user namespaces and may require the RootlessKit AppArmor profile; see [Docker's rootless notes](https://docs.docker.com/engine/security/rootless/tips/).
+Rootless DinD needs unprivileged user namespaces; on hosts exposing `kernel.apparmor_restrict_unprivileged_userns`, this launch requires `0`.
+That sysctl affects every process on the host; the flags also remove the outer seccomp and AppArmor filters and expose normally masked system paths.
+Use a rootless host daemon instead if you cannot accept those changes.
+For Compose, combine `deploy/runners/docker-compose.yml` with `deploy/runners/docker-compose.rootless.yml` or `deploy/runners/docker-compose.privileged.yml`.
 To check a rebuilt image on either host, run `hack/test-runner-dind.sh <runner-image>` on a disposable Docker host.
 The check starts a real job and verifies CPU, memory, and PID limits inside it.
 The image ships the most restrictive policy (no registries allowed); mount your own at `/etc/argo-runner/policy.json` (examples in [`deploy/runners/`](../deploy/runners/)).
 Enrolment persists in the `runner-state` volume.
+
+## Inspect a runner
+
+In Runner Fleet, select a hostname (or the runner ID if no hostname is set) to expand its details.
+The runner samples the first active non-loopback interface with a private IPv4 or IPv6 address at startup and reports that address and its MAC on signed claim polls.
+In DinD these belong to the runner container's network namespace, not necessarily the physical host.
+The broker records the TCP peer IP separately; behind an ingress or signing gate it may see only the proxy.
+If you know the runner's NAT address, pass it explicitly, for example `argo-runner run --nat-ip 203.0.113.7 --policy /etc/argo-runner/policy.json`.
+The runner does not contact an external IP lookup service, and missing addresses display as “Not reported”.
+Run `argo-runner-broker migrate` before upgrading the broker; existing workers do not need to re-enroll.
 
 ## Running the runner natively
 
 1. Create an unprivileged user with rootless Docker; the runner needs only that user's Docker socket.
 2. Install `dist/argo-runner` (from `make runner` or the released image) as `/usr/local/bin/argo-runner`.
 3. Write `/etc/argo-runner/policy.json` and provision `/etc/argo-runner` (owned by the runner user, `0700`).
-4. Mint a join token and enrol once.
+4. Mint a token with `argo-runner-broker mint 15m` and deliver it in a read-only file accessible only to the runner account:
+
+   ```sh
+   ARGO_RUNNER_JOIN_TOKEN_FILE=/run/secrets/join argo-runner enrol \
+     --server https://runner-broker.example.com --flavour native --labels linux,build
+   ```
+
+   For interactive use, `--join-token "$JOIN_TOKEN"` overrides the file but exposes the token in process arguments.
+   Omit the token after enrollment; use `argo-runner update --labels linux,gpu --hostname build-01` to change the same identity later.
 5. Run the claim loop under systemd:
 
 ```ini
 [Unit]
 Description=Argo Workflows remote runner
-After=docker.service
-Wants=docker.service
+# Start the rootless daemon as the runner user first (enable lingering for boot).
 
 [Service]
 User=argo-runner
 Group=argo-runner
-ExecStart=/usr/local/bin/argo-runner run --policy /etc/argo-runner/policy.json
+ExecStart=/usr/local/bin/argo-runner run --docker-host unix:///run/user/1000/docker.sock --policy /etc/argo-runner/policy.json
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true
@@ -88,6 +116,8 @@ The operator owns the policy; it can only restrict what the control plane reques
 }
 ```
 
+- `workspaceMB`: a positive value requires a volume driver that accepts the quota. The runner probes before claiming and checks again for each job. Set `allowUnenforcedWorkspaceQuota: true` only if an unbounded volume is acceptable. Without an explicit quota the runner requests 1024 MiB on a best-effort basis.
+- `registryCredentialHelpers`: map an allowed registry to its Docker helper suffix, for example `{"registry.example.com":"ecr-login"}`. Install `docker-credential-ecr-login` on the runner PATH and provision read-only pull access. The runner checks registry login at startup and fetches fresh credentials for each pull; registry login does not prove access to every repository.
 - `cosignKeys`/`cosignPath`/`cosignTimeout`: verify every job image with the operator-installed `cosign` binary before the container is created. Fail closed (missing binary, timeout, or no key verifying rejects the job), and images must be digest-pinned. Verification does not require a transparency log entry, so the pinned keys are the whole trust anchor.
 - `allowEgress`: no destination allow-list. A job with egress reaches every network the runner host can, including `169.254.169.254` and private ranges; the runner warns when it is on.
 - `runtime`: the only way to select a sandbox runtime (the control plane has no field for it).

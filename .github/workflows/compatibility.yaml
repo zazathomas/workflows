@@ -176,12 +176,21 @@ jobs:
     if: inputs.runner-tests
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: runner-test
+        ports: ['127.0.0.1:5432:5432']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
-      - name: Run executor integration tests against a throwaway Docker daemon
+      - name: Run executor and broker lifecycle integration tests
+        env:
+          BROKER_TEST_DATABASE_URL: >-
+            postgres://postgres:runner-test@127.0.0.1:5432/postgres?sslmode=disable
         run: |
           set -euo pipefail
           trap 'docker rm -fv dind >/dev/null 2>&1 || true' EXIT
@@ -194,7 +203,8 @@ jobs:
           RUNNER_DOCKER_INTEGRATION=1 DOCKER_HOST=tcp://127.0.0.1:23750 \
             go test -mod=mod \
             -tags=kubernetes_protomessage_one_more_release -count=1 \
-            -timeout 300s -run TestIntegrationExecutor ./runner/ -v
+            -timeout 300s -run TestIntegration -v \
+            ./runner/ ./cmd/argo-runner/commands
 
   broker-image:
     if: github.event_name != 'pull_request' && inputs.scope != 'contract'

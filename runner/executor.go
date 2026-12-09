@@ -4,6 +4,8 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/distribution/reference"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
 
@@ -165,13 +168,14 @@ func (e *Executor) Execute(ctx context.Context, job *api.JobSpec) api.Result {
 	if err != nil {
 		return api.Result{Phase: api.PhaseError, Message: fmt.Sprintf("creating workspace volume: %v", err)}
 	}
+	defer func() { _ = e.docker.RemoveVolume(context.WithoutCancel(ctx), volumeName) }()
+	if !quotaEnforced && e.policy.strictQuota() {
+		return api.Result{Phase: api.PhaseError, Message: quotaError}
+	}
 	if !quotaEnforced && e.log != nil {
 		e.log.WithField("job", job.ID).WithField("workspaceMB", e.policy.workspaceMB()).Warn(ctx,
 			"the Docker volume driver cannot enforce a workspace quota: a job may fill the runner host's disk")
 	}
-	defer func() {
-		_ = e.docker.RemoveVolume(context.WithoutCancel(ctx), volumeName)
-	}()
 
 	if err := e.docker.PullImage(ctx, job.Task.Image); err != nil {
 		return api.Result{Phase: api.PhaseError, Message: fmt.Sprintf("pulling image %s: %v", job.Task.Image, err)}
@@ -798,11 +802,12 @@ func sanitizeName(s string) string {
 
 // mobyDocker adapts github.com/moby/moby/client to DockerAPI.
 type mobyDocker struct {
-	cli *client.Client
+	cli     *client.Client
+	helpers map[string]string
 }
 
 // NewMobyDocker connects to the local Docker daemon.
-func NewMobyDocker(ctx context.Context, host string) (DockerAPI, error) {
+func NewMobyDocker(ctx context.Context, host string) (*mobyDocker, error) {
 	opts := []client.Opt{client.WithAPIVersionNegotiation()}
 	if host != "" {
 		opts = append(opts, client.WithHost(host))
@@ -818,7 +823,20 @@ func NewMobyDocker(ctx context.Context, host string) (DockerAPI, error) {
 }
 
 func (m *mobyDocker) PullImage(ctx context.Context, ref string) error {
-	resp, err := m.cli.ImagePull(ctx, ref, client.ImagePullOptions{})
+	named, err := reference.ParseNormalizedNamed(ref)
+	if err != nil {
+		return err
+	}
+	auth, err := m.registryAuth(ctx, reference.Domain(named))
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(auth)
+	encoded := base64.URLEncoding.EncodeToString(raw)
+	if err != nil {
+		return errors.New("encoding pull credentials")
+	}
+	resp, err := m.cli.ImagePull(ctx, ref, client.ImagePullOptions{RegistryAuth: encoded})
 	if err != nil {
 		return err
 	}
@@ -839,21 +857,16 @@ func (m *mobyDocker) RemoveNetwork(ctx context.Context, id string) error {
 }
 
 func (m *mobyDocker) CreateVolume(ctx context.Context, name string, sizeMB int64) (bool, error) {
-	try := func(opts map[string]string) error {
-		_, err := m.cli.VolumeCreate(ctx, client.VolumeCreateOptions{Name: name, DriverOpts: opts})
-		return err
+	if sizeMB > 0 {
+		size := fmt.Sprintf("%dm", sizeMB)
+		res, err := m.cli.VolumeCreate(ctx, client.VolumeCreateOptions{Name: name, DriverOpts: map[string]string{"size": size}})
+		if err == nil {
+			return res.Volume.Options["size"] == size, nil
+		}
 	}
-	if sizeMB <= 0 {
-		return false, try(nil)
-	}
-	// Ask the volume driver for a quota. Not every driver (or every host)
-	// supports one: the local driver rejects size without project quotas. Fall
-	// back to an unbounded volume and tell the caller the quota is not
-	// enforced, so the operator gets a warning instead of a broken runner.
-	if err := try(map[string]string{"size": fmt.Sprintf("%dm", sizeMB)}); err == nil {
-		return true, nil
-	}
-	return false, try(nil)
+	// Return the enforcement status separately: the caller owns cleanup and policy.
+	_, err := m.cli.VolumeCreate(ctx, client.VolumeCreateOptions{Name: name})
+	return false, err
 }
 
 func (m *mobyDocker) RemoveVolume(ctx context.Context, name string) error {
@@ -881,12 +894,12 @@ func (m *mobyDocker) CreateContainer(ctx context.Context, spec ContainerSpec) (s
 		SecurityOpt:    spec.SecurityOpt,
 		ReadonlyRootfs: spec.ReadonlyRootfs,
 		Tmpfs:          spec.Tmpfs,
-		PidsLimit:      int64Ptr(spec.PidsLimit),
 		NetworkMode:    container.NetworkMode(spec.NetworkID),
 		LogConfig:      container.LogConfig{Type: "local", Config: map[string]string{"max-size": "8m", "max-file": "2"}},
 		Runtime:        spec.Runtime,
 		Binds:          binds,
 	}
+	hostConfig.PidsLimit = int64Ptr(spec.PidsLimit)
 	if spec.NetworkID == "" {
 		// Containers that only touch their volume (the workspace init) get no
 		// network at all instead of the default bridge.

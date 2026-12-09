@@ -30,6 +30,40 @@ interface JobRow {
     namespace: string;
     pool: string;
     job: ActiveJob;
+    hostname?: string;
+}
+
+function workerLabel(worker: WorkerStatus): string {
+    return worker.hostname ? `${worker.hostname} (${worker.id})` : worker.id;
+}
+
+function WorkerDetails({worker, namespace, pool}: WorkerRow) {
+    const fields = [
+        ['Runner ID', worker.id],
+        ['Pool', `${namespace}/${pool}`],
+        ['Private IP', worker.privateIP],
+        ['MAC address', worker.macAddress],
+        ['NAT IP (operator-reported)', worker.natIP],
+        ['IP seen by broker', worker.peerIP],
+        ['Labels', worker.labels?.join(', ') || 'None'],
+        ['Runner version', worker.version],
+        ['Executor flavour', worker.flavour],
+        ['Enrolled at', worker.enrolledAt],
+        ['Last heartbeat', worker.lastHeartbeat]
+    ];
+    return (
+        <details>
+            <summary>{worker.hostname || worker.id}</summary>
+            <dl>
+                {fields.map(([label, value]) => (
+                    <React.Fragment key={label}>
+                        <dt>{label}</dt>
+                        <dd>{value || 'Not reported'}</dd>
+                    </React.Fragment>
+                ))}
+            </dl>
+        </details>
+    );
 }
 
 function formatRelativeTime(iso?: string, referenceIso?: string): string {
@@ -128,7 +162,7 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
         const rows: WorkerRow[] = [];
         for (const p of filteredPools) {
             for (const worker of p.workers || []) {
-                if (stateFilter !== 'all' && worker.state !== stateFilter) {
+                if (worker.state === 'revoked' || (stateFilter !== 'all' && worker.state !== stateFilter)) {
                     continue;
                 }
                 if (needle) {
@@ -158,8 +192,9 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
     const jobRows: JobRow[] = useMemo(() => {
         const rows: JobRow[] = [];
         for (const p of filteredPools) {
+            const hosts = new Map((p.workers || []).map(worker => [worker.id, worker.hostname]));
             for (const job of p.activeJobs || []) {
-                rows.push({namespace: p.namespace, pool: p.pool, job});
+                rows.push({namespace: p.namespace, pool: p.pool, job, hostname: job.workerID && hosts.get(job.workerID)});
             }
         }
         return rows;
@@ -171,13 +206,13 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
         try {
             await services.runnerFleet.drainWorker(row.namespace, row.pool, row.worker.id, nextDraining);
             notifications.show({
-                content: nextDraining ? `Draining worker ${row.worker.id}` : `Resumed worker ${row.worker.id}`,
+                content: nextDraining ? `Draining worker ${workerLabel(row.worker)}` : `Resumed worker ${workerLabel(row.worker)}`,
                 type: NotificationType.Success
             });
             await loadFleet();
         } catch (err: any) {
             notifications.show({
-                content: `Failed to update worker ${row.worker.id}: ${err?.message || err}`,
+                content: `Failed to update worker ${workerLabel(row.worker)}: ${err?.message || err}`,
                 type: NotificationType.Error
             });
         } finally {
@@ -188,7 +223,7 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
     async function handleRevoke(row: WorkerRow) {
         const confirmed = await popup.confirm(
             'Revoke remote runner',
-            `Permanently revoke worker ${row.worker.id}${row.worker.hostname ? ` (${row.worker.hostname})` : ''}? It will stop heartbeating and cannot claim new jobs until re-enrolled.`
+            `Permanently revoke worker ${workerLabel(row.worker)}? It will stop heartbeating and cannot claim new jobs until re-enrolled.`
         );
         if (!confirmed) {
             return;
@@ -197,13 +232,13 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
         try {
             await services.runnerFleet.revokeWorker(row.namespace, row.pool, row.worker.id);
             notifications.show({
-                content: `Revoked worker ${row.worker.id}`,
+                content: `Revoked worker ${workerLabel(row.worker)}`,
                 type: NotificationType.Success
             });
             await loadFleet();
         } catch (err: any) {
             notifications.show({
-                content: `Failed to revoke worker ${row.worker.id}: ${err?.message || err}`,
+                content: `Failed to revoke worker ${workerLabel(row.worker)}: ${err?.message || err}`,
                 type: NotificationType.Error
             });
         } finally {
@@ -227,7 +262,8 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                         }
                     ]
                 }
-            }}>
+            }}
+        >
             <PageHero
                 title='Runner Fleet'
                 subtitle='Broker-connected worker pools executing workflow steps across your cluster.'
@@ -328,7 +364,8 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                                     className='argo-field runner-fleet__select'
                                     aria-label='Filter by pool'
                                     value={selectedPool}
-                                    onChange={e => setSelectedPool(e.target.value)}>
+                                    onChange={e => setSelectedPool(e.target.value)}
+                                >
                                     <option value='all'>All pools</option>
                                     {pools.map(p => (
                                         <option key={`${p.namespace}/${p.pool}`} value={`${p.namespace}/${p.pool}`}>
@@ -341,12 +378,12 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                                 className='argo-field runner-fleet__select'
                                 aria-label='Filter by worker state'
                                 value={stateFilter}
-                                onChange={e => setStateFilter(e.target.value as 'all' | WorkerState)}>
+                                onChange={e => setStateFilter(e.target.value as 'all' | WorkerState)}
+                            >
                                 <option value='all'>All states</option>
                                 <option value='online'>Online</option>
                                 <option value='draining'>Draining</option>
                                 <option value='offline'>Offline</option>
-                                <option value='revoked'>Revoked</option>
                             </select>
                             <label className='runner-fleet__toggle'>
                                 <input type='checkbox' checked={autoRefresh} onChange={e => setAutoRefresh(e.target.checked)} /> Auto-refresh (10s)
@@ -387,12 +424,11 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                                                     const isBusy = busyWorker === worker.id;
                                                     return (
                                                         <tr key={`${row.namespace}/${row.pool}/${worker.id}`}>
-                                                            <td>
-                                                                <div className='runner-fleet__mono'>{worker.id}</div>
-                                                                <div className='runner-fleet__meta'>
-                                                                    {[worker.hostname, worker.flavour, worker.version].filter(Boolean).join(' · ') || 'No host metadata'}
-                                                                </div>
-                                                            </td>
+                                                            <th scope='row'>
+                                                                <WorkerDetails {...row} />
+                                                                {worker.hostname && <div className='runner-fleet__mono'>{worker.id}</div>}
+                                                                <div className='runner-fleet__meta'>{[worker.flavour, worker.version].filter(Boolean).join(' · ')}</div>
+                                                            </th>
                                                             <td>
                                                                 <span className='runner-fleet__mono'>
                                                                     {row.namespace}/{row.pool}
@@ -420,7 +456,8 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                                                                     <div>
                                                                         <Link
                                                                             className='runner-fleet__link'
-                                                                            to={uiUrl(`workflows/${worker.activeJob.namespace}/${worker.activeJob.workflowName}`)}>
+                                                                            to={uiUrl(`workflows/${worker.activeJob.namespace}/${worker.activeJob.workflowName}`)}
+                                                                        >
                                                                             {worker.activeJob.workflowName}
                                                                         </Link>
                                                                         <div className='runner-fleet__meta'>
@@ -438,14 +475,16 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                                                                             type='button'
                                                                             className='argo-button argo-button--base-o argo-button--sm'
                                                                             disabled={isBusy}
-                                                                            onClick={() => handleDrainToggle(row)}>
+                                                                            onClick={() => handleDrainToggle(row)}
+                                                                        >
                                                                             {worker.draining ? 'Resume' : 'Drain'}
                                                                         </button>
                                                                         <button
                                                                             type='button'
                                                                             className='argo-button argo-button--base-o argo-button--sm'
                                                                             disabled={isBusy}
-                                                                            onClick={() => handleRevoke(row)}>
+                                                                            onClick={() => handleRevoke(row)}
+                                                                        >
                                                                             Revoke
                                                                         </button>
                                                                     </div>
@@ -493,7 +532,7 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                                             </tr>
                                         </thead>
                                         <tbody>
-                                            {jobRows.map(({namespace: ns, pool, job}) => (
+                                            {jobRows.map(({namespace: ns, pool, job, hostname}) => (
                                                 <tr key={job.id}>
                                                     <td>
                                                         <Link className='runner-fleet__link' to={uiUrl(`workflows/${job.namespace}/${job.workflowName}`)}>
@@ -511,7 +550,7 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                                                     </td>
                                                     <td>
                                                         {job.workerID ? (
-                                                            <span className='runner-fleet__mono'>{job.workerID}</span>
+                                                            <span title={job.workerID}>{hostname || job.workerID}</span>
                                                         ) : (
                                                             <span className='runner-fleet__meta'>Unassigned</span>
                                                         )}

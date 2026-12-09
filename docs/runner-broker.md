@@ -27,7 +27,11 @@ Each broker deployment serves one namespace and pool; use separate credentials a
    Copy only the plugin token to a separate Secret named `runner-broker-plugin` in `builds`.
    Use a random token with at least 32 bytes of entropy and certificates trusted by both the plugin and workers.
    The certificate must cover the Service hostname and any separately configured worker-facing hostname.
-   If you issue it from a private CA, inject its PEM into the plugin through `BROKER_CA_PEM` and configure the workers to trust that CA.
+   For a private CA, use `BROKER_CA_FILE` to supplement the system trust store on each client.
+   Stock ExecutorPlugin ConfigMaps cannot add volumes to the agent pod, and workflow volumes do not propagate to it.
+   Bake the public CA bundle into a derived plugin image and point the variable at its path, or set `BROKER_CA_PEM` to just the issuing root.
+   Never inject a merged 200 KB bundle through an environment variable: Linux can reject exec before the plugin can report an error.
+   Once the process starts, a bad CA, broker URL or plugin token configuration produces an Error node with the configuration reason; an RPC caller still needs the agent token.
 4. Apply `broker.yaml`, `plugin.yaml`, and `workflow-rbac.yaml`.
    Give the controller its upstream task-set permissions, including `patch` on `workflowtasksets/status` for reconciliation.
    The example creates the token Secret the stock v4.1 agent mounts for `runner-workflow`.
@@ -39,9 +43,12 @@ Each broker deployment serves one namespace and pool; use separate credentials a
    Do not log request queries, bodies, or authorization headers.
 6. Run `argo-runner-broker mint 15m` in the operator environment with the broker configuration to get a single-use pool token.
    Enroll each runner against the broker HTTPS origin and use a fresh credentials directory when migrating from the embedded dispatcher.
-   Remove the join token after enrollment and run the existing `argo-runner run` with a restrictive local policy.
+   Remove the join token after enrollment and start `argo-runner run` with a restrictive local policy.
+   The fleet snapshot's `lastSeen` (also exposed as `lastHeartbeat`) records the most recent enrollment, claim poll or job heartbeat.
+   Use `argo-runner update --labels linux,gpu --hostname worker-1` to update this worker without minting another token.
    Use `argo-runner-broker revoke RUNNER_ID` to revoke a worker.
-7. Submit [the mixed workflow](../examples/mixed-runner-broker.yaml).
+7. Install the operator-owned [WorkflowTemplate](../examples/mixed-runner-broker.yaml) with `kubectl apply -f examples/mixed-runner-broker.yaml`, then run `kubectl create -f examples/mixed-runner-reference.yaml` to submit the [referencing Workflow](../examples/mixed-runner-reference.yaml).
+   This also works with `workflowRestrictions.templateReferencing: Strict`.
    It starts in a Kubernetes pod, executes a remote step, then checks the returned artifact in another Kubernetes pod.
 
 Keep the plugin credential, plugin ConfigMap, agent pod, and task-set status out of reach of workflow authors.
@@ -114,7 +121,12 @@ argo-server turns both into a `502` on the Runner Fleet page: the first means th
 Give argo-server the smallest set of scopes it needs: `fleet:read` for the Runner Fleet page, `logs:read` for live remote step logs, `credentials:read` for the credentials panel, and `fleet:write` and `credentials:write` only when operators may drain, revoke, or write credentials from the UI.
 To keep the token that argo-server sends on every call read-only, list the write scopes on a second token and configure it as `writeToken` or `writeTokenFile` in that broker's `ARGO_SERVER_RUNNER_BROKERS` entry; argo-server uses it only for the calls that change broker state.
 Keep a separate token with the write scopes for operator tooling that calls the admin API directly, and never place it in argo-server's configuration or the plugin.
-The `argo-runner-broker` commands `mint`, `drain`, `revoke`, and `credential` write to the database directly and need no admin token.
+Treat pod exec access to the broker as full broker administration: the operator CLI connects directly to PostgreSQL and bypasses HTTP token scopes, even when every configured HTTP token is read-only.
+Restrict Kubernetes `pods/exec` and access to the database credentials accordingly.
+Run `argo-runner-broker tokens list` to see unspent tokens by ID and expiry, then `argo-runner-broker revoke-token ID` to invalidate one.
+Spent and expired tokens do not appear; absence alone does not distinguish the two.
+Revoking a worker removes it from the fleet list and the enrolled count on the next refresh; it still contributes to `revokedWorkers`.
+Use `argo-runner-broker delete-worker RUNNER_ID` to remove the retained identity without deleting its job history.
 
 `BROKER_ADMIN_TOKEN_FILE` and `BROKER_ADMIN_TOKEN` hold a single token that carries every scope.
 Use them only when you do not need scopes; `BROKER_ADMIN_TOKENS_FILE` takes precedence when both are set.
@@ -236,14 +248,28 @@ Restricting by service account is only as strong as your control over who may se
 ### Reference credentials from a template
 
 ```yaml
-plugin:
-  runner:
-    node: "{{node.name}}"
-    pool: build
-    credentials: [ansible]
-    image: ghcr.io/org/ansible@sha256:<digest>
-    command: [ansible-playbook]
-    args: [site.yml]
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata: {name: ansible, namespace: builds}
+spec:
+  serviceAccountName: runner-workflow
+  entrypoint: configure
+  templates:
+    - name: configure
+      plugin:
+        runner:
+          node: "{{node.name}}"
+          pool: build
+          credentials: [ansible]
+          image: ghcr.io/org/ansible@sha256:<digest>
+          command: [ansible-playbook]
+          args: [site.yml]
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata: {generateName: ansible-, namespace: builds}
+spec:
+  workflowTemplateRef: {name: ansible}
 ```
 
 The broker validates the names and the credential's allowlists when the plugin submits the step, so an unknown name, or a workflow that a restricted credential does not allow, fails the step before it is queued with the reason in the node message.

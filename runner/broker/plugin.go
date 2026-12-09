@@ -3,8 +3,6 @@ package broker
 import (
 	"bytes"
 	"crypto/subtle"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"io"
@@ -20,6 +18,7 @@ import (
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	argo "github.com/argoproj/argo-workflows/v4/pkg/plugins/executor"
 	"github.com/argoproj/argo-workflows/v4/pkg/runner/api"
+	"github.com/argoproj/argo-workflows/v4/pkg/runner/trust"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
 )
 
@@ -28,6 +27,7 @@ const PluginPath = "/api/v1/template.execute"
 type Plugin struct {
 	client          *http.Client
 	target          string
+	configError     string
 	brokerToken     string
 	argoTokenFile   string
 	namespace, pool string
@@ -35,22 +35,41 @@ type Plugin struct {
 
 func NewPlugin(brokerURL, token, argoTokenFile, namespace, pool string, trustedCA ...string) (*Plugin, error) {
 	u, err := url.Parse(brokerURL)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" || !validCredential(token) || namespace == "" || pool == "" || argoTokenFile == "" {
-		return nil, errors.New("plugin requires an HTTPS broker origin, token, namespace and pool")
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+		return nil, errors.New("BROKER_URL must be an HTTPS origin")
+	}
+	if !validCredential(token) {
+		return nil, errors.New("invalid BROKER_PLUGIN_TOKEN or BROKER_PLUGIN_TOKEN_FILE")
+	}
+	if namespace == "" || pool == "" || argoTokenFile == "" {
+		return nil, errors.New("plugin requires BROKER_NAMESPACE, BROKER_POOL and an agent token file")
 	}
 	u.Path = SubmitPath
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
-	if len(trustedCA) > 0 && trustedCA[0] != "" {
-		roots, err := x509.SystemCertPool()
-		if err != nil || !roots.AppendCertsFromPEM([]byte(trustedCA[0])) {
-			return nil, errors.New("invalid broker CA certificate")
-		}
-		transport.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+	if len(trustedCA) > 0 {
+		transport.TLSClientConfig, err = trust.FromPEM(trustedCA[0])
+	} else {
+		transport.TLSClientConfig, err = trust.Config()
+	}
+	if err != nil {
+		return nil, err
 	}
 	return &Plugin{client: &http.Client{Transport: transport, Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, target: u.String(), brokerToken: token, argoTokenFile: argoTokenFile, namespace: namespace, pool: pool}, nil
 }
 
+// NewPluginEndpoint keeps the authenticated RPC socket available when local
+// configuration is invalid. Only runner nodes receive the (secret-free) reason.
+func NewPluginEndpoint(url, token, tokenFile, ns, pool string, configErr error) *Plugin {
+	if configErr == nil {
+		var p *Plugin
+		p, configErr = NewPlugin(url, token, tokenFile, ns, pool)
+		if configErr == nil {
+			return p
+		}
+	}
+	return &Plugin{argoTokenFile: tokenFile, configError: configErr.Error()}
+}
 func (p *Plugin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != PluginPath {
 		http.NotFound(w, r)
@@ -82,6 +101,10 @@ func (p *Plugin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var plugins map[string]json.RawMessage
 	if json.Unmarshal(args.Template.Plugin.Object.Value, &plugins) != nil || plugins[api.PluginKey] == nil {
 		reply(w, 200, argo.ExecuteTemplateReply{})
+		return
+	}
+	if p.configError != "" {
+		pluginError(w, p.configError)
 		return
 	}
 	in, err := p.submission(args, body, plugins[api.PluginKey])

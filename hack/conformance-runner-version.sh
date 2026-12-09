@@ -55,6 +55,8 @@ k wait --for=condition=Established --timeout=120s \
 # Stock controller/agent end to end. The Argo API server is not involved.
 k -n builds scale deployment/argo-server deployment/workflow-controller --replicas=0 >/dev/null
 k -n builds wait --for=delete pod -l app=workflow-controller --timeout=180s >/dev/null
+k -n builds patch configmap workflow-controller-configmap --type merge \
+  -p '{"data":{"workflowRestrictions":"templateReferencing: Strict"}}' >/dev/null
 k -n builds set env deployment/workflow-controller ARGO_EXECUTOR_PLUGINS=true >/dev/null
 k -n builds apply -f "$root/deploy/runner-broker/workflow-rbac.yaml" >/dev/null
 k -n builds create role controller-reconcile-tasksets --verb=patch --resource=workflowtasksets.argoproj.io/status --dry-run=client -o yaml | k -n builds apply -f - >/dev/null
@@ -75,7 +77,7 @@ chmod 644 "$work/plugin-token"
   printf 'BROKER_NAMESPACE=builds\nBROKER_POOL=build\nBROKER_PLUGIN_TOKEN_FILE=/test/plugin-token\n'
 } > "$work/broker.env"
 docker run --rm --network kind --env-file "$work/broker.env" --mount "type=bind,src=$work/plugin-token,dst=/test/plugin-token,readonly" "$broker_image" migrate
-join=$(docker run --rm --network kind --env-file "$work/broker.env" --mount "type=bind,src=$work/plugin-token,dst=/test/plugin-token,readonly" "$broker_image" mint 10m)
+docker run --rm --network kind --env-file "$work/broker.env" --mount "type=bind,src=$work/plugin-token,dst=/test/plugin-token,readonly" "$broker_image" mint 10m > "$work/join-token"
 
 # Start with a temporary certificate so Docker assigns an address on the kind
 # network. Replace it with a certificate containing that address before the
@@ -108,11 +110,12 @@ k -n builds scale deployment/workflow-controller --replicas=1 >/dev/null
 k -n builds rollout status deployment/workflow-controller --timeout=180s
 printf '%s\n' '{"allowedRegistries":["docker.io"],"requireDigest":true,"allowRoot":false,"allowEgress":false}' > "$work/policy.json"
 {
-  printf 'DIND_MODE=privileged\nARGO_RUNNER_SERVER=%s\nARGO_RUNNER_JOIN_TOKEN=%s\n' "$base" "$join"
-  printf 'ARGO_RUNNER_CREDENTIALS_DIR=/tmp/credentials\nSSL_CERT_FILE=/test-ca.crt\n'
+  printf 'DIND_MODE=privileged\nARGO_RUNNER_SERVER=%s\nARGO_RUNNER_JOIN_TOKEN_FILE=/test/join-token\n' "$base"
+  printf 'ARGO_RUNNER_CREDENTIALS_DIR=/tmp/credentials\nBROKER_CA_FILE=/test-ca.crt\n'
 } > "$work/runner.env"
 docker run -d --name "$runner" --network kind --privileged --cgroupns=private --user 0 --env-file "$work/runner.env" \
   --mount "type=bind,src=$work/tls.crt,dst=/test-ca.crt,readonly" \
+  --mount "type=bind,src=$work/join-token,dst=/test/join-token,readonly" \
   --mount "type=bind,src=$work/policy.json,dst=/test-policy.json,readonly" \
   "$runner_image" run --once --policy /test-policy.json --flavour dind >/dev/null
 rm -f "$work/runner.env"
@@ -122,7 +125,8 @@ for _ in $(seq 1 60); do
   sleep 1
 done
 docker logs "$runner" 2>&1 | grep 'Enrolled as runner' >/dev/null
-wf=$(k create -f "$root/examples/mixed-runner-broker.yaml" -o jsonpath='{.metadata.name}')
+k apply -f "$root/examples/mixed-runner-broker.yaml" >/dev/null
+wf=$(k create -f "$root/examples/mixed-runner-reference.yaml" -o jsonpath='{.metadata.name}')
 for _ in $(seq 1 120); do
   phase=$(k -n builds get workflow "$wf" -o jsonpath='{.status.phase}')
   if [[ $phase == Succeeded ]]; then break; fi
@@ -136,4 +140,17 @@ done
 k -n builds get workflow "$wf" -o json | jq -e '
   .status.nodes | [.[] | select(.type == "Plugin" and .phase == "Succeeded") | .outputs.artifacts[] | select(.raw.data == "HELLO")] | length == 1'
 docker exec "$pg" psql -U postgres -Atc "SELECT count(*) FROM runner_broker_jobs WHERE attempt=1 AND result->>'phase'='Succeeded'" | grep -x 1
+# A configuration failure must survive agent pod GC in the failed node's message.
+# Restart the controller after changing the plugin to avoid racing config reload.
+k -n builds scale deployment/workflow-controller --replicas=0 >/dev/null
+k -n builds wait --for=delete pod -l app=workflow-controller --timeout=180s >/dev/null
+python3 -c "$python_script" "$broker_image" "http://invalid.example" < "$root/deploy/runner-broker/plugin.yaml" | k apply -f - >/dev/null
+k -n builds scale deployment/workflow-controller --replicas=1 >/dev/null
+k -n builds rollout status deployment/workflow-controller --timeout=180s
+bad=$(k create -f "$root/examples/mixed-runner-reference.yaml" -o jsonpath='{.metadata.name}')
+for _ in $(seq 1 90); do
+  if k -n builds get workflow "$bad" -o json | jq -e 'any(.status.nodes[]?; .type == "Plugin" and .phase == "Error" and ((.message // "") | contains("BROKER_URL")))' >/dev/null; then break; fi
+  sleep 2
+done
+k -n builds get workflow "$bad" -o json | jq -e 'any(.status.nodes[]?; .type == "Plugin" and .phase == "Error" and ((.message // "") | contains("BROKER_URL")))'
 printf 'PASS %s: stock Argo pod → remote Docker job → stock Argo pod (%s)\n' "$tag" "$wf"

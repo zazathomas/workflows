@@ -1,8 +1,8 @@
 # Requires the stock runner executor plugin and a broker for builds/build.
 apiVersion: argoproj.io/v1alpha1
-kind: Workflow
+kind: WorkflowTemplate
 metadata:
-  generateName: mixed-runner-
+  name: mixed-runner
   namespace: builds
 spec:
   entrypoint: mixed

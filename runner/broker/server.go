@@ -284,7 +284,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeError(w, errCapacity)
 			return
 		}
-		if err := s.touchWorker(ctx, worker); err != nil {
+		if err := s.recordClaim(ctx, worker, raw, r.RemoteAddr); err != nil {
 			writeError(w, err)
 			return
 		}
@@ -336,6 +336,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		w.WriteHeader(204)
+	case "/update":
+		if err := s.updateMetadata(ctx, worker, raw); err != nil {
+			writeError(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 	case "/rotate":
 		var in api.RotateRequest
 		if json.Unmarshal(raw, &in) != nil {

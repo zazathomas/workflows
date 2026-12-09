@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,7 +23,8 @@ import (
 type Policy struct {
 	// AllowedRegistries lists the registries jobs may pull from. An empty
 	// list allows no registry (every job fails).
-	AllowedRegistries []string `json:"allowedRegistries"`
+	AllowedRegistries         []string          `json:"allowedRegistries"`
+	RegistryCredentialHelpers map[string]string `json:"registryCredentialHelpers"`
 	// RequireDigest rejects images that are not digest-pinned, even when the
 	// pool does not require it.
 	RequireDigest bool `json:"requireDigest"`
@@ -65,11 +67,10 @@ type Policy struct {
 	// out.
 	DefaultCPUMillis int64 `json:"defaultCPUMillis"`
 	DefaultMemoryMB  int64 `json:"defaultMemoryMB"`
-	// WorkspaceMB caps the per-job workspace volume (default 1024). Docker's
-	// local volume driver cannot enforce a quota on every host, so the runner
-	// warns when the daemon refuses the size option and the job keeps an
-	// unbounded workspace; use a driver with quota support to enforce it.
-	WorkspaceMB int64 `json:"workspaceMB"`
+	// WorkspaceMB requires a driver-enforced per-job quota when positive.
+	// If omitted, request the default size on a best-effort basis.
+	WorkspaceMB                   int64 `json:"workspaceMB"`
+	AllowUnenforcedWorkspaceQuota bool  `json:"allowUnenforcedWorkspaceQuota"`
 	// ReadOnlyMounts are operator-controlled host paths bind-mounted read-only
 	// into job containers (format "/host/path:/container/path" or
 	// "/host/path:/container/path:ro"). Use for SSH keys, tbot/Vault Agent
@@ -202,6 +203,14 @@ func LoadPolicy(path string) (Policy, error) {
 func (p *Policy) Validate() error {
 	if _, err := p.normalizedMounts(); err != nil {
 		return err
+	}
+	if p.WorkspaceMB < 0 {
+		return errors.New("workspaceMB must not be negative")
+	}
+	for host, helper := range p.RegistryCredentialHelpers {
+		if !slices.Contains(p.AllowedRegistries, host) || !credentialNamePattern.MatchString(helper) {
+			return errors.New("registryCredentialHelpers requires an allowed registry and a docker credential helper suffix")
+		}
 	}
 	return validateCredentialNames(p.Credentials)
 }

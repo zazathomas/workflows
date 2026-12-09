@@ -25,7 +25,7 @@ import (
 	"github.com/argoproj/argo-workflows/v4/runner/broker"
 )
 
-const usage = "usage: argo-runner-broker serve | plugin | migrate | mint [ttl] | drain RUNNER_ID | revoke RUNNER_ID | " +
+const usage = "usage: argo-runner-broker serve | plugin | migrate | mint TTL | tokens list | revoke-token TOKEN_ID | delete-worker REVOKED_ID | drain RUNNER_ID | revoke RUNNER_ID | " +
 	"credential list [--json] | credential set NAME (--from-env FILE | --entry KEY=VALUE)... [--allow-service-account SA]... [--allow-template NAME]... | " +
 	"credential import FILE [--name NAME] | credential delete NAME | credential rekey | credential keygen"
 
@@ -63,13 +63,21 @@ func run() error {
 	credentials := mode == "credential"
 	// keygen needs nothing but a source of randomness: no database, key or plugin token.
 	keygen := credentials && sub == "keygen"
+	localAdmin := mode == "tokens" || mode == "revoke-token" || mode == "delete-worker"
+	if (mode == "mint" || localAdmin) && (len(os.Args) != 3 || (mode == "tokens" && sub != "list")) {
+		return errors.New(usage)
+	}
+	var pluginErr error
 	var token, adminToken string
-	if mode == "plugin" || mode == "serve" || mode == "mint" || mode == "drain" || mode == "revoke" || (credentials && !keygen) {
+	if mode == "plugin" || mode == "serve" || localAdmin || mode == "mint" || mode == "drain" || mode == "revoke" || (credentials && !keygen) {
 		raw, err := os.ReadFile(os.Getenv("BROKER_PLUGIN_TOKEN_FILE"))
 		if mode == "plugin" && os.Getenv("BROKER_PLUGIN_TOKEN_FILE") == "" {
 			token = strings.TrimSpace(os.Getenv("BROKER_PLUGIN_TOKEN"))
 		} else if err != nil {
-			return errors.New("could not read BROKER_PLUGIN_TOKEN_FILE")
+			if mode != "plugin" {
+				return errors.New("could not read BROKER_PLUGIN_TOKEN_FILE")
+			}
+			pluginErr = errors.New("could not read BROKER_PLUGIN_TOKEN_FILE")
 		} else {
 			token = strings.TrimSpace(string(raw))
 		}
@@ -109,13 +117,10 @@ func run() error {
 		}
 	}
 	if mode == "plugin" {
-		p, err := broker.NewPlugin(os.Getenv("BROKER_URL"), token, "/var/run/argo/token", namespace, pool, os.Getenv("BROKER_CA_PEM"))
-		if err != nil {
-			return err
-		}
+		p := broker.NewPluginEndpoint(os.Getenv("BROKER_URL"), token, "/var/run/argo/token", namespace, pool, pluginErr)
 		return serve(ctx, "127.0.0.1:10176", p, "", "")
 	}
-	if mode != "serve" && mode != "migrate" && mode != "mint" && mode != "drain" && mode != "revoke" && !credentials {
+	if mode != "serve" && mode != "migrate" && mode != "mint" && mode != "drain" && mode != "revoke" && !credentials && !localAdmin {
 		return errors.New("unknown broker command")
 	}
 	dsn := os.Getenv("BROKER_DATABASE_URL")
@@ -171,12 +176,9 @@ func run() error {
 		return runCredential(ctx, b, os.Args[2:], keys, kms, os.Stdout)
 	}
 	if mode == "mint" {
-		ttl := 15 * time.Minute
-		if len(os.Args) > 2 {
-			ttl, err = time.ParseDuration(os.Args[2])
-			if err != nil {
-				return errors.New("invalid join token TTL")
-			}
+		ttl, err := time.ParseDuration(sub)
+		if err != nil {
+			return errors.New("invalid join token TTL")
 		}
 		token, err := b.Mint(startup, ttl)
 		if err != nil {
@@ -184,6 +186,18 @@ func run() error {
 		}
 		fmt.Println(token)
 		return nil
+	}
+	switch mode {
+	case "tokens":
+		list, err := b.OutstandingTokens(startup)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(list)
+	case "revoke-token":
+		return b.RevokeToken(startup, sub)
+	case "delete-worker":
+		return b.DeleteRevokedWorker(startup, sub)
 	}
 	if mode == "drain" {
 		if len(os.Args) != 3 {
@@ -427,7 +441,6 @@ func parseCredentialPut(sub string, positional []string, flags map[string][]stri
 	// broker validates their entries.
 	req := broker.PutCredentialRequest{AllowedServiceAccounts: flags["allow-service-account"], AllowedTemplates: flags["allow-template"]}
 	if len(fromEnv) == 0 && len(flags["entry"]) == 0 {
-
 		return nil, errors.New(sub + " requires --from-env FILE or --entry KEY=VALUE")
 	}
 	entries, err := credentialEntries(fromEnv, flags["entry"])

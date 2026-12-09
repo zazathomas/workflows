@@ -53,6 +53,8 @@ ALTER TABLE runner_broker_workers ADD COLUMN IF NOT EXISTS version text NOT NULL
 ALTER TABLE runner_broker_workers ADD COLUMN IF NOT EXISTS flavour text NOT NULL DEFAULT '';
 ALTER TABLE runner_broker_workers ADD COLUMN IF NOT EXISTS enrolled timestamptz NOT NULL DEFAULT clock_timestamp();
 ALTER TABLE runner_broker_workers ADD COLUMN IF NOT EXISTS last_seen timestamptz;
+ALTER TABLE runner_broker_workers ADD COLUMN IF NOT EXISTS network jsonb NOT NULL DEFAULT '{}';
+ALTER TABLE runner_broker_workers ADD COLUMN IF NOT EXISTS peer_ip text NOT NULL DEFAULT '';
 CREATE TABLE IF NOT EXISTS runner_broker_proofs (
   worker text REFERENCES runner_broker_workers(id) ON DELETE CASCADE,
   nonce text NOT NULL, expires timestamptz NOT NULL, PRIMARY KEY(worker, nonce)

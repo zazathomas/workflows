@@ -38,7 +38,7 @@ func newGateFixture(t *testing.T, upstream http.HandlerFunc) *gateFixture {
 	require.NoError(t, err)
 	target, err := url.Parse(upstreamServer.URL)
 	require.NoError(t, err)
-	gateServer := httptest.NewServer(newGateHandler(target, key, logging.NewTestLogger(logging.Info, logging.Text), false))
+	gateServer := httptest.NewServer(newGateHandler(target, key, logging.NewTestLogger(logging.Info, logging.Text), nil))
 	t.Cleanup(gateServer.Close)
 	return &gateFixture{upstream: upstreamServer, gate: gateServer, key: key}
 }

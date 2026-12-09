@@ -2,7 +2,7 @@
 # Entry point of the containerised runner (Dockerfile.runner, docs/runners.md).
 #
 # Starts the inner Docker daemon in the operator-selected flavour, waits for
-# it, then execs the argo-runner command with DOCKER_HOST pointing at the
+# it, then supervises the argo-runner command with DOCKER_HOST pointing at the
 # inner socket. Job containers never see that socket: the executor only ever
 # mounts the per-job workspace volume.
 #
@@ -27,11 +27,6 @@ log() { echo "[argo-runner-dind] $*"; }
 
 case "$mode" in
   rootless)
-    if [ "$uid" != "1000" ]; then
-      log "ERROR: DIND_MODE=rootless must run as the image's unprivileged user (uid 1000, got $uid)."
-      log "Start the container without -u; for privileged or sysbox flavours set DIND_MODE explicitly."
-      exit 1
-    fi
     ;;
   privileged)
     if [ "$uid" != "0" ]; then
@@ -60,6 +55,21 @@ esac
 
 if [ "$mode" = rootless ]; then
   export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$uid}"
+  missing=''
+  need() { missing="$missing
+  - $*"; }
+  [ "$uid" = 1000 ] || need "uid 1000 (got $uid; start without -u)"
+  sysctl=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
+  if [ -r "$sysctl" ] && [ "$(cat "$sysctl")" != 0 ]; then need 'host sysctl kernel.apparmor_restrict_unprivileged_userns=0'; fi
+  for device in /dev/fuse /dev/net/tun; do [ -c "$device" ] || need "--device $device"; done
+  if [ "$(cat /sys/module/apparmor/parameters/enabled 2>/dev/null || :)" = Y ] || [ -e /proc/self/attr/apparmor/current ]; then
+    profile=/proc/self/attr/apparmor/current
+    [ -r "$profile" ] || profile=/proc/self/attr/current
+    case "$(cat "$profile" 2>/dev/null || :)" in unconfined*) ;; *) need '--security-opt apparmor=unconfined';; esac
+  fi
+  grep -Eq '^Seccomp:[[:space:]]+0$' /proc/self/status || need '--security-opt seccomp=unconfined'
+  if awk '$5 ~ /^\/proc\/(kcore|keys|timer_list|asound|scsi|sys|sysrq-trigger)$/ {masked=1} END {exit !masked}' /proc/self/mountinfo; then need '--security-opt systempaths=unconfined (masked /proc paths prevent nested container init)'; fi
+  if [ -n "$missing" ]; then log "ERROR: DIND_MODE=rootless cannot start. Missing:$missing"; exit 1; fi
   dockerSocket="$XDG_RUNTIME_DIR/docker.sock"
 else
   dockerSocket=/var/run/docker.sock
@@ -72,8 +82,7 @@ else
 fi
 
 if [ -e "$dockerSocket" ] || [ -L "$dockerSocket" ]; then
-  log "ERROR: $dockerSocket already exists. Do not mount a host Docker socket into DinD."
-  exit 1
+  /usr/local/bin/argo-runner dind-clean-socket "$dockerSocket"
 fi
 
 # The bundled entrypoint sets up rootlesskit or delegates cgroup controllers
@@ -82,6 +91,16 @@ fi
 export DOCKER_HOST="unix://$dockerSocket"
 dockerd-entrypoint.sh dockerd --host="$DOCKER_HOST" &
 daemon_pid=$!
+runner_pid=''
+shutdown() {
+  trap '' INT TERM
+  if [ -n "$runner_pid" ]; then kill -TERM "$runner_pid" 2>/dev/null || :; fi
+  kill -TERM "$daemon_pid" 2>/dev/null || :
+  if [ -n "$runner_pid" ]; then wait "$runner_pid" || :; fi
+  wait "$daemon_pid" || :
+}
+trap 'exit 0' INT TERM
+trap shutdown EXIT
 
 log "waiting for the inner Docker daemon on $dockerSocket"
 i=0
@@ -99,6 +118,6 @@ until docker -H "$DOCKER_HOST" info >/dev/null 2>&1; do
 done
 log "inner Docker daemon ready"
 
-# Hand the runner its own process group; the daemon keeps running in the
-# background of this PID namespace supervisor.
-exec /usr/local/bin/argo-runner "$@"
+/usr/local/bin/argo-runner "$@" &
+runner_pid=$!
+wait "$runner_pid"

@@ -149,7 +149,7 @@ The broker and workers hold no Kubernetes credentials.
    sudo chmod 0750 /var/lib/argo-runner/out
    ```
 
-5. Start the runner and submit [`examples/mixed-runner-broker.yaml`](../examples/mixed-runner-broker.yaml) to verify a mixed Kubernetes + remote Linux workflow.
+5. Start the runner and apply [the WorkflowTemplate](../examples/mixed-runner-broker.yaml), then create [the referencing Workflow](../examples/mixed-runner-reference.yaml) to verify a mixed Kubernetes + remote Linux workflow.
 
 See [runners.md](runners.md) for Docker-in-Docker, systemd, gVisor/Kata/Sysbox sandboxes, and Cosign image verification.
 

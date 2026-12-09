@@ -21,6 +21,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/argoproj/argo-workflows/v4/pkg/runner/api"
+	"github.com/argoproj/argo-workflows/v4/pkg/runner/trust"
 	cmdutil "github.com/argoproj/argo-workflows/v4/util/cmd"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 )
@@ -76,7 +77,12 @@ func newGateCommand() *cobra.Command {
 				return fmt.Errorf("--server must be http or https, got %q", serverURL)
 			}
 
-			handler := newGateHandler(target, key, log, insecureTLS)
+			cfg, err := trust.Config()
+			if err != nil {
+				return err
+			}
+			cfg.InsecureSkipVerify = insecureTLS
+			handler := newGateHandler(target, key, log, cfg)
 
 			log.WithField("listen", listenAddr).WithField("server", serverURL).Info(ctx, "gate listening")
 			server := &http.Server{
@@ -155,16 +161,14 @@ func (g *gate) signClaimResponse(resp *http.Response) error {
 // newGateHandler builds the gate's reverse proxy: everything passes through
 // untouched (runner proofs stay valid), and successful claim responses get
 // their job spec signed.
-func newGateHandler(target *url.URL, key ed25519.PrivateKey, log logging.Logger, insecureTLS bool) http.Handler {
+func newGateHandler(target *url.URL, key ed25519.PrivateKey, log logging.Logger, cfg *tls.Config) http.Handler {
 	g := &gate{key: key, log: log}
 	transport := &http.Transport{
 		// The runner's proofs stay valid only while the request is
 		// fast; long-poll claims can wait a minute.
 		ResponseHeaderTimeout: 2 * time.Minute,
 	}
-	if insecureTLS {
-		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec — opt-in, warned in the flag help
-	}
+	transport.TLSClientConfig = cfg
 	return &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(target)

@@ -24,6 +24,7 @@ The runner binary (`argo-runner`, see [runners.md](runners.md)) reads these; fla
 | --- | --- |
 | `ARGO_RUNNER_SERVER` | Broker HTTPS origin for enrollment; set this explicitly. |
 | `ARGO_RUNNER_JOIN_TOKEN` | Single-use join token; `run` also enrols a fresh host on first start when it is set. Drop it afterwards. |
+| `ARGO_RUNNER_JOIN_TOKEN_FILE` | Read the single-use token from this mounted file only during enrollment. An explicit flag overrides the file; the file overrides `ARGO_RUNNER_JOIN_TOKEN`. |
 | `ARGO_RUNNER_LABELS` | Capability labels for enrolment (comma-separated, such as `gpu,arm64`), matched by template `runsOn` requirements. |
 | `ARGO_RUNNER_ATTESTATION` | Attestation type for pools that require it (`aws-iid`). |
 | `ARGO_RUNNER_CREDENTIALS_DIR` | Credentials directory, created `0700`; default `/etc/argo-runner` (the containerised runner image sets `/home/rootless/argo-runner`). |
@@ -51,7 +52,8 @@ The runner binary (`argo-runner`, see [runners.md](runners.md)) reads these; fla
 | `VAULT_TOKEN`, `VAULT_TOKEN_FILE`, `VAULT_NAMESPACE`, `VAULT_CACERT` | Vault Transit settings for `BROKER_CREDENTIAL_KMS=vault://...`: the token (`VAULT_TOKEN` inline, or `VAULT_TOKEN_FILE` when the former is unset), an optional enterprise namespace, and an optional PEM file with the CA certificate of a private Vault CA. |
 | `BROKER_INTEREST_SECONDS` | How long after Argo's last poll of a remote step the broker keeps the job alive; a positive integer of seconds, default `900`. Each poll of the step refreshes it. Controller maintenance longer than this window fails every in-flight remote step, so raise it before a long upgrade and set the same value on every replica. A value that is not a positive integer stops the broker at startup. |
 | `BROKER_URL` | HTTPS origin the plugin calls; use a certificate trusted by the plugin container. |
-| `BROKER_CA_PEM` | Optional private CA PEM for the plugin's HTTPS client. |
+| `BROKER_CA_FILE` | Path to a PEM bundle for outbound plugin, runner and gate connections. Certificates supplement system roots. |
+| `BROKER_CA_PEM` | Inline alternative to `BROKER_CA_FILE`; set only one. On 4 KiB-page Linux, the name, equals sign, value and terminating NUL must fit in 131072 bytes or the process cannot start. Use only the issuing root or supply a file. |
 | `BROKER_TLS_CERT`, `BROKER_TLS_KEY` | TLS certificate and key paths for the broker HTTPS listener. |
 | `BROKER_TEST_DATABASE_URL` | Disposable PostgreSQL DSN for broker integration tests. |
 

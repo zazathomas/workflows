@@ -23,9 +23,9 @@ func NewCommand() *cobra.Command {
 	}
 	command.AddCommand(newEnrolCommand())
 	command.AddCommand(newRunCommand())
-	command.AddCommand(newRotateCommand())
+	command.AddCommand(newRotateCommand(), newUpdateCommand())
 	command.AddCommand(newGateCommand())
-	command.AddCommand(newVersionCommand())
+	command.AddCommand(newVersionCommand(), newCheckSocketCommand())
 	return command
 }
 

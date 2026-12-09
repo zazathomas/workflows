@@ -59,7 +59,7 @@ Submit from the UI so the marker annotation is copied onto the Run.
 | File | What it shows |
 | --- | --- |
 | `job-concurrency-replace.yaml` | `workflows.argoproj.io/max-concurrent-runs` with `on-conflict: replace` |
-| `mixed-runner-broker.yaml` | A workflow combining Kubernetes steps with a remote Linux step via the runner broker |
+| `mixed-runner-broker.yaml` | Apply this WorkflowTemplate, then `kubectl create -f examples/mixed-runner-reference.yaml` to run Kubernetes and remote Linux steps |
 | `runner-labels-gpu.yaml` | A `runsOn` requirement (the runner needs `--labels gpu`) and `spec.priority` ordering the queue |
 
 The runner examples use the [standalone broker and stock executor plugin](../docs/runner-broker.md).

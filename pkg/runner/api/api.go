@@ -123,6 +123,12 @@ const (
 	PhaseError     = "Error"
 )
 
+// UpdateMetadata changes only the fields present in a signed POST /update.
+type UpdateMetadata struct {
+	Hostname *string   `json:"hostname,omitempty"`
+	Labels   *[]string `json:"labels,omitempty"`
+}
+
 // EnrolRequest is the body of POST /enrol.
 type EnrolRequest struct {
 	// JoinToken is a single-use token minted by argo-runner-broker mint.

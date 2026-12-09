@@ -70,8 +70,10 @@ func TestPluginForwardsCredentialsAndIdentity(t *testing.T) {
 	tokenFile := filepath.Join(t.TempDir(), "token")
 	require.NoError(t, os.WriteFile(tokenFile, []byte("argo-secret\n"), 0600))
 	ca := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: h.Certificate().Raw}))
-	p, err := NewPlugin(h.URL, strings.Repeat("x", 40), tokenFile, "builds", "build", ca)
-	require.NoError(t, err)
+	caFile := filepath.Join(t.TempDir(), "ca.pem")
+	require.NoError(t, os.WriteFile(caFile, []byte(strings.Repeat(ca, 1+200000/len(ca))), 0600))
+	t.Setenv("BROKER_CA_FILE", caFile)
+	p := NewPluginEndpoint(h.URL, strings.Repeat("x", 40), tokenFile, "builds", "build", nil)
 	runner := `,"node":"workflow.remote","credentials":["registry","prod-api"]`
 	for name, tc := range map[string]struct {
 		workflow         string
@@ -984,6 +986,70 @@ func TestPostgresLogChunks(t *testing.T) {
 
 // TestPostgresRotate covers S6 over HTTP: the broker stores a new worker key
 // only with a fresh proof of possession by the matching private key.
+func TestPostgresWorkerLifecycle(t *testing.T) {
+	db, ctx := postgresDB(t)
+	s := postgresServer(t, db, "meta-")
+	other := postgresServer(t, db, "other-")
+	h := httptest.NewTLSServer(s)
+	defer h.Close()
+	w, _, id := enrollWorker(t, ctx, s, h)
+	hostname := "builder-2"
+	labels := []string{"gpu"}
+	require.NoError(t, w.Update(ctx, api.UpdateMetadata{Hostname: &hostname, Labels: &labels}))
+	network := api.RunnerNetwork{PrivateIP: "10.0.0.7", NATIP: "203.0.113.7", MACAddress: "02:00:00:00:00:07"}
+	w.SetNetwork(network)
+	_, err := w.Claim(ctx)
+	require.NoError(t, err)
+	snap, err := s.Fleet(ctx)
+	require.NoError(t, err)
+	require.Len(t, snap.Workers, 1)
+	worker := snap.Workers[0]
+	assert.Equal(t, id, worker.ID)
+	assert.Equal(t, hostname, worker.Hostname)
+	assert.Equal(t, network, worker.RunnerNetwork)
+	assert.Equal(t, "127.0.0.1", worker.PeerIP)
+	assert.Equal(t, labels, worker.Labels)
+	require.NotNil(t, worker.LastSeen)
+	assert.WithinDuration(t, time.Now(), *worker.LastSeen, api.DefaultHeartbeatInterval)
+	require.Error(t, s.DeleteRevokedWorker(ctx, id))
+	require.NoError(t, s.Revoke(ctx, id))
+	require.Error(t, w.Update(ctx, api.UpdateMetadata{Labels: &labels}))
+	require.Error(t, other.DeleteRevokedWorker(ctx, id))
+	require.NoError(t, s.DeleteRevokedWorker(ctx, id))
+	snap, err = s.Fleet(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, snap.Workers)
+	token, err := s.Mint(ctx, time.Minute)
+	require.NoError(t, err)
+	list, err := s.OutstandingTokens(ctx)
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	assert.Equal(t, api.HashToken(token), list[0].ID)
+	require.Error(t, other.RevokeToken(ctx, list[0].ID))
+	require.NoError(t, s.RevokeToken(ctx, list[0].ID))
+	pub, _, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	_, err = w.Enrol(ctx, pub, token, "host", "test", "native", nil, nil)
+	require.ErrorContains(t, err, "401")
+	list, err = s.OutstandingTokens(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, list)
+}
+
+func TestPluginConfigurationNodeError(t *testing.T) {
+	tokenFile := filepath.Join(t.TempDir(), "token")
+	require.NoError(t, os.WriteFile(tokenFile, []byte("local"), 0600))
+	t.Setenv("BROKER_CA_FILE", tokenFile+".missing")
+	p := NewPluginEndpoint("https://test.example", strings.Repeat("x", 40), tokenFile, "builds", "build", nil)
+	req := httptest.NewRequest(http.MethodPost, PluginPath, strings.NewReader(`{"workflow":{},"template":{"plugin":{"runner":{}}}}`))
+	req.Header.Set("Authorization", "Bearer local")
+	w := httptest.NewRecorder()
+	p.ServeHTTP(w, req)
+	assert.Equal(t, 200, w.Code)
+	assert.Contains(t, w.Body.String(), "BROKER_CA_FILE")
+	assert.Contains(t, w.Body.String(), `"phase":"Error"`)
+}
+
 func TestPostgresRotate(t *testing.T) {
 	db, ctx := postgresDB(t)
 	s := postgresServer(t, db, "rot-")
@@ -1148,11 +1214,14 @@ func TestPostgresFleetSnapshotCache(t *testing.T) {
 	assert.Equal(t, 1, drained.Health.DrainingWorkers)
 	_, err = s.revokeWorker(ctx, workerID)
 	require.NoError(t, err)
-	assert.Equal(t, "revoked", fleet().Workers[0].State)
+	revoked := fleet()
+	assert.Empty(t, revoked.Workers)
+	assert.Zero(t, revoked.Health.EnrolledWorkers)
+	assert.Equal(t, 1, revoked.Health.RevokedWorkers)
 	_, _, second := enrollWorker(t, ctx, s, h)
 	after := fleet()
-	assert.Len(t, after.Workers, 2, "enrolment invalidates the snapshot")
-	assert.Contains(t, []string{after.Workers[0].ID, after.Workers[1].ID}, second)
+	require.Len(t, after.Workers, 1, "only the new enrollment is visible")
+	assert.Equal(t, second, after.Workers[0].ID)
 }
 
 // TestPostgresEnvelopeRekey covers the migration to envelope encryption:

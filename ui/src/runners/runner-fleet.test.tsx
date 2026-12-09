@@ -29,6 +29,10 @@ const sampleFleet: FleetResponse = {
                 {
                     id: 'r-11111111111111111111111111111111',
                     hostname: 'gpu-worker-01',
+                    privateIP: '10.0.1.7',
+                    macAddress: '02:00:00:00:00:07',
+                    natIP: '203.0.113.7',
+                    peerIP: '10.0.0.2',
                     flavour: 'dind',
                     version: 'v4.1.6',
                     labels: ['gpu', 'linux'],
@@ -135,7 +139,16 @@ test('renders pool health, enrolled workers, labels, heartbeats, active jobs, an
 
     const {confirm} = renderFleet(true);
 
-    await waitFor(() => expect(screen.getByText('gpu-worker-01 · dind · v4.1.6')).toBeInTheDocument());
+    const workerHeader = await screen.findByRole('rowheader', {name: /gpu-worker-01/});
+    expect(workerHeader.firstElementChild).toHaveTextContent('gpu-worker-01');
+    const toggle = within(workerHeader).getByText('gpu-worker-01');
+    fireEvent.click(toggle);
+    expect(toggle.closest('details')).toHaveAttribute('open');
+    for (const value of ['10.0.1.7', '02:00:00:00:00:07', '203.0.113.7', '10.0.0.2', 'gpu, linux']) {
+        expect(within(workerHeader).getByText(value)).toBeVisible();
+    }
+    fireEvent.click(toggle);
+    expect(toggle.closest('details')).not.toHaveAttribute('open');
     expect(screen.getByText('Healthy')).toBeInTheDocument();
     expect(screen.getByText('10s ago')).toBeInTheDocument();
     expect(screen.getAllByText('gpu').length).toBeGreaterThan(0);
@@ -150,6 +163,28 @@ test('renders pool health, enrolled workers, labels, heartbeats, active jobs, an
     fireEvent.click(screen.getAllByRole('button', {name: 'Revoke'})[0]);
     await waitFor(() => expect(confirm).toHaveBeenCalled());
     await waitFor(() => expect(revokeSpy).toHaveBeenCalledWith('builds', 'build', 'r-11111111111111111111111111111111'));
+});
+
+test('hides revoked workers and falls back to the ID for an unnamed worker', async () => {
+    const pool = sampleFleet.pools[0];
+    const [revoked, unnamed] = pool.workers;
+    jest.spyOn(services.runnerFleet, 'getFleet').mockResolvedValue({
+        configured: true,
+        pools: [
+            {
+                ...pool,
+                workers: [
+                    {...revoked, active: false, state: 'revoked'},
+                    {...unnamed, hostname: ''}
+                ]
+            }
+        ]
+    });
+    renderFleet();
+    const table = await screen.findByRole('table', {name: 'Enrolled workers'});
+    expect(within(table).getAllByRole('rowheader')).toHaveLength(1);
+    expect(within(table).getByRole('rowheader')).toHaveTextContent(unnamed.id);
+    expect(within(table).queryByText(revoked.id)).not.toBeInTheDocument();
 });
 
 test('shows operator-scoped access notice on 403', async () => {

@@ -29,6 +29,15 @@ func testRing(t *testing.T, b byte) *broker.Keyring {
 	return ring
 }
 
+func TestMintRequiresTTLBeforeOpeningDatabase(t *testing.T) {
+	old := os.Args
+	defer func() { os.Args = old }()
+	os.Args = []string{"argo-runner-broker", "mint"}
+	if err := run(); err == nil || !strings.Contains(err.Error(), "mint TTL") {
+		t.Fatalf("expected usage, got %v", err)
+	}
+}
+
 func TestLoadKeyring(t *testing.T) {
 	encoded := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, credentialKeyBytes))
 	other := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{8}, credentialKeyBytes))

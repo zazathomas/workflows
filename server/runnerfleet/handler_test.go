@@ -85,7 +85,8 @@ func TestFleetOperatorAuthAndActions(t *testing.T) {
 				Concurrency: 4,
 				Health: broker.PoolHealth{
 					Status:          "healthy",
-					EnrolledWorkers: 1,
+					EnrolledWorkers: 2,
+					RevokedWorkers:  1,
 					OnlineWorkers:   1,
 					Concurrency:     4,
 				},
@@ -98,7 +99,7 @@ func TestFleetOperatorAuthAndActions(t *testing.T) {
 					Draining:      drained.Load(),
 					EnrolledAt:    now.Add(-time.Hour),
 					LastHeartbeat: &now,
-				}},
+				}, {ID: "old-worker", State: "revoked"}},
 				ActiveJobs: []broker.ActiveJob{},
 				ServerTime: now,
 			})
@@ -188,6 +189,8 @@ func TestFleetOperatorAuthAndActions(t *testing.T) {
 		assert.Equal(t, "healthy", resp.Pools[0].Health.Status)
 		require.Len(t, resp.Pools[0].Workers, 1)
 		assert.Equal(t, "linux-gpu-1", resp.Pools[0].Workers[0].Hostname)
+		assert.Equal(t, 1, resp.Pools[0].Health.EnrolledWorkers)
+		assert.Equal(t, 1, resp.Pools[0].Health.RevokedWorkers)
 
 		drainReq := httptest.NewRequest(http.MethodPost, PathPrefix+"/pools/builds/build/workers/"+workerID+"/drain", strings.NewReader(`{"draining":true}`))
 		rec = httptest.NewRecorder()

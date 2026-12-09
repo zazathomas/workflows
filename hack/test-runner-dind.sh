@@ -31,6 +31,23 @@ fi
 
 image=${1:?usage: hack/test-runner-dind.sh RUNNER_IMAGE}
 script=$(cd -- "$(dirname -- "$0")" && pwd)/$(basename -- "$0")
-exec docker run --rm --privileged --cgroupns=private --user 0 \
+docker run --rm --privileged --cgroupns=private --user 0 \
   -e DIND_MODE=privileged -e RUNNER_DIND_SELF_TEST=1 \
   --mount "type=bind,src=$script,dst=/usr/local/bin/argo-runner,readonly" "$image"
+
+# Exercise a stop and restart of the same writable layer and credentials volume.
+name="runner-restart-$$"
+trap 'docker rm -fv "$name" >/dev/null 2>&1 || :' EXIT
+docker run -d --name "$name" --privileged --cgroupns=private --user 0 \
+  -e DIND_MODE=privileged -v /state "$image" gate --key /state/gate-key >/dev/null
+ready() {
+  i=0
+  until docker logs "$name" 2>&1 | grep -c "gate listening" | grep -qx "$1"; do
+    [ "$(docker inspect -f '{{.State.Running}}' "$name")" = true ] && [ "$i" -lt 60 ] || return 1
+    i=$((i+1)); sleep 1
+  done
+}
+ready 1
+docker restart "$name" >/dev/null
+ready 2
+docker logs "$name" 2>&1 | grep -q "Daemon shutdown complete"

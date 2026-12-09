@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -286,6 +287,9 @@ func (h *Handler) fleetSnapshot(ctx context.Context, ep BrokerEndpoint) PoolSnap
 		}
 		return offline(err.Error())
 	}
+	// Older brokers include revoked identities in both workers and enrolledWorkers.
+	snap.Workers = slices.DeleteFunc(snap.Workers, func(w broker.WorkerStatus) bool { return w.State == "revoked" })
+	snap.Health.EnrolledWorkers = len(snap.Workers)
 	return PoolSnapshot{FleetSnapshot: snap}
 }
 

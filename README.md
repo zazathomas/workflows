@@ -209,6 +209,7 @@ Then submit the mixed workflow:
 
 ```bash
 kubectl -n builds apply -f examples/mixed-runner-broker.yaml
+kubectl -n builds create -f examples/mixed-runner-reference.yaml
 ```
 
 The example runs a Kubernetes step, a remote Linux step, and a final Kubernetes validation step.

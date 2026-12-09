@@ -50,8 +50,10 @@ type PoolHealth struct {
 
 // WorkerStatus describes an enrolled worker and its current workload.
 type WorkerStatus struct {
-	ID            string     `json:"id"`
-	Hostname      string     `json:"hostname,omitempty"`
+	ID       string `json:"id"`
+	Hostname string `json:"hostname,omitempty"`
+	api.RunnerNetwork
+	PeerIP        string     `json:"peerIP,omitempty"`
 	Version       string     `json:"version,omitempty"`
 	Flavour       string     `json:"flavour,omitempty"`
 	Labels        []string   `json:"labels"`
@@ -59,6 +61,7 @@ type WorkerStatus struct {
 	Active        bool       `json:"active"`
 	Draining      bool       `json:"draining"`
 	EnrolledAt    time.Time  `json:"enrolledAt"`
+	LastSeen      *time.Time `json:"lastSeen,omitempty"`
 	LastHeartbeat *time.Time `json:"lastHeartbeat,omitempty"`
 	ActiveJob     *ActiveJob `json:"activeJob,omitempty"`
 }
@@ -469,8 +472,9 @@ func (s *Server) computeFleet(ctx context.Context) (FleetSnapshot, error) {
 		return snap, err
 	}
 
-	workerRows, err := s.db.QueryContext(ctx, `SELECT id, labels, active, draining, hostname, version, flavour, enrolled, last_seen
-		FROM runner_broker_workers
+	workerRows, err := s.db.QueryContext(ctx, `SELECT id, labels, active, draining, hostname, version, flavour, enrolled, last_seen,
+        coalesce(network->>'privateIP',''),coalesce(network->>'macAddress',''),coalesce(network->>'natIP',''),peer_ip
+        FROM runner_broker_workers
 		WHERE scope=$1
 		ORDER BY active DESC, draining ASC, enrolled DESC, id ASC`, s.scope)
 	if err != nil {
@@ -485,8 +489,12 @@ func (s *Server) computeFleet(ctx context.Context) (FleetSnapshot, error) {
 			enrolled time.Time
 			lastSeen sql.NullTime
 		)
-		if err := workerRows.Scan(&ws.ID, &labels, &ws.Active, &ws.Draining, &ws.Hostname, &ws.Version, &ws.Flavour, &enrolled, &lastSeen); err != nil {
+		if err := workerRows.Scan(&ws.ID, &labels, &ws.Active, &ws.Draining, &ws.Hostname, &ws.Version, &ws.Flavour, &enrolled, &lastSeen, &ws.PrivateIP, &ws.MACAddress, &ws.NATIP, &ws.PeerIP); err != nil {
 			return snap, err
+		}
+		if !ws.Active {
+			snap.Health.RevokedWorkers++
+			continue
 		}
 		ws.Labels = []string(labels)
 		if ws.Labels == nil {
@@ -495,7 +503,7 @@ func (s *Server) computeFleet(ctx context.Context) (FleetSnapshot, error) {
 		ws.EnrolledAt = enrolled.UTC()
 		if lastSeen.Valid {
 			t := lastSeen.Time.UTC()
-			ws.LastHeartbeat = &t
+			ws.LastHeartbeat, ws.LastSeen = &t, &t
 		}
 		if job, ok := workerActiveJob[ws.ID]; ok {
 			j := job
@@ -508,8 +516,6 @@ func (s *Server) computeFleet(ctx context.Context) (FleetSnapshot, error) {
 			snap.Health.OnlineWorkers++
 		case "draining":
 			snap.Health.DrainingWorkers++
-		case "revoked":
-			snap.Health.RevokedWorkers++
 		}
 		snap.Workers = append(snap.Workers, ws)
 	}
@@ -576,7 +582,7 @@ func (s *Server) setWorkerDraining(ctx context.Context, id string, draining bool
 	ws.EnrolledAt = enrolled.UTC()
 	if lastSeen.Valid {
 		t := lastSeen.Time.UTC()
-		ws.LastHeartbeat = &t
+		ws.LastHeartbeat, ws.LastSeen = &t, &t
 	}
 	ws.State = computeWorkerState(ws, time.Now().UTC())
 	s.invalidateFleet()
@@ -607,7 +613,7 @@ func (s *Server) revokeWorker(ctx context.Context, id string) (WorkerStatus, err
 	ws.EnrolledAt = enrolled.UTC()
 	if lastSeen.Valid {
 		t := lastSeen.Time.UTC()
-		ws.LastHeartbeat = &t
+		ws.LastHeartbeat, ws.LastSeen = &t, &t
 	}
 	ws.State = computeWorkerState(ws, time.Now().UTC())
 	s.invalidateFleet()

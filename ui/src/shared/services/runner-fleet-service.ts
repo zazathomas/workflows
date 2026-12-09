@@ -38,6 +38,10 @@ export interface ActiveJob {
 export interface WorkerStatus {
     id: string;
     hostname?: string;
+    privateIP?: string;
+    macAddress?: string;
+    natIP?: string;
+    peerIP?: string;
     version?: string;
     flavour?: string;
     labels: string[];

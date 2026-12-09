@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
-	"crypto/tls"
 	"encoding/base64"
 	"fmt"
 	"io"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/argoproj/argo-workflows/v4"
 	"github.com/argoproj/argo-workflows/v4/pkg/runner/api"
+	"github.com/argoproj/argo-workflows/v4/pkg/runner/trust"
 	"github.com/argoproj/argo-workflows/v4/runner"
 	cmdutil "github.com/argoproj/argo-workflows/v4/util/cmd"
 )
@@ -38,9 +38,6 @@ func newEnrolCommand() *cobra.Command {
 		Use:   "enrol",
 		Short: "enrol this host as a runner with a join token",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if joinToken == "" {
-				return fmt.Errorf("--join-token is required (mint one with `argo-runner-broker mint`)")
-			}
 			resp, err := enrol(cmd.Context(), serverURL, joinToken, credsDir, hostname, flavour, runnerLabels, attestationType, insecureTLS)
 			if err != nil {
 				return err
@@ -50,7 +47,7 @@ func newEnrolCommand() *cobra.Command {
 		},
 	}
 	command.Flags().StringVar(&serverURL, "server", envOr("ARGO_RUNNER_SERVER", "https://localhost:2746"), "argo-server base URL")
-	command.Flags().StringVar(&joinToken, "join-token", os.Getenv("ARGO_RUNNER_JOIN_TOKEN"), "single-use join token")
+	command.Flags().StringVar(&joinToken, "join-token", "", "single-use join token (prefer ARGO_RUNNER_JOIN_TOKEN_FILE)")
 	command.Flags().StringVar(&credsDir, "credentials-dir", envOr("ARGO_RUNNER_CREDENTIALS_DIR", "/etc/argo-runner"), "directory for the runner credentials (created 0700)")
 	command.Flags().StringVar(&hostname, "hostname", "", "informational hostname recorded with the runner (defaults to the system hostname)")
 	command.Flags().StringVar(&flavour, "flavour", "native", "informational executor flavour (native or dind)")
@@ -142,6 +139,16 @@ func newKey() (ed25519.PublicKey, ed25519.PrivateKey, error) {
 func argoVersion() string { return argo.GetVersion().Version }
 
 func enrol(ctx context.Context, serverURL, joinToken, credsDir, hostname, flavour string, runnerLabels []string, attestationType string, insecureTLS bool) (api.EnrolResponse, error) {
+	token, err := enrolToken(joinToken)
+	if err != nil {
+		return api.EnrolResponse{}, err
+	}
+	if hostname == "" {
+		hostname, err = os.Hostname()
+		if err != nil {
+			return api.EnrolResponse{}, err
+		}
+	}
 	publicKey, privateKey, err := newKey()
 	if err != nil {
 		return api.EnrolResponse{}, err
@@ -157,7 +164,7 @@ func enrol(ctx context.Context, serverURL, joinToken, credsDir, hostname, flavou
 			return api.EnrolResponse{}, err
 		}
 	}
-	resp, err := client.Enrol(ctx, publicKey, joinToken, hostname, argoVersion(), flavour, runnerLabels, attestation)
+	resp, err := client.Enrol(ctx, publicKey, token, hostname, argoVersion(), flavour, runnerLabels, attestation)
 	if err != nil {
 		return api.EnrolResponse{}, fmt.Errorf("enrolment failed: %w", err)
 	}
@@ -178,6 +185,7 @@ func newRunCommand() *cobra.Command {
 		credsDir    string
 		policyPath  string
 		dockerHost  string
+		natIP       string
 		once        bool
 		insecureTLS bool
 		joinToken   string
@@ -193,13 +201,10 @@ func newRunCommand() *cobra.Command {
 			if err != nil {
 				// A join token (flag or env) enrols on first start, so a
 				// fresh host runs with one invocation; drop it after.
-				if joinToken == "" {
-					return fmt.Errorf("%w (enrol first with `argo-runner enrol`, or pass --join-token)", err)
-				}
-				hostname, _ := os.Hostname()
-				resp, enrolErr := enrol(ctx, serverURL, joinToken, credsDir, hostname, flavour, envSlice("ARGO_RUNNER_LABELS"), "", insecureTLS)
+
+				resp, enrolErr := enrol(ctx, serverURL, joinToken, credsDir, "", flavour, envSlice("ARGO_RUNNER_LABELS"), "", insecureTLS)
 				if enrolErr != nil {
-					return fmt.Errorf("no saved credentials (%v) and enrolment failed: %w", err, enrolErr)
+					return fmt.Errorf("no saved credentials (%w) and enrolment failed: %w", err, enrolErr)
 				}
 				fmt.Printf("Enrolled as runner %s in pool %s. Credentials saved to %s.\n", resp.RunnerID, resp.Pool, credsDir)
 				creds, err = runner.LoadCredentials(credsDir)
@@ -223,8 +228,16 @@ func newRunCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			network := runner.LocalNetwork(natIP)
+			if err := network.Validate(); err != nil {
+				return err
+			}
+			client.SetNetwork(network)
 			logCtx, logger, err := cmdutil.ContextWithLogger(cmd, "info", "text")
 			if err != nil {
+				return err
+			}
+			if err := docker.Preflight(logCtx, policy, logger); err != nil {
 				return err
 			}
 			if policy.AllowEgress {
@@ -241,10 +254,11 @@ func newRunCommand() *cobra.Command {
 	}
 	command.Flags().StringVar(&credsDir, "credentials-dir", envOr("ARGO_RUNNER_CREDENTIALS_DIR", "/etc/argo-runner"), "directory holding the runner credentials")
 	command.Flags().StringVar(&policyPath, "policy", envOr("ARGO_RUNNER_POLICY", "/etc/argo-runner/policy.json"), "runner-local policy file (required)")
+	command.Flags().StringVar(&natIP, "nat-ip", "", "operator-reported NAT/egress IP for the fleet display (optional)")
 	command.Flags().StringVar(&dockerHost, "docker-host", os.Getenv("DOCKER_HOST"), "Docker daemon to run jobs with")
 	command.Flags().BoolVar(&once, "once", false, "claim and run a single job, then exit (recommended for untrusted authors on throwaway hosts)")
 	command.Flags().BoolVar(&insecureTLS, "insecure-skip-tls-verify", envBool("ARGO_RUNNER_INSECURE_SKIP_TLS_VERIFY"), "skip the server certificate check (self-signed servers; the transport is then open to interception)")
-	command.Flags().StringVar(&joinToken, "join-token", os.Getenv("ARGO_RUNNER_JOIN_TOKEN"), "single-use join token: enrols a fresh host on first start")
+	command.Flags().StringVar(&joinToken, "join-token", "", "single-use join token: enrols a fresh host on first start")
 	command.Flags().StringVar(&serverURL, "server", envOr("ARGO_RUNNER_SERVER", "https://localhost:2746"), "argo-server base URL (used for first-start enrolment)")
 	command.Flags().StringVar(&flavour, "flavour", "native", "informational executor flavour recorded at first-start enrolment (native or dind)")
 	return command
@@ -302,6 +316,22 @@ func newRotateCommand() *cobra.Command {
 	return command
 }
 
+func enrolToken(flag string) (string, error) {
+	if flag != "" {
+		return flag, nil
+	}
+	if file := os.Getenv("ARGO_RUNNER_JOIN_TOKEN_FILE"); file != "" {
+		raw, err := os.ReadFile(file)
+		if err != nil || strings.TrimSpace(string(raw)) == "" {
+			return "", fmt.Errorf("ARGO_RUNNER_JOIN_TOKEN_FILE is empty or unreadable")
+		}
+		return strings.TrimSpace(string(raw)), nil
+	}
+	if token := os.Getenv("ARGO_RUNNER_JOIN_TOKEN"); token != "" {
+		return token, nil
+	}
+	return "", fmt.Errorf("supply ARGO_RUNNER_JOIN_TOKEN_FILE or --join-token (mint one with argo-runner-broker mint 15m)")
+}
 func envOr(key, fallback string) string {
 	if v := os.Getenv(key); v != "" {
 		return v
@@ -321,8 +351,10 @@ func envBool(key string) bool {
 // runnerClient builds the proof-signing client, optionally skipping the
 // server certificate check for self-signed servers.
 func runnerClient(serverURL string, key ed25519.PrivateKey, runnerID string, insecureTLS bool) (*runner.Client, error) {
-	if !insecureTLS {
-		return runner.NewClient(serverURL, key, runnerID)
+	cfg, err := trust.Config()
+	if err != nil {
+		return nil, err
 	}
-	return runner.NewClientWithTLS(serverURL, key, runnerID, &tls.Config{InsecureSkipVerify: true}) //nolint:gosec — opt-in, warned in the flag help
+	cfg.InsecureSkipVerify = insecureTLS // explicit CLI opt-in
+	return runner.NewClientWithTLS(serverURL, key, runnerID, cfg)
 }

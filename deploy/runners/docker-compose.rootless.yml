@@ -1,0 +1,11 @@
+---
+# Use a dedicated host configured for rootless nesting (docs/runners.md).
+services:
+  runner:
+    security_opt:
+      - apparmor=unconfined
+      - seccomp=unconfined
+      - systempaths=unconfined
+    devices:
+      - /dev/fuse
+      - /dev/net/tun

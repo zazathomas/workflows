@@ -5,277 +5,283 @@
 // are tokens from `shared/theme-tokens.scss`.
 
 .runner-fleet {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-5);
-
-  &__controls {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-3);
-    padding: var(--space-4);
-    background-color: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-  }
-
-  &__search {
-    flex: 1 1 240px;
-    min-width: 200px;
-  }
-
-  &__select {
-    min-width: 150px;
-  }
-
-  &__toggle {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-2);
-    font-size: var(--text-sm);
-    color: var(--text-secondary);
-    cursor: pointer;
-    white-space: nowrap;
-  }
-
-  &__pools {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-    gap: var(--space-4);
-  }
-
-  &__pool-card {
     display: flex;
     flex-direction: column;
-    gap: var(--space-3);
-    padding: var(--space-4);
-    background-color: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-  }
+    gap: var(--space-5);
 
-  &__pool-header {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: var(--space-3);
-  }
-
-  // Summary tiles inside a pool card: the same uppercase micro-label over a
-  // bold value as the hero stat tiles, on a sunken inset.
-  &__metrics {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: var(--space-2);
-  }
-
-  &__metric {
-    padding: var(--space-2) var(--space-3);
-    background-color: var(--surface-sunken);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-  }
-
-  &__metric-label {
-    font-size: var(--text-2xs);
-    font-weight: 700;
-    letter-spacing: 0.07em;
-    text-transform: uppercase;
-    color: var(--text-secondary);
-  }
-
-  &__metric-value {
-    margin-top: 2px;
-    font-size: var(--text-lg);
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-    color: var(--text-strong);
-  }
-
-  &__metric-sub {
-    font-size: var(--text-2xs);
-    color: var(--text-secondary);
-  }
-
-  &__pool-error {
-    padding: var(--space-2) var(--space-3);
-    border-radius: var(--radius-md);
-    background-color: var(--status-failed-soft);
-    color: var(--status-failed-text);
-    font-size: var(--text-sm);
-  }
-
-  &__section {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-3);
-  }
-
-  // The eyebrow and the title stack on the left; the count sits on the right,
-  // on the title's line.
-  &__section-header {
-    display: flex;
-    align-items: flex-end;
-    justify-content: space-between;
-    gap: var(--space-3);
-  }
-
-  &__section-count {
-    font-size: var(--text-sm);
-    color: var(--text-muted);
-  }
-
-  // `overflow-x: auto` clips the sunken head to the rounded corners and
-  // still lets a wide table scroll when its container is narrow.
-  &__table-wrap {
-    overflow-x: auto;
-    background-color: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-  }
-
-  &__table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: var(--text-sm);
-
-    th {
-      padding: var(--space-3) var(--space-4);
-      border-bottom: 1px solid var(--border);
-      background-color: var(--surface-sunken);
-      color: var(--text-secondary);
-      font-size: var(--text-2xs);
-      font-weight: 700;
-      letter-spacing: 0.07em;
-      text-align: left;
-      text-transform: uppercase;
-      white-space: nowrap;
+    &__controls {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--space-3);
+        padding: var(--space-4);
+        background-color: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-lg);
     }
 
-    td {
-      padding: var(--space-3) var(--space-4);
-      border-bottom: 1px solid var(--border);
-      color: var(--text-primary);
-      vertical-align: middle;
-      transition: background-color var(--duration-fast) var(--ease);
+    &__search {
+        flex: 1 1 240px;
+        min-width: 200px;
     }
 
-    // The last row's divider would sit on the wrapper's own border.
-    tbody tr:last-child td {
-      border-bottom: 0;
+    &__select {
+        min-width: 150px;
     }
 
-    tbody tr:hover td {
-      background-color: var(--surface-hover);
-    }
-  }
-
-  &__mono {
-    font-family: var(--font-mono);
-    font-size: var(--text-xs);
-    color: var(--text-strong);
-  }
-
-  &__meta {
-    font-size: var(--text-xs);
-    color: var(--text-muted);
-    margin-top: 2px;
-  }
-
-  &__labels {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-1);
-  }
-
-  &__label-chip {
-    display: inline-flex;
-    align-items: center;
-    padding: 2px var(--space-2);
-    border-radius: var(--radius-sm);
-    background-color: var(--accent-soft);
-    color: var(--accent-soft-text);
-    font-family: var(--font-mono);
-    font-size: var(--text-2xs);
-  }
-
-  // A worker, job or pool state as a tinted pill with a status dot, the same
-  // shape as a phase chip.
-  &__status {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 2px 8px;
-    border-radius: var(--radius-pill);
-    font-size: var(--text-2xs);
-    font-weight: 600;
-    line-height: 1.6;
-    white-space: nowrap;
-
-    &::before {
-      content: '';
-      width: 7px;
-      height: 7px;
-      flex: 0 0 7px;
-      border-radius: 50%;
-      background: currentColor;
+    &__toggle {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--space-2);
+        font-size: var(--text-sm);
+        color: var(--text-secondary);
+        cursor: pointer;
+        white-space: nowrap;
     }
 
-    &--healthy,
-    &--online {
-      background-color: var(--status-succeeded-soft);
-      color: var(--status-succeeded-text);
+    &__pools {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+        gap: var(--space-4);
     }
 
-    &--degraded,
-    &--draining,
-    &--queued {
-      background-color: var(--status-pending-soft);
-      color: var(--status-pending-text);
+    &__pool-card {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-3);
+        padding: var(--space-4);
+        background-color: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-lg);
     }
 
-    &--running {
-      background-color: var(--status-running-soft);
-      color: var(--status-running-text);
+    &__pool-header {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: var(--space-3);
     }
 
-    &--offline,
-    &--revoked {
-      background-color: var(--status-failed-soft);
-      color: var(--status-failed-text);
+    // Summary tiles inside a pool card: the same uppercase micro-label over a
+    // bold value as the hero stat tiles, on a sunken inset.
+    &__metrics {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: var(--space-2);
     }
-  }
 
-  &__actions {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-2);
-    white-space: nowrap;
-  }
-
-  &__link {
-    color: var(--accent);
-    text-decoration: none;
-
-    &:hover {
-      text-decoration: underline;
+    &__metric {
+        padding: var(--space-2) var(--space-3);
+        background-color: var(--surface-sunken);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-md);
     }
-  }
 
-  &__empty {
-    padding: var(--space-5);
-    text-align: center;
-    color: var(--text-muted);
-    font-size: var(--text-sm);
-  }
+    &__metric-label {
+        font-size: var(--text-2xs);
+        font-weight: 700;
+        letter-spacing: 0.07em;
+        text-transform: uppercase;
+        color: var(--text-secondary);
+    }
 
-  &__notice {
-    padding: var(--space-4);
-    border-radius: var(--radius-lg);
-    background-color: var(--status-pending-soft);
-    color: var(--status-pending-text);
-    border: 1px solid var(--border);
-    font-size: var(--text-sm);
-  }
+    &__metric-value {
+        margin-top: 2px;
+        font-size: var(--text-lg);
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        color: var(--text-strong);
+    }
+
+    &__metric-sub {
+        font-size: var(--text-2xs);
+        color: var(--text-secondary);
+    }
+
+    &__pool-error {
+        padding: var(--space-2) var(--space-3);
+        border-radius: var(--radius-md);
+        background-color: var(--status-failed-soft);
+        color: var(--status-failed-text);
+        font-size: var(--text-sm);
+    }
+
+    &__section {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-3);
+    }
+
+    // The eyebrow and the title stack on the left; the count sits on the right,
+    // on the title's line.
+    &__section-header {
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: var(--space-3);
+    }
+
+    &__section-count {
+        font-size: var(--text-sm);
+        color: var(--text-muted);
+    }
+
+    // `overflow-x: auto` clips the sunken head to the rounded corners and
+    // still lets a wide table scroll when its container is narrow.
+    &__table-wrap {
+        overflow-x: auto;
+        background-color: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-lg);
+    }
+
+    &__table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: var(--text-sm);
+
+        thead th {
+            padding: var(--space-3) var(--space-4);
+            border-bottom: 1px solid var(--border);
+            background-color: var(--surface-sunken);
+            color: var(--text-secondary);
+            font-size: var(--text-2xs);
+            font-weight: 700;
+            letter-spacing: 0.07em;
+            text-align: left;
+            text-transform: uppercase;
+            white-space: nowrap;
+        }
+
+        tbody th {
+            text-align: left;
+            font-weight: inherit;
+        }
+
+        tbody th,
+        td {
+            padding: var(--space-3) var(--space-4);
+            border-bottom: 1px solid var(--border);
+            color: var(--text-primary);
+            vertical-align: middle;
+            transition: background-color var(--duration-fast) var(--ease);
+        }
+
+        // The last row's divider would sit on the wrapper's own border.
+        tbody tr:last-child > * {
+            border-bottom: 0;
+        }
+
+        tbody tr:hover > * {
+            background-color: var(--surface-hover);
+        }
+    }
+
+    &__mono {
+        font-family: var(--font-mono);
+        font-size: var(--text-xs);
+        color: var(--text-strong);
+    }
+
+    &__meta {
+        font-size: var(--text-xs);
+        color: var(--text-muted);
+        margin-top: 2px;
+    }
+
+    &__labels {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-1);
+    }
+
+    &__label-chip {
+        display: inline-flex;
+        align-items: center;
+        padding: 2px var(--space-2);
+        border-radius: var(--radius-sm);
+        background-color: var(--accent-soft);
+        color: var(--accent-soft-text);
+        font-family: var(--font-mono);
+        font-size: var(--text-2xs);
+    }
+
+    // A worker, job or pool state as a tinted pill with a status dot, the same
+    // shape as a phase chip.
+    &__status {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 2px 8px;
+        border-radius: var(--radius-pill);
+        font-size: var(--text-2xs);
+        font-weight: 600;
+        line-height: 1.6;
+        white-space: nowrap;
+
+        &::before {
+            content: '';
+            width: 7px;
+            height: 7px;
+            flex: 0 0 7px;
+            border-radius: 50%;
+            background: currentColor;
+        }
+
+        &--healthy,
+        &--online {
+            background-color: var(--status-succeeded-soft);
+            color: var(--status-succeeded-text);
+        }
+
+        &--degraded,
+        &--draining,
+        &--queued {
+            background-color: var(--status-pending-soft);
+            color: var(--status-pending-text);
+        }
+
+        &--running {
+            background-color: var(--status-running-soft);
+            color: var(--status-running-text);
+        }
+
+        &--offline,
+        &--revoked {
+            background-color: var(--status-failed-soft);
+            color: var(--status-failed-text);
+        }
+    }
+
+    &__actions {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--space-2);
+        white-space: nowrap;
+    }
+
+    &__link {
+        color: var(--accent);
+        text-decoration: none;
+
+        &:hover {
+            text-decoration: underline;
+        }
+    }
+
+    &__empty {
+        padding: var(--space-5);
+        text-align: center;
+        color: var(--text-muted);
+        font-size: var(--text-sm);
+    }
+
+    &__notice {
+        padding: var(--space-4);
+        border-radius: var(--radius-lg);
+        background-color: var(--status-pending-soft);
+        color: var(--status-pending-text);
+        border: 1px solid var(--border);
+        font-size: var(--text-sm);
+    }
 }

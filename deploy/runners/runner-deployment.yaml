@@ -1,13 +1,13 @@
 # Kubernetes Deployment for the containerised runner (docs/runners.md).
 #
 # The example runs the rootless DinD flavour. The pod needs host kernel
-# support for unprivileged user namespaces; on Ubuntu 23.10+ kernels add the
-# host-side AppArmor profile for rootlesskit documented in docs/runners.md,
+# support for unprivileged user namespaces. Configure the devices, sysctl and
+# security settings from docs/runners.md on a dedicated runner node,
 # or switch to Sysbox (DIND_MODE=sysbox with the sysbox-runc runtime class).
 #
 # Workers talk only to the broker over HTTPS and hold no Kubernetes credentials.
-# Mint a token with argo-runner-broker mint and enroll the worker before running
-# it. The example emptyDir preserves credentials only for the life of the Pod.
+# Mint a token with `argo-runner-broker mint 15m` and enroll the worker.
+# The example emptyDir preserves credentials only for the life of the Pod.
 
 apiVersion: apps/v1
 kind: Deployment
@@ -28,7 +28,8 @@ spec:
       automountServiceAccountToken: false
       containers:
         - name: runner
-          image: ghcr.io/zazathomas/workflows-runner:latest # replace with a release digest
+          # Pin the image to your release digest.
+          image: ghcr.io/zazathomas/workflows-runner:latest
           args: [run, --policy, /etc/argo-runner/policy.json]
           env:
             - name: DIND_MODE

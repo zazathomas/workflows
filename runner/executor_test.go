@@ -49,7 +49,7 @@ type fakeDocker struct {
 }
 
 func newFakeDocker() *fakeDocker {
-	return &fakeDocker{internal: map[string]bool{}, files: map[string]string{}, volumeSizes: map[string]int64{}}
+	return &fakeDocker{quotaEnforced: true, internal: map[string]bool{}, files: map[string]string{}, volumeSizes: map[string]int64{}}
 }
 
 func (f *fakeDocker) PullImage(ctx context.Context, ref string) error {
@@ -624,6 +624,7 @@ func TestExecutorExplicitWorkspaceQuota(t *testing.T) {
 	docker := newFakeDocker()
 	docker.files["/work/message.txt"] = "hello"
 	policy := testPolicy()
+	docker.quotaEnforced = false
 	policy.WorkspaceMB = 32
 	result := NewExecutor(docker, policy).Execute(t.Context(), testJob())
 	require.Equal(t, api.PhaseError, result.Phase)
@@ -641,7 +642,13 @@ func TestExecutorWarnsWhenWorkspaceQuotaUnsupported(t *testing.T) {
 	docker.files["/work/message.txt"] = "hello\n"
 	var warned bool
 	log := &recordingLogger{Logger: logging.NewTestLogger(logging.Info, logging.Text), onWarn: func() { warned = true }}
-	result := NewExecutor(docker, testPolicy()).WithLogger(log).Execute(t.Context(), testJob())
+	docker.quotaEnforced = false
+	policy := testPolicy()
+	result := NewExecutor(docker, policy).WithLogger(log).Execute(t.Context(), testJob())
+	require.Equal(t, api.PhaseError, result.Phase)
+	require.Empty(t, docker.created)
+	policy.AllowUnenforcedWorkspaceQuota = true
+	result = NewExecutor(docker, policy).WithLogger(log).Execute(t.Context(), testJob())
 	require.Equal(t, api.PhaseSucceeded, result.Phase, result.Message)
 	assert.True(t, warned, "an unenforced workspace quota must warn")
 }

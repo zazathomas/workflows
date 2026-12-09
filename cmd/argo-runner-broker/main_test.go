@@ -2,11 +2,9 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"database/sql"
 	"encoding/base64"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -333,56 +331,13 @@ func TestCredentialKeygenNeedsNoDatabaseOrKey(t *testing.T) {
 	}
 }
 
-// testKMS stands in for a configured BROKER_CREDENTIAL_KMS.
-type testKMS struct{}
-
-func (testKMS) KeyID() string { return "test:kms" }
-
-func (testKMS) Wrap(_ context.Context, dek, _ []byte) ([]byte, string, error) {
-	return dek, "test:kms", nil
-}
-
-func (testKMS) Unwrap(_ context.Context, wrapped []byte, _ string, _ []byte) ([]byte, error) {
-	return wrapped, nil
-}
-
-// TestRunCredentialNeedsKeyringOrKMS pins the credential CLI's fail-closed
-// gate: with neither a keyring nor a KMS every subcommand is refused with a
-// hint naming all three settings, while a KMS alone (pure envelope mode) or
-// a keyring alone lets the command proceed to its own validation.
-func TestRunCredentialNeedsKeyringOrKMS(t *testing.T) {
-	b, err := broker.NewServer(&sql.DB{}, broker.Config{Namespace: "builds", Pool: "build", PluginToken: strings.Repeat("p", 40), Concurrency: 4})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx := t.Context()
-	for _, args := range [][]string{{"list"}, {"set", "registry", "--entry", "A=1"}, {"delete", "registry"}, {"rekey"}} {
-		err := runCredential(ctx, b, args, nil, nil, io.Discard)
-		if !errors.Is(err, errNoCredentialKey) {
-			t.Fatalf("%v: error = %v, want errNoCredentialKey", args, err)
-		}
-		for _, setting := range []string{"BROKER_CREDENTIAL_KEY_FILE", "BROKER_CREDENTIAL_KEY", "BROKER_CREDENTIAL_KMS"} {
-			if !strings.Contains(err.Error(), setting) {
-				t.Fatalf("%v: error %q does not mention %s", args, err, setting)
-			}
-		}
-	}
-	// A KMS alone opens the gate: the command goes on to its own validation,
-	// which here runs before any database access.
-	for name, tc := range map[string]struct {
+func TestCredentialCLIValidatesBeforeSending(t *testing.T) {
+	for _, tc := range []struct {
 		args []string
 		want string
-	}{
-		"set":    {[]string{"set", "registry"}, "set requires --from-env FILE or --entry KEY=VALUE"},
-		"delete": {[]string{"delete"}, "delete requires a credential name"},
-	} {
-		err := runCredential(ctx, b, tc.args, nil, testKMS{}, io.Discard)
-		if errors.Is(err, errNoCredentialKey) || !strings.Contains(fmt.Sprint(err), tc.want) {
-			t.Fatalf("%s with a KMS only: error = %v, want %q", name, err, tc.want)
-		}
-		err = runCredential(ctx, b, tc.args, testRing(t, 7), nil, io.Discard)
-		if errors.Is(err, errNoCredentialKey) || !strings.Contains(fmt.Sprint(err), tc.want) {
-			t.Fatalf("%s with a keyring only: error = %v, want %q", name, err, tc.want)
+	}{{[]string{"set", "registry"}, "--from-env"}, {[]string{"delete"}, "credential name"}} {
+		if err := runCredential(t.Context(), nil, tc.args, io.Discard); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("%v: got %v", tc.args, err)
 		}
 	}
 }

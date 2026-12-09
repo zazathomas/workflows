@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -36,7 +37,13 @@ func TestIntegrationRunnerLifecycle(t *testing.T) {
 	token := api.RandomHex(32)
 	b, err := broker.NewServer(db, broker.Config{Namespace: ns, Pool: "build", PluginToken: token, Concurrency: 1})
 	require.NoError(t, err)
-	server := httptest.NewTLSServer(b)
+	var claims atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == api.APIPathPrefix+"/claim" {
+			claims.Add(1)
+		}
+		b.ServeHTTP(w, r)
+	}))
 	defer server.Close()
 	dir := t.TempDir()
 	file := func(name, content string) string {
@@ -84,7 +91,11 @@ func TestIntegrationRunnerLifecycle(t *testing.T) {
 		return rec.Body.String()
 	}
 	require.Contains(t, execute(), `"phase":"Running"`)
-	cli("run", "--once", "--policy", file("policy", `{"allowedRegistries":["docker.io"]}`))
+	strict := NewCommand()
+	strict.SetArgs([]string{"run", "--once", "--policy", file("policy", `{"allowedRegistries":["docker.io"],"workspaceMB":1024}`)})
+	require.ErrorContains(t, strict.ExecuteContext(ctx), "workspaceMB=1024")
+	require.Zero(t, claims.Load(), "must not claim and fail an already queued job")
+	cli("run", "--once", "--policy", file("policy", `{"allowedRegistries":["docker.io"],"workspaceMB":1024,"allowUnenforcedWorkspaceQuota":true}`))
 	var reply struct {
 		Node struct {
 			Phase   string

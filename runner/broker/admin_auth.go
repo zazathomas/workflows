@@ -33,10 +33,12 @@ const (
 	ScopeCredentialsWrite Scope = "credentials:write"
 	// ScopeLogsRead tails remote step logs: GET /v1/admin/logs.
 	ScopeLogsRead Scope = "logs:read"
+	// ScopeTokensWrite manages join tokens independently of worker lifecycle actions.
+	ScopeTokensWrite Scope = "tokens:write"
 )
 
 // AdminScopes lists every scope, in the order the token file documents them.
-var AdminScopes = []Scope{ScopeFleetRead, ScopeFleetWrite, ScopeCredentialsRead, ScopeCredentialsWrite, ScopeLogsRead}
+var AdminScopes = []Scope{ScopeFleetRead, ScopeFleetWrite, ScopeCredentialsRead, ScopeCredentialsWrite, ScopeLogsRead, ScopeTokensWrite}
 
 // AdminTokenEntry is one entry of BROKER_ADMIN_TOKENS_FILE, a JSON array such
 // as [{"token":"...","scopes":["fleet:read","logs:read"]}].

@@ -68,7 +68,7 @@ type Policy struct {
 	DefaultCPUMillis int64 `json:"defaultCPUMillis"`
 	DefaultMemoryMB  int64 `json:"defaultMemoryMB"`
 	// WorkspaceMB requires a driver-enforced per-job quota when positive.
-	// If omitted, request the default size on a best-effort basis.
+	// If omitted, the default size still requires enforcement unless the operator opts out.
 	WorkspaceMB                   int64 `json:"workspaceMB"`
 	AllowUnenforcedWorkspaceQuota bool  `json:"allowUnenforcedWorkspaceQuota"`
 	// ReadOnlyMounts are operator-controlled host paths bind-mounted read-only

@@ -25,7 +25,7 @@ func TestIntegrationExecutorRunsRealContainers(t *testing.T) {
 
 	docker, err := NewMobyDocker(t.Context(), os.Getenv("DOCKER_HOST"))
 	require.NoError(t, err)
-	policy := Policy{AllowedRegistries: []string{"docker.io"}}
+	policy := Policy{AllowUnenforcedWorkspaceQuota: true, AllowedRegistries: []string{"docker.io"}}
 	executor := NewExecutor(docker, policy)
 
 	job := &api.JobSpec{
@@ -66,7 +66,7 @@ func TestIntegrationExecutorFailsHardenedRoot(t *testing.T) {
 
 	docker, err := NewMobyDocker(t.Context(), os.Getenv("DOCKER_HOST"))
 	require.NoError(t, err)
-	executor := NewExecutor(docker, Policy{AllowedRegistries: []string{"docker.io"}})
+	executor := NewExecutor(docker, Policy{AllowUnenforcedWorkspaceQuota: true, AllowedRegistries: []string{"docker.io"}})
 
 	job := &api.JobSpec{
 		ID:       "integration-hardened",

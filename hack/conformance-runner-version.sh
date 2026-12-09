@@ -77,7 +77,8 @@ chmod 644 "$work/plugin-token"
   printf 'BROKER_NAMESPACE=builds\nBROKER_POOL=build\nBROKER_PLUGIN_TOKEN_FILE=/test/plugin-token\n'
 } > "$work/broker.env"
 docker run --rm --network kind --env-file "$work/broker.env" --mount "type=bind,src=$work/plugin-token,dst=/test/plugin-token,readonly" "$broker_image" migrate
-docker run --rm --network kind --env-file "$work/broker.env" --mount "type=bind,src=$work/plugin-token,dst=/test/plugin-token,readonly" "$broker_image" mint 10m > "$work/join-token"
+openssl rand -hex 32 > "$work/admin-token"
+chmod 644 "$work/admin-token"
 
 # Start with a temporary certificate so Docker assigns an address on the kind
 # network. Replace it with a certificate containing that address before the
@@ -87,6 +88,7 @@ openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 1 -subj '/CN=runner-brok
   -keyout "$work/tls.key" -out "$work/tls.crt" 2> "$work/openssl.log"
 chmod 644 "$work/tls.crt" "$work/tls.key" "$work/plugin-token"
 docker run -d --name "$broker" --network kind --env-file "$work/broker.env" \
+  -e BROKER_ADMIN_TOKEN_FILE=/test/admin-token --mount "type=bind,src=$work/admin-token,dst=/test/admin-token,readonly" \
   -e BROKER_TLS_CERT=/test/tls.crt -e BROKER_TLS_KEY=/test/tls.key \
   --mount "type=bind,src=$work/tls.crt,dst=/test/tls.crt,readonly" \
   --mount "type=bind,src=$work/tls.key,dst=/test/tls.key,readonly" \
@@ -99,6 +101,13 @@ openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 1 -subj '/CN=runner-brok
   -keyout "$work/tls.key" -out "$work/tls.crt" 2> "$work/openssl.log"
 docker start "$broker" >/dev/null
 base="https://$broker_ip:8443"
+for _ in $(seq 1 30); do
+  docker run --rm --network kind -e BROKER_URL="$base" -e BROKER_ADMIN_TOKEN_FILE=/test/admin-token -e BROKER_CA_FILE=/test/ca \
+    --mount "type=bind,src=$work/admin-token,dst=/test/admin-token,readonly" --mount "type=bind,src=$work/tls.crt,dst=/test/ca,readonly" \
+    "$broker_image" mint 10m > "$work/join-token" && break
+  sleep 1
+done
+test -s "$work/join-token"
 
 "$kind_bin" load docker-image --name "$cluster" "$broker_image" >/dev/null
 k -n builds create secret generic runner-broker-plugin --from-file="token=$work/plugin-token" >/dev/null
@@ -108,7 +117,7 @@ python3 -c "$python_script" "$broker_image" "$base" < "$root/deploy/runner-broke
 # Start only after the plugin ConfigMap exists, with no previous leader alive.
 k -n builds scale deployment/workflow-controller --replicas=1 >/dev/null
 k -n builds rollout status deployment/workflow-controller --timeout=180s
-printf '%s\n' '{"allowedRegistries":["docker.io"],"requireDigest":true,"allowRoot":false,"allowEgress":false}' > "$work/policy.json"
+printf '%s\n' '{"allowedRegistries":["docker.io"],"requireDigest":true,"allowRoot":false,"allowEgress":false,"allowUnenforcedWorkspaceQuota":true}' > "$work/policy.json"
 {
   printf 'DIND_MODE=privileged\nARGO_RUNNER_SERVER=%s\nARGO_RUNNER_JOIN_TOKEN_FILE=/test/join-token\n' "$base"
   printf 'ARGO_RUNNER_CREDENTIALS_DIR=/tmp/credentials\nBROKER_CA_FILE=/test-ca.crt\n'

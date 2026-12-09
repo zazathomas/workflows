@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 
-	"errors"
 	"github.com/argoproj/argo-workflows/v4/pkg/runner/api"
 	"time"
 )
@@ -75,7 +74,7 @@ func requireOne(r sql.Result, err error) error {
 		return err
 	}
 	if n != 1 {
-		return errors.New("no matching eligible record in this pool")
+		return errNotFound
 	}
 	return nil
 }

@@ -115,7 +115,7 @@ The broker and workers hold no Kubernetes credentials.
 
 3. Register the credentials the jobs need on the broker, then create an operator-owned `/etc/argo-runner/policy.json` on the Linux host.
    For a dedicated Ansible or SSH runner pool, enable egress, mount SSH keys read-only, allow the `ansible` credential (the broker injects its values into the job when a runner claims it, and the runner redacts them from logs), and optionally expose a writable output directory.
-   Run `credential import` with the broker configuration (`BROKER_DATABASE_URL`, `BROKER_NAMESPACE`, `BROKER_POOL`, and `BROKER_CREDENTIAL_KEY_FILE`); see [Manage credentials](runner-broker.md#manage-credentials).
+   Run `credential import` with `BROKER_URL` and a `credentials:write` token in `BROKER_ADMIN_TOKEN_FILE`; see [Manage credentials](runner-broker.md#manage-credentials).
 
    ```bash
    argo-runner-broker credential import ansible.env --name ansible

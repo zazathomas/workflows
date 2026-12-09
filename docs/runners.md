@@ -116,7 +116,8 @@ The operator owns the policy; it can only restrict what the control plane reques
 }
 ```
 
-- `workspaceMB`: a positive value requires a volume driver that accepts the quota. The runner probes before claiming and checks again for each job. Set `allowUnenforcedWorkspaceQuota: true` only if an unbounded volume is acceptable. Without an explicit quota the runner requests 1024 MiB on a best-effort basis.
+- `workspaceMB`: a positive value requires a volume driver that accepts the quota. The runner probes before claiming and checks again for each job. Set `allowUnenforcedWorkspaceQuota: true` only if an unbounded volume is acceptable. The default quota is 1024 MiB and has the same enforcement requirement.
+  Before upgrading a runner that previously warned about an unenforceable quota, configure quota support or explicitly accept the disk-fill risk with that opt-out.
 - `registryCredentialHelpers`: map an allowed registry to its Docker helper suffix, for example `{"registry.example.com":"ecr-login"}`. Install `docker-credential-ecr-login` on the runner PATH and provision read-only pull access. The runner checks registry login at startup and fetches fresh credentials for each pull; registry login does not prove access to every repository.
 - `cosignKeys`/`cosignPath`/`cosignTimeout`: verify every job image with the operator-installed `cosign` binary before the container is created. Fail closed (missing binary, timeout, or no key verifying rejects the job), and images must be digest-pinned. Verification does not require a transparency log entry, so the pinned keys are the whole trust anchor.
 - `allowEgress`: no destination allow-list. A job with egress reaches every network the runner host can, including `169.254.169.254` and private ranges; the runner warns when it is on.

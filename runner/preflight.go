@@ -18,12 +18,12 @@ import (
 
 const quotaError = "Docker cannot enforce workspaceMB; use a quota-capable driver or explicitly set allowUnenforcedWorkspaceQuota"
 
-func (p Policy) strictQuota() bool { return p.WorkspaceMB > 0 && !p.AllowUnenforcedWorkspaceQuota }
+func (p Policy) strictQuota() bool { return !p.AllowUnenforcedWorkspaceQuota }
 
 func (m *mobyDocker) Preflight(ctx context.Context, p Policy, log logging.Logger) error {
 	if p.strictQuota() {
 		name := "argo-runner-quota-probe-" + api.RandomHex(16)
-		ok, err := m.CreateVolume(ctx, name, p.WorkspaceMB)
+		ok, err := m.CreateVolume(ctx, name, p.workspaceMB())
 		if err != nil {
 			return fmt.Errorf("probing workspace quota: %w", err)
 		}
@@ -31,7 +31,7 @@ func (m *mobyDocker) Preflight(ctx context.Context, p Policy, log logging.Logger
 			return fmt.Errorf("removing quota probe: %w", err)
 		}
 		if !ok {
-			return errors.New(quotaError)
+			return fmt.Errorf("workspaceMB=%d: %s", p.workspaceMB(), quotaError)
 		}
 	}
 	m.helpers = p.RegistryCredentialHelpers

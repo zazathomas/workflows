@@ -129,6 +129,24 @@ func trimMeta(s string) string {
 // does not take the method.
 func adminRoute(rest, method string) (Scope, int) {
 	switch {
+	case rest == "tokens":
+		switch method {
+		case http.MethodPost:
+			return ScopeTokensWrite, 0
+		case http.MethodGet:
+			return ScopeFleetRead, 0
+		}
+		return "", http.StatusMethodNotAllowed
+	case strings.HasPrefix(rest, "tokens/"):
+		if method != http.MethodDelete {
+			return "", http.StatusMethodNotAllowed
+		}
+		return ScopeTokensWrite, 0
+	case rest == "rekey":
+		if method != http.MethodPost {
+			return "", http.StatusMethodNotAllowed
+		}
+		return ScopeCredentialsWrite, 0
 	case rest == "fleet", rest == "logs":
 		if method != http.MethodGet {
 			return "", http.StatusMethodNotAllowed
@@ -186,6 +204,15 @@ func (s *Server) serveAdmin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
+	case rest == "rekey":
+		moved, err := s.RekeyCredentials(r.Context())
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		reply(w, 200, moved)
+	case rest == "tokens" || strings.HasPrefix(rest, "tokens/"):
+		s.serveAdminTokens(w, r, rest)
 	case rest == "fleet":
 		snap, err := s.Fleet(r.Context())
 		if err != nil {
@@ -291,6 +318,15 @@ func (s *Server) serveAdminWorkerAction(w http.ResponseWriter, r *http.Request, 
 	}
 	workerID, action := parts[0], parts[1]
 	switch action {
+	case "delete":
+		if err := s.DeleteRevokedWorker(r.Context(), workerID); errors.Is(err, errNotFound) {
+			http.NotFound(w, r)
+			return
+		} else if err != nil {
+			writeError(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 	case "drain":
 		draining := true
 		if r.Body != nil {

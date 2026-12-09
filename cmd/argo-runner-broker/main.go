@@ -39,8 +39,6 @@ const (
 	maxCredentialName = 32
 )
 
-var errNoCredentialKey = errors.New("runner credentials are not configured on this broker: set BROKER_CREDENTIAL_KEY_FILE, BROKER_CREDENTIAL_KEY or BROKER_CREDENTIAL_KMS")
-
 func main() {
 	log.SetFlags(0)
 	if err := run(); err != nil {
@@ -63,13 +61,15 @@ func run() error {
 	credentials := mode == "credential"
 	// keygen needs nothing but a source of randomness: no database, key or plugin token.
 	keygen := credentials && sub == "keygen"
-	localAdmin := mode == "tokens" || mode == "revoke-token" || mode == "delete-worker"
-	if (mode == "mint" || localAdmin) && (len(os.Args) != 3 || (mode == "tokens" && sub != "list")) {
-		return errors.New(usage)
+	if !keygen {
+		switch mode {
+		case "mint", "tokens", "drain", "revoke", "delete-worker", "revoke-token", "credential":
+			return runAdmin(ctx, mode, os.Args[2:], os.Stdout)
+		}
 	}
 	var pluginErr error
 	var token, adminToken string
-	if mode == "plugin" || mode == "serve" || localAdmin || mode == "mint" || mode == "drain" || mode == "revoke" || (credentials && !keygen) {
+	if mode == "plugin" || mode == "serve" {
 		raw, err := os.ReadFile(os.Getenv("BROKER_PLUGIN_TOKEN_FILE"))
 		if mode == "plugin" && os.Getenv("BROKER_PLUGIN_TOKEN_FILE") == "" {
 			token = strings.TrimSpace(os.Getenv("BROKER_PLUGIN_TOKEN"))
@@ -105,10 +105,8 @@ func run() error {
 	}
 	var keys *broker.Keyring
 	var kms broker.KeyWrapper
-	if mode == "serve" || credentials {
+	if mode == "serve" {
 		var err error
-		// The CLI seals with the same keyring and KMS as the server, so what
-		// it stores the server can read.
 		if keys, err = loadKeyring(); err != nil {
 			return err
 		}
@@ -120,7 +118,7 @@ func run() error {
 		p := broker.NewPluginEndpoint(os.Getenv("BROKER_URL"), token, "/var/run/argo/token", namespace, pool, pluginErr)
 		return serve(ctx, "127.0.0.1:10176", p, "", "")
 	}
-	if mode != "serve" && mode != "migrate" && mode != "mint" && mode != "drain" && mode != "revoke" && !credentials && !localAdmin {
+	if mode != "serve" && mode != "migrate" {
 		return errors.New("unknown broker command")
 	}
 	dsn := os.Getenv("BROKER_DATABASE_URL")
@@ -171,51 +169,6 @@ func run() error {
 	b, err := broker.NewServer(db, broker.Config{Namespace: namespace, Pool: pool, PluginToken: token, Admin: admin, Concurrency: limit, InterestSeconds: interest, CredentialKeys: keys, CredentialKMS: kms})
 	if err != nil {
 		return err
-	}
-	if credentials {
-		return runCredential(ctx, b, os.Args[2:], keys, kms, os.Stdout)
-	}
-	if mode == "mint" {
-		ttl, err := time.ParseDuration(sub)
-		if err != nil {
-			return errors.New("invalid join token TTL")
-		}
-		token, err := b.Mint(startup, ttl)
-		if err != nil {
-			return errors.New("could not issue broker join token")
-		}
-		fmt.Println(token)
-		return nil
-	}
-	switch mode {
-	case "tokens":
-		list, err := b.OutstandingTokens(startup)
-		if err != nil {
-			return err
-		}
-		return json.NewEncoder(os.Stdout).Encode(list)
-	case "revoke-token":
-		return b.RevokeToken(startup, sub)
-	case "delete-worker":
-		return b.DeleteRevokedWorker(startup, sub)
-	}
-	if mode == "drain" {
-		if len(os.Args) != 3 {
-			return errors.New("drain requires a runner ID")
-		}
-		if err = b.Drain(startup, os.Args[2], true); err != nil {
-			return errors.New("could not drain runner")
-		}
-		return nil
-	}
-	if mode == "revoke" {
-		if len(os.Args) != 3 {
-			return errors.New("revoke requires a runner ID")
-		}
-		if err = b.Revoke(startup, os.Args[2]); err != nil {
-			return errors.New("could not revoke runner")
-		}
-		return nil
 	}
 	cert, key := os.Getenv("BROKER_TLS_CERT"), os.Getenv("BROKER_TLS_KEY")
 	if cert == "" || key == "" {
@@ -321,21 +274,14 @@ var credentialFlags = map[string][]string{
 	"rekey":  {},
 }
 
-// runCredential dispatches `argo-runner-broker credential SUBCOMMAND`. Every
-// subcommand other than keygen works on the database, and fails closed
-// without a configured key or KMS, just as the broker's admin API does: a
-// broker in pure envelope mode (BROKER_CREDENTIAL_KMS alone) stores and
-// rekeys credentials like one with a keyring.
-func runCredential(ctx context.Context, b *broker.Server, args []string, keys *broker.Keyring, kms broker.KeyWrapper, out io.Writer) error {
+// runCredential sends validated requests to the broker's scoped admin API.
+func runCredential(ctx context.Context, c *adminClient, args []string, out io.Writer) error {
 	if len(args) == 0 {
 		return errors.New(credentialUsage)
 	}
 	sub, rest := args[0], args[1:]
 	if _, ok := credentialFlags[sub]; !ok {
 		return errors.New(credentialUsage)
-	}
-	if keys == nil && kms == nil {
-		return errNoCredentialKey
 	}
 	positional, flags, err := parseFlags(rest, credentialFlags[sub])
 	if err != nil {
@@ -346,9 +292,9 @@ func runCredential(ctx context.Context, b *broker.Server, args []string, keys *b
 		if len(positional) != 0 {
 			return errors.New("list takes no arguments")
 		}
-		list, err := b.ListCredentials(ctx)
-		if err != nil {
-			return errors.New("could not list credentials")
+		var list broker.CredentialList
+		if err := c.call(ctx, "GET", "credentials", nil, &list); err != nil {
+			return err
 		}
 		if flags["json"] != nil {
 			return json.NewEncoder(out).Encode(list.Credentials)
@@ -363,13 +309,9 @@ func runCredential(ctx context.Context, b *broker.Server, args []string, keys *b
 		if err != nil {
 			return err
 		}
-		meta, err := b.PutCredential(ctx, put.name, put.req, credentialActor())
-		if err != nil {
-			// A validation error names the rule broken (names and limits only).
-			if errors.Is(err, broker.ErrInvalidCredential) {
-				return err
-			}
-			return errors.New("could not store credential (names must be unique, with at most 128 entries of 128 KiB each)")
+		var meta broker.CredentialMetadata
+		if err := c.call(ctx, "PUT", "credentials/"+put.name, put.req, &meta); err != nil {
+			return err
 		}
 		fmt.Fprintf(out, "stored %s version %d (keys: %s)\n", meta.Name, meta.Version, strings.Join(meta.Keys, ", "))
 		return nil
@@ -380,8 +322,8 @@ func runCredential(ctx context.Context, b *broker.Server, args []string, keys *b
 		if err := validateCredentialName(positional[0]); err != nil {
 			return err
 		}
-		if err := b.DeleteCredential(ctx, positional[0]); err != nil {
-			return errors.New("could not delete credential (is it registered for this pool?)")
+		if err := c.call(ctx, "DELETE", "credentials/"+positional[0], nil, nil); err != nil {
+			return err
 		}
 		fmt.Fprintf(out, "deleted %s\n", positional[0])
 		return nil
@@ -392,8 +334,8 @@ func runCredential(ctx context.Context, b *broker.Server, args []string, keys *b
 		// Credentials are re-sealed under the keyring's current key (or the
 		// KMS), in batches while the broker keeps serving. The broker must
 		// know that key: send it SIGHUP if it started before the keyring changed.
-		moved, err := b.RekeyCredentials(ctx)
-		if err != nil {
+		var moved int
+		if err := c.call(ctx, "POST", "rekey", nil, &moved); err != nil {
 			return fmt.Errorf("could not re-encrypt credentials: %w", err)
 		}
 		fmt.Fprintf(out, "re-encrypted %d credentials\n", moved)

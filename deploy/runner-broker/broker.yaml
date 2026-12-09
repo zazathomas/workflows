@@ -38,6 +38,8 @@ spec:
               value: /etc/broker-tls/tls.crt
             - name: BROKER_TLS_KEY
               value: /etc/broker-tls/tls.key
+            - name: BROKER_ADMIN_TOKENS_FILE
+              value: /etc/broker-admin/tokens.json
             - name: BROKER_CREDENTIAL_KEY_FILE
               value: /etc/broker-credential-key/key
           securityContext:
@@ -54,11 +56,14 @@ spec:
             limits: {cpu: "1", memory: 384Mi}
           volumeMounts:
             - {name: broker-tls, mountPath: /etc/broker-tls, readOnly: true}
+            - {name: broker-admin, mountPath: /etc/broker-admin, readOnly: true}
             - {name: broker-token, mountPath: /etc/broker-token, readOnly: true}
             - {name: broker-credential-key, mountPath: /etc/broker-credential-key, readOnly: true}
       volumes:
         - name: broker-tls
           secret: {secretName: runner-broker-tls}
+        - name: broker-admin
+          secret: {secretName: runner-broker-admin}
         - name: broker-token
           secret: {secretName: runner-broker-plugin}
         - name: broker-credential-key

@@ -165,16 +165,14 @@ func (s *Server) Mint(ctx context.Context, ttl time.Duration) (string, error) {
 }
 
 func (s *Server) Revoke(ctx context.Context, id string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE runner_broker_workers SET active=false, draining=false WHERE id=$1 AND scope=$2`, id, s.scope)
-	s.invalidateFleet()
+	_, err := s.revokeWorker(ctx, id)
 	return err
 }
 
 // Drain marks an active worker as draining (or resumes it when draining is false).
 // Draining workers cannot claim new jobs but may finish their current attempt.
 func (s *Server) Drain(ctx context.Context, id string, draining bool) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE runner_broker_workers SET draining=$3 WHERE id=$1 AND scope=$2 AND active`, id, s.scope, draining)
-	s.invalidateFleet()
+	_, err := s.setWorkerDraining(ctx, id, draining)
 	return err
 }
 

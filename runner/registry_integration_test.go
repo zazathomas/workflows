@@ -55,8 +55,11 @@ func TestIntegrationExecutorPrivateRegistry(t *testing.T) {
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
 	log := logging.NewTestLogger(logging.Info, logging.Text)
 	p := Policy{AllowedRegistries: []string{host}, RegistryCredentialHelpers: map[string]string{host: "fixture"}}
+	require.ErrorContains(t, m.Preflight(t.Context(), p, log), "workspaceMB=1024")
+	p.AllowUnenforcedWorkspaceQuota = true
 	require.NoError(t, m.Preflight(t.Context(), p, log))
 	require.NoError(t, m.PullImage(t.Context(), ref))
+	p.AllowUnenforcedWorkspaceQuota = false
 	p.WorkspaceMB = 32
 	require.ErrorContains(t, m.Preflight(t.Context(), p, log), "workspaceMB")
 	p.AllowUnenforcedWorkspaceQuota = true

@@ -43,14 +43,14 @@ func request(token string) *http.Request {
 }
 
 func TestAdminScopesAreKnown(t *testing.T) {
-	assert.Equal(t, []Scope{"fleet:read", "fleet:write", "credentials:read", "credentials:write", "logs:read"}, AdminScopes)
+	assert.Equal(t, []Scope{"fleet:read", "fleet:write", "credentials:read", "credentials:write", "logs:read", "tokens:write"}, AdminScopes)
 	for _, scope := range AdminScopes {
 		set, err := scopesOf([]Scope{scope})
 		require.NoError(t, err)
 		assert.True(t, set.has(scope), scope)
 		assert.False(t, set.has(Scope("admin")), "an unknown scope is never held")
 	}
-	assert.Equal(t, scopeSet(31), allScopes())
+	assert.Equal(t, scopeSet(63), allScopes())
 	_, err := scopesOf(nil)
 	require.ErrorContains(t, err, "lists no scope")
 	_, err = scopesOf([]Scope{ScopeFleetRead, "fleet:admin"})

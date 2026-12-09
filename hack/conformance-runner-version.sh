@@ -56,7 +56,7 @@ k wait --for=condition=Established --timeout=120s \
 k -n builds scale deployment/argo-server deployment/workflow-controller --replicas=0 >/dev/null
 k -n builds wait --for=delete pod -l app=workflow-controller --timeout=180s >/dev/null
 k -n builds patch configmap workflow-controller-configmap --type merge \
-  -p '{"data":{"workflowRestrictions":"templateReferencing: Strict"}}' >/dev/null
+  -p '{"data":{"workflowRestrictions":"{templateReferencing: Strict}"}}' >/dev/null
 k -n builds set env deployment/workflow-controller ARGO_EXECUTOR_PLUGINS=true >/dev/null
 k -n builds apply -f "$root/deploy/runner-broker/workflow-rbac.yaml" >/dev/null
 k -n builds create role controller-reconcile-tasksets --verb=patch --resource=workflowtasksets.argoproj.io/status --dry-run=client -o yaml | k -n builds apply -f - >/dev/null

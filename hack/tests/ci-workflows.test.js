@@ -143,7 +143,11 @@ test('Go, database, runner integration, and security checks remain enabled', () 
     assert.match(commands(runnerImage), /hack\/test-runner-dind\.sh workflows-runner:compatibility/);
     assert.match(commands(runnerIntegration), /RUNNER_DOCKER_INTEGRATION=1/);
     assert.match(commands(runnerIntegration), /-count=1/);
-    assert.match(commands(runnerIntegration), /TestIntegrationExecutor/);
+    const integrationArgs = commands(runnerIntegration).replace(/\\\n/g, ' ').match(/\bgo test\b[^\n]*/)?.[0].trim().split(/\s+/) || [];
+    assert.ok(integrationArgs.includes('-run'));
+    assert.equal(integrationArgs[integrationArgs.indexOf('-run') + 1], 'TestIntegration');
+    assert.ok(integrationArgs.includes('./runner/'));
+    assert.ok(integrationArgs.includes('./cmd/argo-runner/commands'));
     assert.match(commands(ci.jobs.image), /fs --scanners vuln --include-dev-deps/);
     assert.match(commands(ci.jobs.image), /image --image-src docker --scanners vuln/);
     assert.match(commands(ci.jobs.image), /\$RUNNER_TEMP\/trivy-cache:\/root\/\.cache/);

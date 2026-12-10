@@ -10,16 +10,32 @@ export interface CellColor {
 // Page object for the Logs side panel (ui/src/workflows/components/workflow-logs-viewer),
 // opened from the details page toolbar.
 export class WorkflowLogsPanel {
+    readonly page: Page;
     readonly container: Locator;
     readonly heading: Locator;
     readonly viewer: Locator;
 
     constructor(page: Page) {
+        this.page = page;
         this.container = page.locator('.workflow-logs-viewer');
         this.heading = this.container.getByRole('heading', {name: 'Logs'});
         // argo-ui's LogsViewer, mounted once the first log entry (or end of
         // stream) replaces the "Waiting for data..." placeholder.
         this.viewer = this.container.locator('.logs-viewer');
+    }
+
+    /** Wait until .logs-viewer is mounted with an active xterm Terminal (handles brief remounts on filter change). */
+    private async waitForTerminal(): Promise<void> {
+        await this.page.waitForFunction(() => {
+            const el = document.querySelector('.workflow-logs-viewer .logs-viewer');
+            if (!el) return false;
+            const fiberKey = Object.keys(el).find(key => key.startsWith('__reactFiber$'));
+            let fiber = fiberKey ? (el as any)[fiberKey] : undefined;
+            while (fiber && !fiber.stateNode?.terminal) {
+                fiber = fiber.return;
+            }
+            return Boolean(fiber?.stateNode?.terminal?.buffer?.active);
+        });
     }
 
     /**
@@ -33,6 +49,7 @@ export class WorkflowLogsPanel {
      * xterm writes asynchronously.
      */
     async text(): Promise<string> {
+        await this.waitForTerminal();
         return this.viewer.evaluate(el => {
             const fiberKey = Object.keys(el).find(key => key.startsWith('__reactFiber$'));
             let fiber = fiberKey ? (el as any)[fiberKey] : undefined;
@@ -66,6 +83,7 @@ export class WorkflowLogsPanel {
     }
 
     private async colors(text: string, kind: 'foreground' | 'background'): Promise<CellColor[]> {
+        await this.waitForTerminal();
         return this.viewer.evaluate(
             (el: HTMLElement, [needle, wanted]: [string, 'foreground' | 'background']) => {
                 const fiberKey = Object.keys(el).find(key => key.startsWith('__reactFiber$'));

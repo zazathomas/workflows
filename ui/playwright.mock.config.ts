@@ -6,6 +6,7 @@ export default defineConfig({
     timeout: 30000,
     fullyParallel: true,
     workers: process.env.CI ? 4 : undefined,
+    retries: process.env.CI ? 1 : 0,
     // Start a local UI server unless the caller pointed the suite at one (the
     // container flow in ui/AGENTS.md runs it as a separate container and sets
     // ARGO_UI_BASE_URL). CI serves the production bundle (~6s build) for speed

@@ -103,8 +103,15 @@ test('the search filter refetches and highlights matches', async ({page}) => {
 
     await page.getByRole('searchbox', {name: 'Filter logs (regular expression)'}).fill('database');
     // the server refetches with the pattern, so only matching lines remain
-    await expect.poll(() => logs.text(), {timeout: 15_000}).not.toContain('step done');
-    expect(await logs.text()).toContain('database is down');
+    await expect
+        .poll(
+            async () => {
+                const text = await logs.text();
+                return text.includes('database is down') && !text.includes('step done');
+            },
+            {timeout: 15_000}
+        )
+        .toBe(true);
     // and the matches stand out on a bright yellow (11) background
     expect(colored(await logs.backgroundColors('database'), 11)).toBe(true);
 });

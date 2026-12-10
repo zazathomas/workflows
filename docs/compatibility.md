@@ -12,8 +12,9 @@ The tested set lives in [`hack/upstream-versions.json`](../hack/upstream-version
 | v4.1.4 | 2.0.11 |
 | v4.1.5 | 2.0.13 |
 | v4.1.6 | 2.0.14 |
+| v4.1.7 | 2.0.21 |
 
-The baseline is v4.1.6, the release the checked-in API snapshot comes from.
+The baseline is v4.1.7, the release the checked-in API snapshot comes from.
 Every listed release has the same OpenAPI and protobuf wire contract as the baseline; `make upstream-contract` proves it and fails if a release needs a path, field, type, enum value, or protobuf tag the fork does not have.
 Releases that differ in those ways, such as v4.0.15, are not supported.
 
@@ -31,8 +32,8 @@ Pull requests classify changed paths through [`hack/ci-changes.py`](../hack/ci-c
 One contract job fetches missing tags in a single Git fetch and checks every pinned commit with `make upstream-versions` and `make upstream-contract`.
 Pull requests and nightly CI skip cluster suites, and UI unit/lint checks run in parallel with the Playwright browser suite.
 
-Pushes to `main` run both cluster suites against the baseline release (`v4.1.6` — two cluster jobs).
-Release tag runs test the oldest and newest supported patch in each minor line, selected numerically from the registry by [`hack/compatibility-matrix.py`](../hack/compatibility-matrix.py) (e.g. `v4.1.0` and `v4.1.6` — four cluster jobs instead of fourteen).
+Pushes to `main` run both cluster suites against the baseline release (`v4.1.7` — two cluster jobs).
+Release tag runs test the oldest and newest supported patch in each minor line, selected numerically from the registry by [`hack/compatibility-matrix.py`](../hack/compatibility-matrix.py) (e.g. `v4.1.0` and `v4.1.7` — four cluster jobs instead of sixteen).
 Weekly runs (Sunday at 03:45 UTC, which also run the Trivy dependency and runtime vulnerability scans) and manual `scope: full` runs retain every registered release.
 A manual `scope: contract` run skips image builds and cluster jobs.
 

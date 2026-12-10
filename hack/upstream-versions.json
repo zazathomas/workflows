@@ -1,5 +1,5 @@
 {
-  "baseline": "v4.1.6",
+  "baseline": "v4.1.7",
   "note": "Upstream releases this image is tested against. Update this file, then run `make upstream-contract` and the compatibility matrix before claiming support for a new release.",
   "versions": [
     {
@@ -43,6 +43,12 @@
       "commit": "43021573c5a35cbafae009043c132dfcef43a112",
       "installManifestSha256": "d25ba490170e35002b746878233d1310c3fad2f648735e85fa8671366a29dee8",
       "helmChartVersion": "2.0.14"
+    },
+    {
+      "tag": "v4.1.7",
+      "commit": "21748f1a8b8df09c8f8b1d8d3c8d701d93991f29",
+      "installManifestSha256": "7e08f04f9362464b4e8dede4097e80c24016b95134f14cf4e227a2f24570a8c5",
+      "helmChartVersion": "2.0.21"
     }
   ]
 }

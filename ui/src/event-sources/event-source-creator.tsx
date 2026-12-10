@@ -29,8 +29,7 @@ export function EventSourceCreator({onCreate, namespace}: {namespace: string; on
                             } catch (err) {
                                 setError(err);
                             }
-                        }}
-                    >
+                        }}>
                         Create
                     </Button>
                 </div>

@@ -47,8 +47,7 @@ const WorkerTrigger = React.memo(function WorkerTrigger({row, selected, onSelect
             type='button'
             className={`runner-fleet__worker-trigger${selected ? ' runner-fleet__worker-trigger--active' : ''}`}
             aria-expanded={selected}
-            onClick={() => onSelect(row)}
-        >
+            onClick={() => onSelect(row)}>
             <span>{row.worker.hostname || row.worker.id}</span>
             <i className='fa fa-chevron-right runner-fleet__worker-trigger-icon' aria-hidden='true' />
         </button>
@@ -279,8 +278,7 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                         }
                     ]
                 }
-            }}
-        >
+            }}>
             <PageHero
                 title='Runner Fleet'
                 subtitle='Broker-connected worker pools executing workflow steps across your cluster.'
@@ -381,8 +379,7 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                                     className='argo-field runner-fleet__select'
                                     aria-label='Filter by pool'
                                     value={selectedPool}
-                                    onChange={e => setSelectedPool(e.target.value)}
-                                >
+                                    onChange={e => setSelectedPool(e.target.value)}>
                                     <option value='all'>All pools</option>
                                     {pools.map(p => (
                                         <option key={`${p.namespace}/${p.pool}`} value={`${p.namespace}/${p.pool}`}>
@@ -395,8 +392,7 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                                 className='argo-field runner-fleet__select'
                                 aria-label='Filter by worker state'
                                 value={stateFilter}
-                                onChange={e => setStateFilter(e.target.value as 'all' | WorkerState)}
-                            >
+                                onChange={e => setStateFilter(e.target.value as 'all' | WorkerState)}>
                                 <option value='all'>All states</option>
                                 <option value='online'>Online</option>
                                 <option value='draining'>Draining</option>
@@ -475,8 +471,7 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                                                                     <div>
                                                                         <Link
                                                                             className='runner-fleet__link'
-                                                                            to={uiUrl(`workflows/${worker.activeJob.namespace}/${worker.activeJob.workflowName}`)}
-                                                                        >
+                                                                            to={uiUrl(`workflows/${worker.activeJob.namespace}/${worker.activeJob.workflowName}`)}>
                                                                             {worker.activeJob.workflowName}
                                                                         </Link>
                                                                         <div className='runner-fleet__meta'>
@@ -494,16 +489,14 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                                                                             type='button'
                                                                             className='argo-button argo-button--base-o argo-button--sm'
                                                                             disabled={isBusy}
-                                                                            onClick={() => handleDrainToggle(row)}
-                                                                        >
+                                                                            onClick={() => handleDrainToggle(row)}>
                                                                             {worker.draining ? 'Resume' : 'Drain'}
                                                                         </button>
                                                                         <button
                                                                             type='button'
                                                                             className='argo-button argo-button--base-o argo-button--sm'
                                                                             disabled={isBusy}
-                                                                            onClick={() => handleRevoke(row)}
-                                                                        >
+                                                                            onClick={() => handleRevoke(row)}>
                                                                             Revoke
                                                                         </button>
                                                                     </div>
@@ -522,8 +515,7 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                                             <button
                                                 type='button'
                                                 className='argo-button argo-button--base-o argo-button--sm'
-                                                onClick={() => setVisibleWorkerCount(count => count + WORKER_PAGE_SIZE)}
-                                            >
+                                                onClick={() => setVisibleWorkerCount(count => count + WORKER_PAGE_SIZE)}>
                                                 Show more workers ({workerRows.length - visibleWorkerCount} remaining)
                                             </button>
                                         </div>
@@ -635,24 +627,21 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                                 type='button'
                                 className='argo-button argo-button--base-o argo-button--sm'
                                 disabled={busyWorker === selectedWorkerRow.worker.id}
-                                onClick={() => handleDrainToggle(selectedWorkerRow)}
-                            >
+                                onClick={() => handleDrainToggle(selectedWorkerRow)}>
                                 {selectedWorkerRow.worker.draining ? 'Resume' : 'Drain'}
                             </button>
                             <button
                                 type='button'
                                 className='argo-button argo-button--base-o argo-button--sm'
                                 disabled={busyWorker === selectedWorkerRow.worker.id}
-                                onClick={() => handleRevoke(selectedWorkerRow)}
-                            >
+                                onClick={() => handleRevoke(selectedWorkerRow)}>
                                 Revoke
                             </button>
                         </>
                     )
                 }
                 closeLabel='Close remote runner details'
-                onClose={() => setSelectedWorkerKey(null)}
-            >
+                onClose={() => setSelectedWorkerKey(null)}>
                 {selectedWorkerRow && (
                     <div className='inspector-stack'>
                         <InspectorSection eyebrow='Overview'>
@@ -715,8 +704,7 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                                             value: (
                                                 <Link
                                                     className='runner-fleet__link'
-                                                    to={uiUrl(`workflows/${selectedWorkerRow.worker.activeJob.namespace}/${selectedWorkerRow.worker.activeJob.workflowName}`)}
-                                                >
+                                                    to={uiUrl(`workflows/${selectedWorkerRow.worker.activeJob.namespace}/${selectedWorkerRow.worker.activeJob.workflowName}`)}>
                                                     {selectedWorkerRow.worker.activeJob.workflowName}
                                                 </Link>
                                             )

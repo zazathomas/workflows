@@ -237,7 +237,7 @@ export function SubmitWorkflowPanel(props: Props) {
             </header>
 
             {error && (
-                <div ref={errorRef} tabIndex={-1} role='alert'>
+                <div ref={errorRef} tabIndex={-1}>
                     <ErrorNotice error={error} />
                 </div>
             )}

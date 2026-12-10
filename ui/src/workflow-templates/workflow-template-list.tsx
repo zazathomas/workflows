@@ -259,8 +259,7 @@ export function WorkflowTemplateList({match, location, history}: RouteComponentP
                         }
                     ]
                 }
-            }}
-        >
+            }}>
             <PageHero
                 title='Jobs'
                 subtitle='Reusable workflow templates you can launch with parameters or attach to schedules.'
@@ -379,8 +378,7 @@ export function WorkflowTemplateList({match, location, history}: RouteComponentP
                 size={editorType ? 'xl' : 'md'}
                 onClose={() => setSidePanel(false)}
                 closeLabel='Close create job template'
-                isMiddle={!editorType}
-            >
+                isMiddle={!editorType}>
                 {!editorType ? (
                     <div className='job-template-chooser'>
                         <h2>Create job template</h2>

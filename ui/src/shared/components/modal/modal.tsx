@@ -137,8 +137,7 @@ export function Modal({eyebrow, title, subtitle, dismiss, footer, size = 'md', c
             aria-labelledby={titleId}
             aria-describedby={describedBy}
             // `closedby` (light dismiss) is not in React's attribute types yet.
-            {...({closedby: 'any'} as Record<string, string>)}
-        >
+            {...({closedby: 'any'} as Record<string, string>)}>
             <header className='modal-dialog__header'>
                 <div className='modal-dialog__heading'>
                     {eyebrow && <p className='ui-eyebrow modal-dialog__eyebrow'>{eyebrow}</p>}

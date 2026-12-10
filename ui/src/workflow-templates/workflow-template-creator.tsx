@@ -30,8 +30,7 @@ export function WorkflowTemplateCreator({namespace, onCreate}: {namespace: strin
                             } catch (err) {
                                 setError(err);
                             }
-                        }}
-                    >
+                        }}>
                         Create
                     </Button>
                 </div>

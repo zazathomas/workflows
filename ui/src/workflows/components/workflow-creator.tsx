@@ -191,8 +191,7 @@ export function WorkflowCreator({namespace, onCreate, onCancel, history}: {names
                             onClick={() => {
                                 setSelectedTemplate(undefined);
                                 setStage('choose-method');
-                            }}
-                        >
+                            }}>
                             <i className='fa fa-arrow-left' aria-hidden='true' /> Choose another job
                         </button>
                         <button type='button' className='workflow-creator__text-button' onClick={() => setStage('full-editor')}>
@@ -231,8 +230,7 @@ export function WorkflowCreator({namespace, onCreate, onCancel, history}: {names
                                     } catch (err) {
                                         setError(err);
                                     }
-                                }}
-                            >
+                                }}>
                                 Create
                             </Button>
                         </div>

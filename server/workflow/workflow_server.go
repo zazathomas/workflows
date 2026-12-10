@@ -336,7 +336,10 @@ func (s *workflowServer) WatchWorkflows(req *workflowpkg.WatchWorkflowsRequest, 
 	ctx := ws.Context()
 	wfClient := auth.GetWfClient(ctx)
 	opts := &metav1.ListOptions{}
-	var wfName string
+	var (
+		wfName    string
+		initialWf *wfv1.Workflow
+	)
 	if req.ListOptions != nil {
 		opts = req.ListOptions
 		wfName = argoutil.RecoverWorkflowNameFromSelectorStringIfAny(opts.FieldSelector)
@@ -348,6 +351,7 @@ func (s *workflowServer) WatchWorkflows(req *workflowpkg.WatchWorkflowsRequest, 
 				return sutils.ToStatusError(err, codes.Internal)
 			}
 			wfName = wf.Name
+			initialWf = wf
 			opts.FieldSelector = argoutil.GenerateFieldSelectorFromWorkflowName(wf.Name)
 		}
 	}
@@ -358,12 +362,14 @@ func (s *workflowServer) WatchWorkflows(req *workflowpkg.WatchWorkflowsRequest, 
 		stopFn   func()
 		fromHub  bool
 	)
-	// Fan out watches from argo-server's shared reflector hub whenever the hub
-	// is synced and the selector shape is supported (empty or metadata.name=...),
-	// turning N concurrent browser watches into 1 kube-apiserver watch.
+	// Kubernetes Watch with resourceVersion "" or "0" must emit initial ADDED
+	// events for existing matching objects. Use the shared reflector hub for
+	// non-zero resourceVersion watches (ListWatch) and single-workflow watches
+	// (where we already have initialWf to emit as ADDED).
+	wantsInitialSnapshot := opts.ResourceVersion == "" || opts.ResourceVersion == "0"
 	if s.watchHub != nil && s.watchHub.IsSynced() &&
 		(opts.FieldSelector == "" || (wfName != "" && opts.FieldSelector == argoutil.GenerateFieldSelectorFromWorkflowName(wfName))) &&
-		(opts.ResourceVersion != "" || wfName != "") {
+		(!wantsInitialSnapshot || initialWf != nil) {
 		if sel, selErr := labels.Parse(opts.LabelSelector); selErr == nil {
 			allowed, authErr := auth.CanI(ctx, "watch", workflow.WorkflowPlural, req.Namespace, wfName)
 			if authErr != nil {
@@ -410,6 +416,33 @@ func (s *workflowServer) WatchWorkflows(req *workflowpkg.WatchWorkflowsRequest, 
 		return err
 	}
 
+	sendEvent := func(eventType watch.EventType, wf *wfv1.Workflow) error {
+		if !cleaner.WillExclude("status.nodes") {
+			if fromHub {
+				// Never mutate a shared workflow instance broadcast by the reflector hub.
+				wf = wf.DeepCopy()
+			}
+			if err := s.hydrator.Hydrate(ctx, wf); err != nil {
+				return sutils.ToStatusError(err, codes.Internal)
+			}
+		}
+		newWf, err := clean(wf)
+		if err != nil {
+			return sutils.ToStatusError(fmt.Errorf("unable to CleanFields in request: %w", err), codes.Internal)
+		}
+		logger.WithFields(logging.Fields{"workflow": wf.Name, "type": eventType, "phase": wf.Status.Phase}).Debug(ctx, "Sending workflow event")
+		if err := ws.Send(&workflowpkg.WorkflowWatchEvent{Type: string(eventType), Object: newWf}); err != nil {
+			return sutils.ToStatusError(err, codes.Internal)
+		}
+		return nil
+	}
+
+	if fromHub && wantsInitialSnapshot && initialWf != nil {
+		if err := sendEvent(watch.Added, initialWf); err != nil {
+			return err
+		}
+	}
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -424,22 +457,8 @@ func (s *workflowServer) WatchWorkflows(req *workflowpkg.WatchWorkflowsRequest, 
 				// object is probably metav1.Status, `FromObject` can deal with anything
 				return sutils.ToStatusError(apierr.FromObject(event.Object), codes.Internal)
 			}
-			if !cleaner.WillExclude("status.nodes") {
-				if fromHub {
-					// Never mutate the shared workflow instance broadcast by the reflector hub.
-					wf = wf.DeepCopy()
-				}
-				if err := s.hydrator.Hydrate(ctx, wf); err != nil {
-					return sutils.ToStatusError(err, codes.Internal)
-				}
-			}
-			newWf, err := clean(wf)
-			if err != nil {
-				return sutils.ToStatusError(fmt.Errorf("unable to CleanFields in request: %w", err), codes.Internal)
-			}
-			logger.WithFields(logging.Fields{"workflow": wf.Name, "type": event.Type, "phase": wf.Status.Phase}).Debug(ctx, "Sending workflow event")
-			if err := ws.Send(&workflowpkg.WorkflowWatchEvent{Type: string(event.Type), Object: newWf}); err != nil {
-				return sutils.ToStatusError(err, codes.Internal)
+			if err := sendEvent(event.Type, wf); err != nil {
+				return err
 			}
 		}
 	}

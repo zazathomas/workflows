@@ -136,8 +136,7 @@ export function CronWorkflowList({match, location, history}: RouteComponentProps
                         }
                     ]
                 }
-            }}
-        >
+            }}>
             <PageHero
                 title='Schedules'
                 subtitle='Cron-based job triggers with timezone handling, concurrency policies, and next-run previews.'
@@ -224,8 +223,7 @@ export function CronWorkflowList({match, location, history}: RouteComponentProps
                 eyebrow='Schedules'
                 title='Create schedule'
                 closeLabel='Close create schedule'
-                onClose={() => setSidePanel(false)}
-            >
+                onClose={() => setSidePanel(false)}>
                 <CronWorkflowCreator namespace={namespace} onCreate={wf => navigation.goto(uiUrl(`cron-workflows/${wf.metadata.namespace}/${wf.metadata.name}`))} />
             </AccessibleSlidingPanel>
         </Page>

@@ -35,8 +35,7 @@ export function CopyIconButton({value, label}: {value: string; label: string}) {
             className='console-copy-btn'
             aria-label={copied ? `Copied ${label}` : `Copy ${label}`}
             title={copied ? 'Copied' : `Copy ${label}`}
-            onClick={handleCopy}
-        >
+            onClick={handleCopy}>
             <i className={`fa ${copied ? 'fa-check' : 'fa-copy'}`} aria-hidden='true' />
         </button>
     );

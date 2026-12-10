@@ -108,8 +108,7 @@ export function WorkflowEventBindings({match, location, history}: RouteComponent
                     {title: 'Workflow Event Bindings', path: uiUrl('workflow-event-bindings')},
                     {title: namespace, path: uiUrl('workflow-event-bindings/' + namespace)}
                 ]
-            }}
-        >
+            }}>
             <PageHero
                 title='Workflow Event Bindings'
                 subtitle='Route incoming webhook events to the workflows they should launch.'
@@ -185,8 +184,7 @@ export function WorkflowEventBindings({match, location, history}: RouteComponent
                             title={selected?.metadata?.name || 'Event binding'}
                             subtitle={selected?.metadata?.namespace ? `ns/${selected.metadata.namespace}` : undefined}
                             closeLabel='Close event binding inspector'
-                            onClose={() => setSelectedWorkflowEventBinding(null)}
-                        >
+                            onClose={() => setSelectedWorkflowEventBinding(null)}>
                             {selected && <SerializingObjectEditor value={selected} />}
                         </AccessibleSlidingPanel>
                     </>

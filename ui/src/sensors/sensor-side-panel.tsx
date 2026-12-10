@@ -35,8 +35,7 @@ export function SensorSidePanel({
             title={sensor ? `${sensor.metadata.name}${selectedTrigger ? '/' + selectedTrigger : ''}` : 'Sensor'}
             subtitle={sensor ? `ns/${namespace}` : undefined}
             closeLabel='Close sensor inspector'
-            onClose={onClose}
-        >
+            onClose={onClose}>
             {!!sensor && (
                 <div>
                     <Tabs

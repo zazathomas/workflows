@@ -74,11 +74,7 @@ export function RetryWorkflowPanel(props: Props) {
                 </div>
             </header>
 
-            {error && (
-                <div role='alert'>
-                    <ErrorNotice error={error} />
-                </div>
-            )}
+            {error && <ErrorNotice error={error} />}
 
             <fieldset className='console-form__section'>
                 <legend className='console-form__legend'>Retry options</legend>

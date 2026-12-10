@@ -113,22 +113,23 @@ export function AccessibleSlidingPanel({
         dialog.addEventListener('cancel', handleCancel);
         const detachBackdrop = native ? attachBackdropDismissFallback(dialog) : (): void => undefined;
 
-        // When native showModal() is unavailable (jsdom), mirror inert/aria-hidden on siblings
-        // and restore focus manually on close.
+        // Mirror aria-hidden="true" on ancestor siblings while open so DOM-based
+        // accessibility queries (and assistive tech) hide the background tree;
+        // native showModal() already handles inertness in supporting browsers.
         const hiddenSiblings: Array<{element: HTMLElement; inert: boolean; ariaHidden: string | null}> = [];
-        if (!native) {
-            let current: HTMLElement | null = dialog;
-            while (current && current.parentElement) {
-                const parent: HTMLElement = current.parentElement;
-                Array.from(parent.children).forEach(sibling => {
-                    if (sibling === current || !(sibling instanceof HTMLElement)) return;
-                    hiddenSiblings.push({element: sibling, inert: sibling.hasAttribute('inert'), ariaHidden: sibling.getAttribute('aria-hidden')});
+        let current: HTMLElement | null = dialog;
+        while (current && current.parentElement) {
+            const parent: HTMLElement = current.parentElement;
+            Array.from(parent.children).forEach(sibling => {
+                if (sibling === current || !(sibling instanceof HTMLElement)) return;
+                hiddenSiblings.push({element: sibling, inert: sibling.hasAttribute('inert'), ariaHidden: sibling.getAttribute('aria-hidden')});
+                if (!native) {
                     sibling.setAttribute('inert', '');
-                    sibling.setAttribute('aria-hidden', 'true');
-                });
-                if (parent === document.body) break;
-                current = parent;
-            }
+                }
+                sibling.setAttribute('aria-hidden', 'true');
+            });
+            if (parent === document.body) break;
+            current = parent;
         }
 
         return () => {
@@ -137,15 +138,14 @@ export function AccessibleSlidingPanel({
             dialog.removeEventListener('cancel', handleCancel);
             if (native && dialog.open) {
                 dialog.close();
-            } else if (!native) {
-                hiddenSiblings.forEach(({element, inert, ariaHidden}) => {
-                    if (!inert) element.removeAttribute('inert');
-                    if (ariaHidden === null) element.removeAttribute('aria-hidden');
-                    else element.setAttribute('aria-hidden', ariaHidden);
-                });
-                if (previousFocusRef.current && document.contains(previousFocusRef.current)) {
-                    previousFocusRef.current.focus();
-                }
+            }
+            hiddenSiblings.forEach(({element, inert, ariaHidden}) => {
+                if (!native && !inert) element.removeAttribute('inert');
+                if (ariaHidden === null) element.removeAttribute('aria-hidden');
+                else element.setAttribute('aria-hidden', ariaHidden);
+            });
+            if (previousFocusRef.current && document.contains(previousFocusRef.current) && document.activeElement !== previousFocusRef.current) {
+                previousFocusRef.current.focus();
             }
         };
     }, [isShown]);
@@ -155,18 +155,41 @@ export function AccessibleSlidingPanel({
             return;
         }
         const dialog = dialogRef.current;
-        if (!dialog || typeof dialog.showModal === 'function') {
+        if (!dialog) {
             return;
         }
+        const native = typeof dialog.showModal === 'function';
         const handleKeyDown = (event: KeyboardEvent) => {
-            if (event.key === 'Escape') {
+            if (!native && event.key === 'Escape') {
                 event.preventDefault();
                 event.stopPropagation();
                 onCloseRef.current?.();
+                return;
+            }
+            if (event.key !== 'Tab') {
+                return;
+            }
+            const focusable = Array.from(
+                dialog.querySelectorAll<HTMLElement>(
+                    'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+                )
+            ).filter(el => el.getClientRects().length > 0 && el.getAttribute('aria-hidden') !== 'true');
+            if (focusable.length === 0) {
+                event.preventDefault();
+                return;
+            }
+            const first = focusable[0];
+            const last = focusable[focusable.length - 1];
+            if (event.shiftKey && document.activeElement === first) {
+                event.preventDefault();
+                last.focus();
+            } else if (!event.shiftKey && document.activeElement === last) {
+                event.preventDefault();
+                first.focus();
             }
         };
-        document.addEventListener('keydown', handleKeyDown, true);
-        return () => document.removeEventListener('keydown', handleKeyDown, true);
+        dialog.addEventListener('keydown', handleKeyDown);
+        return () => dialog.removeEventListener('keydown', handleKeyDown);
     }, [isShown]);
 
     if (!isShown) {
@@ -190,11 +213,11 @@ export function AccessibleSlidingPanel({
         <dialog
             ref={dialogRef}
             className={classes}
+            aria-modal='true'
             aria-labelledby={title ? titleId : undefined}
             aria-label={title ? undefined : fallbackDialogName}
             // `closedby` (light dismiss) is not in React's attribute types yet.
-            {...({closedby: 'any'} as Record<string, string>)}
-        >
+            {...({closedby: 'any'} as Record<string, string>)}>
             <header className={hasCustomHeader ? 'console-sheet__header' : 'console-sheet__header console-sheet__header--compact'}>
                 {hasCustomHeader ? (
                     <div className='console-sheet__header-main'>

@@ -29,8 +29,7 @@ export function ClusterWorkflowTemplateCreator({onCreate}: {onCreate: (workflow:
                             } catch (err) {
                                 setError(err);
                             }
-                        }}
-                    >
+                        }}>
                         Create
                     </Button>
                 </div>

@@ -136,8 +136,7 @@ export function EventSourceDetails({history, location, match}: RouteComponentPro
                         }
                     ]
                 }
-            }}
-        >
+            }}>
             <>
                 <ErrorNotice error={error} />
                 {!eventSource ? (
@@ -163,8 +162,7 @@ export function EventSourceDetails({history, location, match}: RouteComponentPro
                 title={selected ? `${selected.name}${selected.key ? '/' + selected.key : ''}` : 'Event source'}
                 subtitle={selected ? `ns/${selected.namespace}` : undefined}
                 closeLabel='Close event source inspector'
-                onClose={() => setSelectedNode(null)}
-            >
+                onClose={() => setSelectedNode(null)}>
                 {!!selectedNode && (
                     <div>
                         <Tabs

@@ -29,8 +29,7 @@ export function SensorCreator({namespace, onCreate}: {namespace: string; onCreat
                             } catch (err) {
                                 setError(err);
                             }
-                        }}
-                    >
+                        }}>
                         Create
                     </Button>
                 </div>

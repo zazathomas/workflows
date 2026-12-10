@@ -113,8 +113,7 @@ export function SensorList({match, location, history}: RouteComponentProps<any>)
                         }
                     ]
                 }
-            }}
-        >
+            }}>
             <PageHero
                 title='Sensors'
                 subtitle='Listeners that watch the event bus and trigger workflows or other actions when the right event arrives.'
@@ -161,8 +160,7 @@ export function SensorList({match, location, history}: RouteComponentProps<any>)
                                 <Link
                                     className='row argo-table-list__row'
                                     key={`${s.metadata.namespace}/${s.metadata.name}`}
-                                    to={uiUrl(`sensors/${s.metadata.namespace}/${s.metadata.name}`)}
-                                >
+                                    to={uiUrl(`sensors/${s.metadata.namespace}/${s.metadata.name}`)}>
                                     <div className='columns small-1'>
                                         <i className={classNames('fa', statusIconClasses(s.status != null ? s.status.conditions : [], 'fa-satellite-dish'))} aria-hidden='true' />
                                     </div>
@@ -176,8 +174,7 @@ export function SensorList({match, location, history}: RouteComponentProps<any>)
                                             onClick={e => {
                                                 e.preventDefault();
                                                 setSelectedNode(`${s.metadata.namespace}/Sensor/${s.metadata.name}`);
-                                            }}
-                                        >
+                                            }}>
                                             <i className='fa fa-bars' />
                                         </div>
                                     </div>
@@ -196,8 +193,7 @@ export function SensorList({match, location, history}: RouteComponentProps<any>)
                     eyebrow='Events'
                     title='Create sensor'
                     closeLabel='Close create sensor'
-                    onClose={() => setSidePanel(false)}
-                >
+                    onClose={() => setSidePanel(false)}>
                     <SensorCreator namespace={namespace} onCreate={s => navigation.goto(uiUrl(`sensors/${s.metadata.namespace}/${s.metadata.name}`))} />
                 </AccessibleSlidingPanel>
                 {!!selectedNode && (

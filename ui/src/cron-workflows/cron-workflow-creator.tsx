@@ -30,8 +30,7 @@ export function CronWorkflowCreator({onCreate, namespace}: {namespace: string; o
                             } catch (err) {
                                 setError(err);
                             }
-                        }}
-                    >
+                        }}>
                         Create
                     </Button>
                 </div>

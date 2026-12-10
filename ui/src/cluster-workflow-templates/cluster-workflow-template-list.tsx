@@ -129,8 +129,7 @@ export function ClusterWorkflowTemplateList({history, location}: RouteComponentP
                         }
                     ]
                 }
-            }}
-        >
+            }}>
             <PageHero
                 title='Cluster Workflow Templates'
                 subtitle='Cluster-scoped templates that any namespace can run as a job, subject to permissions.'
@@ -144,8 +143,7 @@ export function ClusterWorkflowTemplateList({history, location}: RouteComponentP
                 eyebrow='Templates'
                 title='Create cluster workflow template'
                 closeLabel='Close create cluster workflow template'
-                onClose={() => setSidePanel(null)}
-            >
+                onClose={() => setSidePanel(null)}>
                 <ClusterWorkflowTemplateCreator onCreate={wf => navigation.goto(uiUrl(`cluster-workflow-templates/${wf.metadata.name}`))} />
             </AccessibleSlidingPanel>
         </Page>

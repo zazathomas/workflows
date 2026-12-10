@@ -183,8 +183,7 @@ function WorkflowNodeSummary(props: Props) {
                                 Object.keys(workflow.status.nodes).find(key => workflow.status.nodes[key].name === node.name.replace(/.[^.]*$/, '')),
                                 node.name.replace(/.*\./, '')
                             )
-                        }
-                    >
+                        }>
                         Logs
                     </Button>
                 )}

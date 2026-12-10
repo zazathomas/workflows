@@ -269,8 +269,7 @@ export function EventFlowPage({history, location, match}: RouteComponentProps<an
                         }
                     ]
                 }
-            }}
-        >
+            }}>
             <PageHero title='Event Flow' subtitle='Trace events from event sources through sensors to the workflows they trigger.' pills={heroPills} />
             <div className='events-page'>
                 <div className='filter-bar events-page__filters'>
@@ -348,15 +347,13 @@ export function EventFlowPage({history, location, match}: RouteComponentProps<an
                         selected && (
                             <Button
                                 outline={true}
-                                onClick={() => navigation.goto(uiUrl(`${selected.kind === 'EventSource' ? 'event-sources' : 'sensors'}/${selected.namespace}/${selected.name}`))}
-                            >
+                                onClick={() => navigation.goto(uiUrl(`${selected.kind === 'EventSource' ? 'event-sources' : 'sensors'}/${selected.namespace}/${selected.name}`))}>
                                 Open/edit
                             </Button>
                         )
                     }
                     closeLabel='Close event node inspector'
-                    onClose={() => setSelectedNode(null)}
-                >
+                    onClose={() => setSelectedNode(null)}>
                     {!!selectedNode && (
                         <div>
                             <Tabs

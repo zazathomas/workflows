@@ -75,8 +75,7 @@ export function ArtifactPanel({
                 explanation={
                     'This panel shows your workflow artifacts. This will work for any artifact that the argo-server can access. ' +
                     'That typically means you used access/key to connect to the repository, rather than annotations like eks.amazonaws.com/role-arn.'
-                }
-            >
+                }>
                 <ErrorBoundary>
                     <div className='inspector-stack'>
                         <InspectorSection
@@ -87,8 +86,7 @@ export function ArtifactPanel({
                                         <i className='fa fa-download' aria-hidden='true' /> {filename || 'Download'}
                                     </LinkButton>
                                 )
-                            }
-                        >
+                            }>
                             <MetadataCard
                                 rows={[
                                     {label: 'Name', value: artifact.name, copyValue: artifact.name, mono: true},

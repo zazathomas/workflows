@@ -118,8 +118,7 @@ export function EventSourceList({match, location, history}: RouteComponentProps<
                         }
                     ]
                 }
-            }}
-        >
+            }}>
             <PageHero
                 title='Event Sources'
                 subtitle='Webhooks, calendars, and message streams that publish events to the event bus for sensors to pick up.'
@@ -166,8 +165,7 @@ export function EventSourceList({match, location, history}: RouteComponentProps<
                                 <Link
                                     className='row argo-table-list__row'
                                     key={`${es.metadata.namespace}/${es.metadata.name}`}
-                                    to={uiUrl(`event-sources/${es.metadata.namespace}/${es.metadata.name}`)}
-                                >
+                                    to={uiUrl(`event-sources/${es.metadata.namespace}/${es.metadata.name}`)}>
                                     <div className='columns small-1'>
                                         <i className={classNames('fa', statusIconClasses(es.status != null ? es.status.conditions : [], 'fas fa-bolt'))} />
                                     </div>
@@ -180,8 +178,7 @@ export function EventSourceList({match, location, history}: RouteComponentProps<
                                         <div
                                             onClick={() => {
                                                 setSelectedNode(`${es.metadata.namespace}/event-sources/${es.metadata.name}`);
-                                            }}
-                                        >
+                                            }}>
                                             <i className='fa fa-bars' />
                                         </div>
                                     </div>
@@ -200,8 +197,7 @@ export function EventSourceList({match, location, history}: RouteComponentProps<
                     eyebrow='Events'
                     title='Create event source'
                     closeLabel='Close create event source'
-                    onClose={() => setSidePanel(false)}
-                >
+                    onClose={() => setSidePanel(false)}>
                     <EventSourceCreator namespace={namespace} onCreate={es => navigation.goto(uiUrl(`event-sources/${es.metadata.namespace}/${es.metadata.name}`))} />
                 </AccessibleSlidingPanel>
                 <AccessibleSlidingPanel
@@ -212,8 +208,7 @@ export function EventSourceList({match, location, history}: RouteComponentProps<
                     title={selected ? `${selected.name}${selected.key ? '/' + selected.key : ''}` : 'Event source'}
                     subtitle={selected ? `ns/${selected.namespace}` : undefined}
                     closeLabel='Close event source inspector'
-                    onClose={() => setSelectedNode(null)}
-                >
+                    onClose={() => setSelectedNode(null)}>
                     {!!selectedNode && (
                         <div>
                             <Tabs

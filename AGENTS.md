@@ -22,7 +22,7 @@ If something genuinely cannot run in a container, stop and ask before touching t
 - Mock-backed UI tests: `make test-ui-e2e` (Playwright starts the UI development server itself; set `ARGO_UI_BASE_URL` to use a server you started, e.g. in another container).
 - Live testing requires an existing Argo Workflows installation. The upstream Tilt stack and its controller/executor build targets are not supported by this fork; see `docs/running-locally.md`.
 - Lint: `make lint` (UI ESLint and TypeScript checks). Documentation lives as Markdown in `docs/`; no docs site is published.
-- Upstream releases: `make upstream-versions` fetches the tags in `hack/upstream-versions.json`; `make upstream-contract` then compares the API contract for each of them.
+- Upstream releases & sync: `make upstream-versions` fetches the tags in `hack/upstream-versions.json`; `make upstream-contract` compares the API contract for each of them; `python3 hack/sync-upstream.py --sync <tag>` pulls filtered Go/API changes from a new upstream release (see `docs/upstream-sync.md`).
 - Deployment sources: `deploy/helm-server-values.yaml` for a Helm release, `deploy/manifests/` for a Kustomize render of the upstream release asset; see `docs/deployment.md`.
 - Release: a protected `x.y.z` tag, such as `4.1.6`, runs the multi-release compatibility matrix, then image scan and publish; see `docs/release.md`.
 

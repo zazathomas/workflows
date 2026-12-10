@@ -264,7 +264,7 @@ Run these targets through the documented container workflow rather than installi
 
 ## Compatibility and security
 
-The current compatibility matrix covers upstream Argo Workflows `v4.1.0` through `v4.1.6`.
+The current compatibility matrix covers upstream Argo Workflows `v4.1.0` through `v4.1.7`.
 The controller, executor image, and CRDs must come from the same upstream release.
 
 Review [deployment](docs/deployment.md), [compatibility](docs/compatibility.md), and [fork security](docs/fork-security.md) before production use.
@@ -288,6 +288,7 @@ Pin images by digest and configure TLS, ingress access controls, RBAC, network p
 - [Deployment (Helm & Kustomize)](docs/deployment.md)
 - [Environment variables](docs/environment-variables.md)
 - [Compatibility policy](docs/compatibility.md)
+- [Syncing upstream releases](docs/upstream-sync.md)
 - [Security guidance](docs/fork-security.md)
 - [Runner threat model](docs/runner-threat-model.md)
 - [Release process](docs/release.md)

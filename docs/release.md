@@ -46,6 +46,6 @@ Protect release tags and require approval for the `production` GitHub Actions en
 Enable GitHub Actions to write the GHCR package, and enable private vulnerability reporting.
 Restrict access to the repository and the package, and review scan results before deploying.
 
-To move the upstream baseline: add the release to `hack/upstream-versions.json`, run `make upstream-contract`, let the compatibility matrix pass for it ([the commands](compatibility.md#add-a-release)), then regenerate the API snapshot from that release in a compatible upstream checkout and update the baseline.
+To move the upstream baseline: sync the release's filtered Go and generated API snapshot via [the upstream sync guide](upstream-sync.md), register the release and new baseline in `hack/upstream-versions.json`, run `make upstream-contract`, and let the compatibility matrix pass for it.
 Review auth, archive, artifact, and workflow semantics against the release, and do not claim a new baseline before the cluster-backed matrix passes with it.
 Rollback restores the previous signed digest, keeping the controller, executor, and CRDs on a release the restored image lists.

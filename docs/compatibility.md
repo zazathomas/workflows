@@ -103,16 +103,7 @@ No new image tag is needed: the same image serves a listed release once its entr
 
 ## Syncing upstream server and API improvements
 
-Because this fork carries only the server, CLI, remote runner, and redesigned UI—and has no shared Git ancestry with upstream `argoproj/argo-workflows`—code syncs use a filtered `upstream-sync` branch managed by [`hack/sync-upstream.py`](../hack/sync-upstream.py) and [`hack/upstream-sync-paths.txt`](../hack/upstream-sync-paths.txt):
-
-- **Auto-tracked (3-way merged):** retained Go packages (`server/`, `pkg/`, `workflow/` minus stripped controller/executor packages, `persist/`, `util/`, `cmd/argo/`, `errors/`, `config/`, `go.mod`, `go.sum`, `version.go`), `api/openapi-spec/`, and generated TypeScript models (`ui/src/shared/models/`).
-- **Excluded (never conflicts):** stripped controller/executor packages, fork-only packages (`runner/`, `server/runnerfleet/`, `hack/`, `deploy/`, `docs/`), and custom UI components under `ui/src/`.
-- **Automated PRs:** [`.github/workflows/upstream-sync.yaml`](../.github/workflows/upstream-sync.yaml) checks weekly (Monday 04:00 UTC) and on manual dispatch; when a newer upstream release exists, it opens a draft PR with the 3-way Go/API merge and lists upstream `ui/src/` commits for selective cherry-picking.
-- **Manual sync:**
-
-  ```bash
-  python3 hack/sync-upstream.py --sync v4.1.7
-  ```
+To pull upstream server, shared Go, and generated API fixes into this fork—either via the weekly automated draft PR or manually—follow [the upstream sync guide](upstream-sync.md).
 
 ## Remove a release
 

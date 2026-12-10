@@ -138,6 +138,10 @@ func buildEndpoint(cfg BrokerConfig) (BrokerEndpoint, error) {
 
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
+	transport.ForceAttemptHTTP2 = true
+	transport.MaxIdleConns = 128
+	transport.MaxIdleConnsPerHost = 64
+	transport.IdleConnTimeout = 90 * time.Second
 	if caPEM != "" {
 		roots, err := x509.SystemCertPool()
 		if err != nil || roots == nil {

@@ -16,20 +16,24 @@ export function EventSourceCreator({onCreate, namespace}: {namespace: string; on
     const [error, setError] = useState<Error>();
     return (
         <>
-            <div>
-                <UploadButton onUpload={setEventSource} onError={setError} />
-                <Button
-                    icon='plus'
-                    onClick={async () => {
-                        try {
-                            const newEventSource = await services.eventSource.create(eventSource, nsUtils.getNamespaceWithDefault(eventSource.metadata.namespace));
-                            onCreate(newEventSource);
-                        } catch (err) {
-                            setError(err);
-                        }
-                    }}>
-                    Create
-                </Button>
+            <div className='console-creator-bar'>
+                <span className='console-form__pill console-form__pill--mono'>ns/{nsUtils.getNamespaceWithDefault(eventSource.metadata.namespace)}</span>
+                <div className='console-creator-bar__actions'>
+                    <UploadButton onUpload={setEventSource} onError={setError} />
+                    <Button
+                        icon='plus'
+                        onClick={async () => {
+                            try {
+                                const newEventSource = await services.eventSource.create(eventSource, nsUtils.getNamespaceWithDefault(eventSource.metadata.namespace));
+                                onCreate(newEventSource);
+                            } catch (err) {
+                                setError(err);
+                            }
+                        }}
+                    >
+                        Create
+                    </Button>
+                </div>
             </div>
             <ErrorNotice error={error} />
             <EventSourceEditor eventSource={eventSource} serialization={serialization} lang={lang} onChange={setEventSource} onLangChange={setLang} onError={setError} />

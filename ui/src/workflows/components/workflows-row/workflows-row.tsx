@@ -37,7 +37,7 @@ interface WorkflowsRowProps {
     visibleColumns?: OptionalColumn[];
 }
 
-export function WorkflowsRow(props: WorkflowsRowProps) {
+function WorkflowsRowImpl(props: WorkflowsRowProps) {
     const {popup, notifications} = useContext(Context);
     const [hideDrawer, setHideDrawer] = useState(true);
     const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
@@ -59,7 +59,11 @@ export function WorkflowsRow(props: WorkflowsRowProps) {
     }
 
     function renderDuration() {
-        return <Ticker>{() => <DurationPanel phase={wf.status.phase} duration={wfDuration(wf.status)} estimatedDuration={wf.status.estimatedDuration} />}</Ticker>;
+        // Only tick live runs; completed/archived runs have an immutable duration.
+        if (wf.status?.phase === 'Running' || wf.status?.phase === 'Pending') {
+            return <Ticker>{() => <DurationPanel phase={wf.status.phase} duration={wfDuration(wf.status)} estimatedDuration={wf.status.estimatedDuration} />}</Ticker>;
+        }
+        return <DurationPanel phase={wf.status.phase} duration={wfDuration(wf.status)} estimatedDuration={wf.status.estimatedDuration} />;
     }
 
     // A run without a phase yet reads as unknown rather than as an empty chip.
@@ -178,7 +182,7 @@ export function WorkflowsRow(props: WorkflowsRowProps) {
                 <div className='small-11 row'>
                     <Link to={workflowUrl} className='columns small-2' role='rowheader'>
                         <div className={description.length ? 'wf-rows-name' : ''}>
-                            <SuspenseReactMarkdownGfm markdown={markdown} />
+                            {hasAnnotation ? <SuspenseReactMarkdownGfm markdown={markdown} /> : <span>{wf.metadata.name}</span>}
                         </div>
                         {renderPhase()}
                     </Link>
@@ -317,3 +321,14 @@ export function WorkflowsRow(props: WorkflowsRowProps) {
         </div>
     );
 }
+
+export const WorkflowsRow = React.memo(WorkflowsRowImpl, (prev, next) => {
+    return (
+        prev.workflow === next.workflow &&
+        prev.checked === next.checked &&
+        prev.columns === next.columns &&
+        prev.visibleColumns === next.visibleColumns &&
+        prev.displayISOFormatStart === next.displayISOFormatStart &&
+        prev.displayISOFormatFinished === next.displayISOFormatFinished
+    );
+});

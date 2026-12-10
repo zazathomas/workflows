@@ -1,0 +1,203 @@
+package runnerfleet
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"sync"
+	"time"
+)
+
+type logStreamKey struct {
+	namespace   string
+	pool        string
+	workflowUID string
+	node        string
+	retry       int
+}
+
+// sharedLogStream maintains one upstream broker poller for a single remote job
+// attempt and fans out appended bytes to all subscribed HTTP SSE viewers.
+type sharedLogStream struct {
+	hub *remoteLogHub
+	key logStreamKey
+
+	cancel context.CancelFunc
+
+	mu         sync.Mutex
+	viewers    int
+	data       []byte
+	generation uint64
+	finished   bool
+	closed     bool
+	notify     chan struct{}
+}
+
+type remoteLogHub struct {
+	mu      sync.Mutex
+	streams map[logStreamKey]*sharedLogStream
+}
+
+func newRemoteLogHub() *remoteLogHub {
+	return &remoteLogHub{
+		streams: make(map[logStreamKey]*sharedLogStream),
+	}
+}
+
+func (h *remoteLogHub) subscribe(
+	ep BrokerEndpoint,
+	workflowUID, node string,
+	retry int,
+	nodeCompleted bool,
+	pollInterval, maxPollInterval time.Duration,
+) (*sharedLogStream, func()) {
+	key := logStreamKey{
+		namespace:   ep.Namespace,
+		pool:        ep.Pool,
+		workflowUID: workflowUID,
+		node:        node,
+		retry:       retry,
+	}
+	h.mu.Lock()
+	s, ok := h.streams[key]
+	if ok {
+		s.mu.Lock()
+		if s.closed {
+			// Finished/failed stream being torn down; start a fresh one.
+			ok = false
+		} else {
+			s.viewers++
+		}
+		s.mu.Unlock()
+	}
+	if !ok {
+		ctx, cancel := context.WithCancel(context.Background())
+		s = &sharedLogStream{
+			hub:     h,
+			key:     key,
+			cancel:  cancel,
+			viewers: 1,
+			notify:  make(chan struct{}),
+		}
+		h.streams[key] = s
+		go s.run(ctx, ep, workflowUID, node, retry, nodeCompleted, pollInterval, maxPollInterval)
+	}
+	h.mu.Unlock()
+
+	unsub := func() {
+		h.mu.Lock()
+		s.mu.Lock()
+		s.viewers--
+		shouldStop := s.viewers <= 0
+		if shouldStop {
+			s.closed = true
+			if h.streams[key] == s {
+				delete(h.streams, key)
+			}
+		}
+		s.mu.Unlock()
+		h.mu.Unlock()
+		if shouldStop {
+			s.cancel()
+		}
+	}
+	return s, unsub
+}
+
+func (s *sharedLogStream) wakeLocked() {
+	close(s.notify)
+	s.notify = make(chan struct{})
+}
+
+func (s *sharedLogStream) snapshot(gen uint64, pos int) (chunk []byte, nextGen uint64, nextPos int, rewound bool, done bool, waitCh <-chan struct{}) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.generation != gen {
+		rewound = true
+		gen = s.generation
+		pos = 0
+	}
+	if pos < len(s.data) {
+		chunk = append([]byte(nil), s.data[pos:]...)
+		pos = len(s.data)
+	}
+	return chunk, gen, pos, rewound, s.finished || s.closed, s.notify
+}
+
+func (s *sharedLogStream) run(
+	ctx context.Context,
+	ep BrokerEndpoint,
+	workflowUID, node string,
+	retry int,
+	nodeCompleted bool,
+	pollInterval, maxPollInterval time.Duration,
+) {
+	var offset int64
+	missingCount := 0
+	delay := pollInterval
+
+	finish := func() {
+		s.hub.mu.Lock()
+		s.mu.Lock()
+		s.finished = true
+		s.closed = true
+		if s.hub.streams[s.key] == s {
+			delete(s.hub.streams, s.key)
+		}
+		s.wakeLocked()
+		s.mu.Unlock()
+		s.hub.mu.Unlock()
+	}
+	defer finish()
+
+	for {
+		chunk, status, err := fetchLogChunk(ctx, ep, workflowUID, node, retry, offset)
+		if err != nil {
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				return
+			}
+			if status == http.StatusNotFound && !nodeCompleted && missingCount < maxMissingJobRetries {
+				missingCount++
+				if !sleepContext(ctx, pollInterval) {
+					return
+				}
+				continue
+			}
+			return
+		}
+		missingCount = 0
+
+		rewound := chunk.NextOffset < offset
+		offset = chunk.NextOffset
+		data := chunkBytes(chunk)
+
+		if rewound || len(data) > 0 || chunk.Finished {
+			s.mu.Lock()
+			if rewound {
+				s.data = nil
+				s.generation++
+			}
+			if len(data) > 0 {
+				s.data = append(s.data, data...)
+			}
+			if chunk.Finished {
+				s.finished = true
+			}
+			s.wakeLocked()
+			s.mu.Unlock()
+		}
+
+		if chunk.Finished {
+			return
+		}
+		if len(data) > 0 {
+			delay = pollInterval
+		}
+		if !sleepContext(ctx, delay) {
+			return
+		}
+		if len(data) == 0 {
+			delay = min(delay*2, maxPollInterval)
+		}
+	}
+}

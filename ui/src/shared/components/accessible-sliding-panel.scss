@@ -1,37 +1,289 @@
-.sliding-panel__close {
-    display: inline-flex;
-    z-index: 3;
-    top: 64px;
-    right: var(--space-4);
-    width: 36px;
-    height: 36px;
-    align-items: center;
-    justify-content: center;
-    padding: 0;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-md);
-    background: var(--surface);
-    box-shadow: var(--shadow-raised);
-    color: var(--text-primary);
+// Unified native <dialog> shell for centered form modals (`--modal`) and
+// right-side inspector drawers (`--drawer`). Uses only tokens from
+// `shared/theme-tokens.scss` and modern top-layer CSS transitions.
 
-    &:hover {
-        background: var(--surface-hover);
+.console-sheet {
+    position: fixed;
+    padding: 0;
+    flex-direction: column;
+    overflow: hidden;
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    box-shadow: var(--shadow-overlay);
+    color: var(--text-primary);
+    opacity: 0;
+    transition-property: opacity, transform, display, overlay;
+    transition-duration: var(--duration-base);
+    transition-timing-function: var(--ease);
+    transition-behavior: allow-discrete;
+
+    // Only set display when open so user-agent display:none stays intact when closed.
+    &[open] {
+        display: flex;
+        opacity: 1;
+
+        @starting-style {
+            opacity: 0;
+        }
+    }
+
+    &:modal {
+        overscroll-behavior: contain;
+    }
+
+    &::backdrop {
+        overflow: hidden;
+        background: transparent;
+        overscroll-behavior: contain;
+        transition-property: background-color, display, overlay;
+        transition-duration: var(--duration-base);
+        transition-timing-function: var(--ease);
+        transition-behavior: allow-discrete;
+    }
+
+    &[open]::backdrop {
+        background: var(--overlay);
+
+        @starting-style {
+            background: transparent;
+        }
+    }
+
+    // Centered modal variant (used for submission, retry, resubmit, and resource creators).
+    &--modal {
+        width: calc(100% - var(--space-5));
+        max-height: 88vh;
+        max-height: 88dvh;
+        margin: auto;
+        border-radius: var(--radius-xl);
+
+        &.console-sheet--sm {
+            max-width: 520px;
+        }
+
+        &.console-sheet--md {
+            max-width: 720px;
+        }
+
+        &.console-sheet--lg {
+            max-width: 880px;
+        }
+
+        &.console-sheet--xl {
+            max-width: 1080px;
+        }
+
+        @media (prefers-reduced-motion: no-preference) {
+            transform: translateY(10px) scale(0.985);
+
+            &[open] {
+                transform: translateY(0) scale(1);
+
+                @starting-style {
+                    transform: translateY(10px) scale(0.985);
+                }
+            }
+        }
+    }
+
+    // Right-anchored inspector drawer variant (used for item details, logs, events, YAML).
+    &--drawer {
+        width: min(100vw, 680px);
+        max-width: 100vw;
+        height: 100vh;
+        height: 100dvh;
+        max-height: 100vh;
+        max-height: 100dvh;
+        margin: 0;
+        margin-inline-start: auto;
+        border-width: 0 0 0 1px;
+        border-radius: 0;
+
+        &.console-sheet--sm {
+            width: min(100vw, 480px);
+        }
+
+        &.console-sheet--md {
+            width: min(100vw, 640px);
+        }
+
+        &.console-sheet--lg {
+            width: min(100vw, 840px);
+        }
+
+        &.console-sheet--xl {
+            width: min(100vw, 1080px);
+        }
+
+        @media (prefers-reduced-motion: no-preference) {
+            transform: translateX(28px);
+
+            &[open] {
+                transform: translateX(0);
+
+                @starting-style {
+                    transform: translateX(28px);
+                }
+            }
+        }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        transition-duration: var(--duration-fast);
+
+        &::backdrop {
+            transition-duration: var(--duration-fast);
+        }
     }
 }
 
+.console-sheet__header {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: var(--space-4) var(--space-5);
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+
+    &--compact {
+        padding: var(--space-2) var(--space-4);
+        border-bottom-color: transparent;
+    }
+}
+
+.console-sheet__header-main {
+    display: flex;
+    min-width: 0;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: var(--space-3);
+}
+
+.console-sheet__header-spacer {
+    flex: 1 1 auto;
+}
+
+.console-sheet__heading {
+    min-width: 0;
+}
+
+.console-sheet__eyebrow {
+    margin: 0 0 2px;
+}
+
+.console-sheet__title-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+.console-sheet__title {
+    min-width: 0;
+    margin: 0;
+    color: var(--text-strong);
+    font-size: var(--text-xl);
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    line-height: 1.25;
+    word-break: break-word;
+}
+
+.console-sheet__subtitle {
+    margin-top: var(--space-1);
+    color: var(--text-muted);
+    font-size: var(--text-xs);
+    line-height: 1.45;
+    word-break: break-word;
+}
+
+.console-sheet__header-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+.console-sheet__close {
+    position: static;
+    display: inline-flex;
+    width: 32px;
+    height: 32px;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+    color: var(--text-secondary);
+    cursor: pointer;
+    font-size: var(--text-sm);
+    line-height: 1;
+    box-shadow: none;
+
+    &:hover,
+    &:focus-visible {
+        border-color: var(--border-strong);
+        background: var(--surface-hover);
+        color: var(--text-strong);
+    }
+}
+
+.console-sheet__body {
+    min-height: 0;
+    flex: 1 1 auto;
+    padding: var(--space-5);
+    overflow-y: auto;
+    container-type: inline-size;
+
+    // Remove redundant card chrome from legacy nested .white-box wrappers inside a sheet.
+    > .white-box {
+        margin: 0;
+        padding: 0;
+        border: 0;
+        background: transparent;
+    }
+}
+
+.console-sheet__footer {
+    display: flex;
+    flex: 0 0 auto;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--space-2);
+    padding: var(--space-3) var(--space-5);
+    border-top: 1px solid var(--border);
+    background: var(--surface-sunken);
+}
+
 @media (max-width: 640px) {
-    .sliding-panel__wrapper,
-    .sliding-panel--is-middle .sliding-panel__wrapper,
-    .sliding-panel--is-narrow .sliding-panel__wrapper {
-        width: min(100%, 600px);
+    .console-sheet--modal,
+    .console-sheet--drawer {
+        width: 100vw;
+        max-width: 100vw;
+        height: 100vh;
+        height: 100dvh;
+        max-height: 100vh;
+        max-height: 100dvh;
+        margin: 0;
+        border: 0;
+        border-radius: 0;
     }
 
-    .sliding-panel__close {
-        top: 60px;
-        right: 10px;
+    .console-sheet__header,
+    .console-sheet__body,
+    .console-sheet__footer {
+        padding-inline: var(--space-4);
     }
+}
 
-    .sliding-panel__body {
-        padding: 64px 18px 24px !important;
+@media (pointer: coarse) {
+    .console-sheet__close {
+        width: 44px;
+        height: 44px;
     }
 }

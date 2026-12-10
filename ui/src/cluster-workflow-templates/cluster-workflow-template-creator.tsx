@@ -16,20 +16,24 @@ export function ClusterWorkflowTemplateCreator({onCreate}: {onCreate: (workflow:
     const [error, setError] = useState<Error>();
     return (
         <>
-            <div>
-                <UploadButton onUpload={setTemplate} onError={setError} />
-                <Button
-                    icon='plus'
-                    onClick={async () => {
-                        try {
-                            const newTemplate = await services.clusterWorkflowTemplate.create(template);
-                            onCreate(newTemplate);
-                        } catch (err) {
-                            setError(err);
-                        }
-                    }}>
-                    Create
-                </Button>
+            <div className='console-creator-bar'>
+                <span className='console-form__pill'>Cluster-scoped</span>
+                <div className='console-creator-bar__actions'>
+                    <UploadButton onUpload={setTemplate} onError={setError} />
+                    <Button
+                        icon='plus'
+                        onClick={async () => {
+                            try {
+                                const newTemplate = await services.clusterWorkflowTemplate.create(template);
+                                onCreate(newTemplate);
+                            } catch (err) {
+                                setError(err);
+                            }
+                        }}
+                    >
+                        Create
+                    </Button>
+                </div>
             </div>
             <ErrorNotice error={error} />
             <WorkflowTemplateEditor template={template} serialization={serialization} lang={lang} onLangChange={setLang} onChange={setTemplate} onError={setError} />

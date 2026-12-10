@@ -1,5 +1,4 @@
 import {Page} from 'argo-ui/src/components/page/page';
-import {SlidingPanel} from 'argo-ui/src/components/sliding-panel/sliding-panel';
 import classNames from 'classnames';
 import * as React from 'react';
 import {useContext, useEffect, useRef, useState} from 'react';
@@ -8,6 +7,7 @@ import {Link, RouteComponentProps} from 'react-router-dom';
 import {ID} from '../event-flow/id';
 import {statusIconClasses} from '../sensors/utils';
 import {uiUrl} from '../shared/base';
+import {AccessibleSlidingPanel} from '../shared/components/accessible-sliding-panel';
 import {Tabs} from '../shared/components/accessible-tabs';
 import {ErrorNotice} from '../shared/components/error-notice';
 import {Node} from '../shared/components/graph/types';
@@ -118,7 +118,8 @@ export function EventSourceList({match, location, history}: RouteComponentProps<
                         }
                     ]
                 }
-            }}>
+            }}
+        >
             <PageHero
                 title='Event Sources'
                 subtitle='Webhooks, calendars, and message streams that publish events to the event bus for sensors to pick up.'
@@ -165,7 +166,8 @@ export function EventSourceList({match, location, history}: RouteComponentProps<
                                 <Link
                                     className='row argo-table-list__row'
                                     key={`${es.metadata.namespace}/${es.metadata.name}`}
-                                    to={uiUrl(`event-sources/${es.metadata.namespace}/${es.metadata.name}`)}>
+                                    to={uiUrl(`event-sources/${es.metadata.namespace}/${es.metadata.name}`)}
+                                >
                                     <div className='columns small-1'>
                                         <i className={classNames('fa', statusIconClasses(es.status != null ? es.status.conditions : [], 'fas fa-bolt'))} />
                                     </div>
@@ -178,7 +180,8 @@ export function EventSourceList({match, location, history}: RouteComponentProps<
                                         <div
                                             onClick={() => {
                                                 setSelectedNode(`${es.metadata.namespace}/event-sources/${es.metadata.name}`);
-                                            }}>
+                                            }}
+                                        >
                                             <i className='fa fa-bars' />
                                         </div>
                                     </div>
@@ -190,16 +193,29 @@ export function EventSourceList({match, location, history}: RouteComponentProps<
                         </Footnote>
                     </>
                 )}
-                <SlidingPanel isShown={sidePanel} onClose={() => setSidePanel(false)}>
+                <AccessibleSlidingPanel
+                    isShown={sidePanel}
+                    variant='modal'
+                    size='xl'
+                    eyebrow='Events'
+                    title='Create event source'
+                    closeLabel='Close create event source'
+                    onClose={() => setSidePanel(false)}
+                >
                     <EventSourceCreator namespace={namespace} onCreate={es => navigation.goto(uiUrl(`event-sources/${es.metadata.namespace}/${es.metadata.name}`))} />
-                </SlidingPanel>
-                <SlidingPanel isShown={!!selectedNode} onClose={() => setSelectedNode(null)}>
+                </AccessibleSlidingPanel>
+                <AccessibleSlidingPanel
+                    isShown={!!selectedNode}
+                    variant='drawer'
+                    size='lg'
+                    eyebrow='Event source'
+                    title={selected ? `${selected.name}${selected.key ? '/' + selected.key : ''}` : 'Event source'}
+                    subtitle={selected ? `ns/${selected.namespace}` : undefined}
+                    closeLabel='Close event source inspector'
+                    onClose={() => setSelectedNode(null)}
+                >
                     {!!selectedNode && (
                         <div>
-                            <h4>
-                                {selected.name}
-                                {selected.key ? '/' + selected.key : ''}
-                            </h4>
                             <Tabs
                                 navTransparent={true}
                                 selectedTabKey={tab}
@@ -219,7 +235,7 @@ export function EventSourceList({match, location, history}: RouteComponentProps<
                             />
                         </div>
                     )}
-                </SlidingPanel>
+                </AccessibleSlidingPanel>
             </div>
         </Page>
     );

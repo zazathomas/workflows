@@ -61,6 +61,7 @@ func (s *Server) RevokeToken(ctx context.Context, id string) error {
 func (s *Server) DeleteRevokedWorker(ctx context.Context, id string) error {
 	err := requireOne(s.db.ExecContext(ctx, `DELETE FROM runner_broker_workers WHERE scope=$1 AND id=$2 AND NOT active`, s.scope, id))
 	if err == nil {
+		s.invalidateWorkerKey(id)
 		s.invalidateFleet()
 	}
 	return err

@@ -4,9 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	k8stypes "k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/cache"
 	"zombiezen.com/go/sqlite"
 	"zombiezen.com/go/sqlite/sqlitex"
@@ -37,6 +41,7 @@ const (
   title text not null default '',
   namespace varchar(256),
   phase varchar(25),
+  creationtimestamp timestamp,
   startedat timestamp,
   finishedat timestamp,
   workflow text,
@@ -44,6 +49,8 @@ const (
   primary key (uid)
 );
 create index if not exists idx_instanceid on argo_workflows (instanceid);
+create index if not exists idx_instanceid_ns_started on argo_workflows (instanceid, namespace, startedat desc, uid desc);
+create index if not exists idx_instanceid_started on argo_workflows (instanceid, startedat desc, uid desc);
 create index if not exists idx_name_lower on argo_workflows (lower(name));
 create index if not exists idx_title_lower on argo_workflows (lower(title));
 create table if not exists argo_workflows_labels (
@@ -55,37 +62,50 @@ create table if not exists argo_workflows_labels (
 );
 create index if not exists idx_name_value on argo_workflows_labels (name, value);
 `
-	insertWorkflowQuery      = `insert into argo_workflows (uid, instanceid, name, title, namespace, phase, startedat, finishedat, workflow, resourceversion) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+	insertWorkflowQuery      = `insert into argo_workflows (uid, instanceid, name, title, namespace, phase, creationtimestamp, startedat, finishedat, workflow, resourceversion) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 	insertWorkflowLabelQuery = `insert into argo_workflows_labels (uid, name, value) values (?, ?, ?)`
 	deleteWorkflowQuery      = `delete from argo_workflows where uid = ?`
+	sqlitePoolSize           = 8
 )
 
-func initDB() (*sqlite.Conn, error) {
-	conn, err := sqlite.OpenConn(":memory:", sqlite.OpenReadWrite)
-	if err != nil {
-		return nil, err
-	}
-	err = sqlitex.ExecuteTransient(conn, "pragma foreign_keys = on", nil)
-	if err != nil {
-		return nil, fmt.Errorf("failed to enable foreign key support: %w", err)
-	}
+var sqliteDBSeq atomic.Uint64
 
-	err = sqlitex.ExecuteScript(conn, tableInitializationQuery, nil)
+func initDBPool() (*sqlitex.Pool, error) {
+	uri := fmt.Sprintf("file:argo_workflows_%d?mode=memory&cache=shared", sqliteDBSeq.Add(1))
+	pool, err := sqlitex.NewPool(uri, sqlitex.PoolOptions{
+		Flags:    sqlite.OpenReadWrite | sqlite.OpenCreate | sqlite.OpenURI | sqlite.OpenSharedCache,
+		PoolSize: sqlitePoolSize,
+		PrepareConn: func(conn *sqlite.Conn) error {
+			return sqlitex.ExecuteTransient(conn, "pragma foreign_keys = on", nil)
+		},
+	})
 	if err != nil {
 		return nil, err
 	}
-	return conn, nil
+	conn, err := pool.Take(context.Background())
+	if err != nil {
+		_ = pool.Close()
+		return nil, err
+	}
+	defer pool.Put(conn)
+	if err = sqlitex.ExecuteScript(conn, tableInitializationQuery, nil); err != nil {
+		_ = pool.Close()
+		return nil, err
+	}
+	return pool, nil
 }
 
 type WorkflowStore interface {
 	cache.Store
 }
 
-// SQLiteStore is a sqlite-based store.
+// SQLiteStore is a sqlite-based store backed by a shared-cache in-memory pool
+// so concurrent list/count/summary reads run in parallel without blocking on
+// JSON unmarshaling.
 type SQLiteStore struct {
-	conn            *sqlite.Conn
+	pool            *sqlitex.Pool
 	instanceService instanceid.Service
-	mtx             sync.Mutex
+	mtx             sync.RWMutex
 	synced          bool
 }
 
@@ -93,11 +113,15 @@ var _ WorkflowStore = &SQLiteStore{}
 var _ WorkflowLister = &SQLiteStore{}
 
 func NewSQLiteStore(instanceService instanceid.Service) (*SQLiteStore, error) {
-	conn, err := initDB()
+	pool, err := initDBPool()
 	if err != nil {
 		return nil, err
 	}
-	return &SQLiteStore{conn: conn, instanceService: instanceService}, nil
+	return &SQLiteStore{pool: pool, instanceService: instanceService}, nil
+}
+
+func (s *SQLiteStore) Close() error {
+	return s.pool.Close()
 }
 
 func (s *SQLiteStore) ListWorkflows(ctx context.Context, namespace, nameFilter, createdAfter, finishedBefore string, listOptions metav1.ListOptions) (*wfv1.WorkflowList, error) {
@@ -115,30 +139,145 @@ where instanceid = ?
 		return nil, err
 	}
 
-	var workflows = wfv1.Workflows{}
-	s.mtx.Lock()
-	defer s.mtx.Unlock()
-	err = sqlitex.Execute(s.conn, query, &sqlitex.ExecOptions{
+	var rawWorkflows []string
+	if err := func() error {
+		s.mtx.RLock()
+		defer s.mtx.RUnlock()
+		conn, err := s.pool.Take(ctx)
+		if err != nil {
+			return err
+		}
+		defer s.pool.Put(conn)
+		return sqlitex.Execute(conn, query, &sqlitex.ExecOptions{
+			Args: args,
+			ResultFunc: func(stmt *sqlite.Stmt) error {
+				rawWorkflows = append(rawWorkflows, stmt.ColumnText(0))
+				return nil
+			},
+		})
+	}(); err != nil {
+		return nil, err
+	}
+
+	workflows := make(wfv1.Workflows, 0, len(rawWorkflows))
+	for _, wf := range rawWorkflows {
+		w := wfv1.Workflow{}
+		if unmarshalErr := json.Unmarshal([]byte(wf), &w); unmarshalErr != nil {
+			logging.RequireLoggerFromContext(ctx).WithError(unmarshalErr).WithField("workflow", wf).Error(ctx, "unable to unmarshal workflow from database")
+		} else {
+			workflows = append(workflows, w)
+		}
+	}
+
+	return &wfv1.WorkflowList{
+		Items: workflows,
+	}, nil
+}
+
+// ListWorkflowSummaries returns compact workflow projections directly from
+// scalar SQLite columns and the 3 template/cron labels without touching or
+// unmarshaling the full workflow JSON blob.
+func (s *SQLiteStore) ListWorkflowSummaries(ctx context.Context, namespace string, limit, offset int) (*wfv1.WorkflowList, error) {
+	query := `select uid, name, namespace, phase, creationtimestamp, startedat, finishedat from argo_workflows where instanceid = ?`
+	args := []any{s.instanceService.InstanceID()}
+	if namespace != "" {
+		query += ` and namespace = ?`
+		args = append(args, namespace)
+	}
+	query += ` order by startedat desc, uid desc limit ? offset ?`
+	args = append(args, limit, offset)
+
+	var items wfv1.Workflows
+	indexByUID := map[string]int{}
+	s.mtx.RLock()
+	defer s.mtx.RUnlock()
+	conn, err := s.pool.Take(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer s.pool.Put(conn)
+
+	err = sqlitex.Execute(conn, query, &sqlitex.ExecOptions{
 		Args: args,
 		ResultFunc: func(stmt *sqlite.Stmt) error {
-			wf := stmt.ColumnText(0)
-			w := wfv1.Workflow{}
-			unmarshalErr := json.Unmarshal([]byte(wf), &w)
-			if unmarshalErr != nil {
-				logging.RequireLoggerFromContext(ctx).WithError(unmarshalErr).WithField("workflow", wf).Error(ctx, "unable to unmarshal workflow from database")
-			} else {
-				workflows = append(workflows, w)
+			uid := stmt.ColumnText(0)
+			wf := wfv1.Workflow{
+				ObjectMeta: metav1.ObjectMeta{
+					UID:               k8stypes.UID(uid),
+					Name:              stmt.ColumnText(1),
+					Namespace:         stmt.ColumnText(2),
+					CreationTimestamp: parseSQLiteTime(stmt.ColumnText(4)),
+				},
+				Status: wfv1.WorkflowStatus{
+					Phase:      wfv1.WorkflowPhase(stmt.ColumnText(3)),
+					StartedAt:  parseSQLiteTime(stmt.ColumnText(5)),
+					FinishedAt: parseSQLiteTime(stmt.ColumnText(6)),
+				},
 			}
+			indexByUID[uid] = len(items)
+			items = append(items, wf)
 			return nil
 		},
 	})
 	if err != nil {
 		return nil, err
 	}
+	if len(items) > 0 {
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(items)), ",")
+		labelArgs := make([]any, 0, len(items)+3)
+		labelArgs = append(labelArgs, common.LabelKeyWorkflowTemplate, common.LabelKeyClusterWorkflowTemplate, common.LabelKeyCronWorkflow)
+		for _, wf := range items {
+			labelArgs = append(labelArgs, string(wf.UID))
+		}
+		labelQuery := `select uid, name, value from argo_workflows_labels where name in (?, ?, ?) and uid in (` + placeholders + `)`
+		err = sqlitex.Execute(conn, labelQuery, &sqlitex.ExecOptions{
+			Args: labelArgs,
+			ResultFunc: func(stmt *sqlite.Stmt) error {
+				uid := stmt.ColumnText(0)
+				if idx, ok := indexByUID[uid]; ok {
+					if items[idx].Labels == nil {
+						items[idx].Labels = make(map[string]string, 3)
+					}
+					items[idx].Labels[stmt.ColumnText(1)] = stmt.ColumnText(2)
+				}
+				return nil
+			},
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	return &wfv1.WorkflowList{Items: items}, nil
+}
 
-	return &wfv1.WorkflowList{
-		Items: workflows,
-	}, nil
+func parseSQLiteTime(raw string) metav1.Time {
+	if raw == "" {
+		return metav1.Time{}
+	}
+	// Go's time.Time.String() or RFC3339 format bound by sqlitex.
+	for _, layout := range []string{
+		time.RFC3339Nano,
+		time.RFC3339,
+		"2006-01-02 15:04:05.999999999 -0700 MST",
+		"2006-01-02 15:04:05 -0700 MST",
+	} {
+		if t, err := time.Parse(layout, raw); err == nil {
+			if t.IsZero() {
+				return metav1.Time{}
+			}
+			return metav1.Time{Time: t}
+		}
+	}
+	// Strip monotonic clock reading if present (" m=+...").
+	if idx := strings.Index(raw, " m="); idx > 0 {
+		if t, err := time.Parse("2006-01-02 15:04:05.999999999 -0700 MST", raw[:idx]); err == nil {
+			if t.IsZero() {
+				return metav1.Time{}
+			}
+			return metav1.Time{Time: t}
+		}
+	}
+	return metav1.Time{}
 }
 
 func (s *SQLiteStore) CountWorkflows(ctx context.Context, namespace, nameFilter, createdAfter, finishedBefore string, listOptions metav1.ListOptions) (int64, error) {
@@ -159,9 +298,14 @@ where instanceid = ?
 	}
 
 	var total int64
-	s.mtx.Lock()
-	defer s.mtx.Unlock()
-	err = sqlitex.Execute(s.conn, query, &sqlitex.ExecOptions{
+	s.mtx.RLock()
+	defer s.mtx.RUnlock()
+	conn, err := s.pool.Take(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer s.pool.Put(conn)
+	err = sqlitex.Execute(conn, query, &sqlitex.ExecOptions{
 		Args: args,
 		ResultFunc: func(stmt *sqlite.Stmt) error {
 			total = stmt.ColumnInt64(0)
@@ -179,10 +323,20 @@ func (s *SQLiteStore) Add(obj any) error {
 	if !ok {
 		return fmt.Errorf("unable to convert object to Workflow. object: %v", obj)
 	}
+	// Marshal workflow JSON before acquiring the write lock.
+	raw, err := marshalForStore(wf)
+	if err != nil {
+		return err
+	}
 	s.mtx.Lock()
 	defer s.mtx.Unlock()
-	done := sqlitex.Transaction(s.conn)
-	err := s.upsertWorkflow(wf)
+	conn, err := s.pool.Take(context.Background())
+	if err != nil {
+		return err
+	}
+	defer s.pool.Put(conn)
+	done := sqlitex.Transaction(conn)
+	err = s.upsertWorkflow(conn, wf, raw)
 	defer done(&err)
 	return err
 }
@@ -192,10 +346,19 @@ func (s *SQLiteStore) Update(obj any) error {
 	if !ok {
 		return fmt.Errorf("unable to convert object to Workflow. object: %v", obj)
 	}
+	raw, err := marshalForStore(wf)
+	if err != nil {
+		return err
+	}
 	s.mtx.Lock()
 	defer s.mtx.Unlock()
-	done := sqlitex.Transaction(s.conn)
-	err := s.upsertWorkflow(wf)
+	conn, err := s.pool.Take(context.Background())
+	if err != nil {
+		return err
+	}
+	defer s.pool.Put(conn)
+	done := sqlitex.Transaction(conn)
+	err = s.upsertWorkflow(conn, wf, raw)
 	defer done(&err)
 	return err
 }
@@ -207,28 +370,107 @@ func (s *SQLiteStore) Delete(obj any) error {
 	}
 	s.mtx.Lock()
 	defer s.mtx.Unlock()
-	return sqlitex.Execute(s.conn, deleteWorkflowQuery, &sqlitex.ExecOptions{Args: []any{string(wf.UID)}})
+	conn, err := s.pool.Take(context.Background())
+	if err != nil {
+		return err
+	}
+	defer s.pool.Put(conn)
+	return sqlitex.Execute(conn, deleteWorkflowQuery, &sqlitex.ExecOptions{Args: []any{string(wf.UID)}})
 }
 
 func (s *SQLiteStore) Replace(list []any, resourceVersion string) (err error) {
-	wfs := make([]*wfv1.Workflow, 0, len(list))
+	type encodedWf struct {
+		wf  *wfv1.Workflow
+		raw string
+	}
+	encoded := make([]encodedWf, 0, len(list))
+	// Marshal all workflows outside the write lock so readers are not stalled
+	// by JSON encoding during 20-minute reflector resyncs.
 	for _, obj := range list {
 		wf, ok := obj.(*wfv1.Workflow)
 		if !ok {
 			return fmt.Errorf("unable to convert object to Workflow. object: %v", obj)
 		}
-		wfs = append(wfs, wf)
+		if wf.GetLabels()[common.LabelKeyWorkflowArchivingStatus] == "Archived" {
+			continue
+		}
+		raw, err := json.Marshal(wf)
+		if err != nil {
+			return err
+		}
+		encoded = append(encoded, encodedWf{wf: wf, raw: string(raw)})
 	}
 	s.mtx.Lock()
 	defer s.mtx.Unlock()
-	done := sqlitex.Transaction(s.conn)
+	conn, err := s.pool.Take(context.Background())
+	if err != nil {
+		return err
+	}
+	defer s.pool.Put(conn)
+	done := sqlitex.Transaction(conn)
 	defer func() {
 		done(&err)
 		if err == nil {
 			s.synced = true
 		}
 	}()
-	return s.replaceWorkflows(wfs)
+	if err := sqlitex.Execute(conn, `delete from argo_workflows`, nil); err != nil {
+		return err
+	}
+	stmt, err := conn.Prepare(insertWorkflowQuery)
+	if err != nil {
+		return err
+	}
+	for _, item := range encoded {
+		wf := item.wf
+		if err = stmt.Reset(); err != nil {
+			return err
+		}
+		stmt.BindText(1, string(wf.UID))
+		stmt.BindText(2, s.instanceService.InstanceID())
+		stmt.BindText(3, wf.Name)
+		stmt.BindText(4, workflowTitle(wf))
+		stmt.BindText(5, wf.Namespace)
+		stmt.BindText(6, string(wf.Status.Phase))
+		stmt.BindText(7, wf.CreationTimestamp.Time.UTC().Format(time.RFC3339Nano))
+		stmt.BindText(8, wf.Status.StartedAt.Time.UTC().Format(time.RFC3339Nano))
+		stmt.BindText(9, wf.Status.FinishedAt.Time.UTC().Format(time.RFC3339Nano))
+		stmt.BindText(10, item.raw)
+		stmt.BindText(11, wf.ResourceVersion)
+		if _, err = stmt.Step(); err != nil {
+			return err
+		}
+	}
+	stmt, err = conn.Prepare(insertWorkflowLabelQuery)
+	if err != nil {
+		return err
+	}
+	for _, item := range encoded {
+		wf := item.wf
+		for key, val := range wf.GetLabels() {
+			if err = stmt.Reset(); err != nil {
+				return err
+			}
+			stmt.BindText(1, string(wf.UID))
+			stmt.BindText(2, key)
+			stmt.BindText(3, val)
+			if _, err = stmt.Step(); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func marshalForStore(wf *wfv1.Workflow) (string, error) {
+	if wf.GetLabels()[common.LabelKeyWorkflowArchivingStatus] == "Archived" {
+		return "", nil
+	}
+	b, err := json.Marshal(wf)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
 }
 
 func (s *SQLiteStore) Resync() error {
@@ -251,29 +493,37 @@ func (s *SQLiteStore) GetByKey(key string) (item any, exists bool, err error) {
 	panic("not implemented")
 }
 
-func (s *SQLiteStore) upsertWorkflow(wf *wfv1.Workflow) error {
-	// Called with the mutex
-	err := sqlitex.Execute(s.conn, deleteWorkflowQuery, &sqlitex.ExecOptions{Args: []any{string(wf.UID)}})
+func (s *SQLiteStore) upsertWorkflow(conn *sqlite.Conn, wf *wfv1.Workflow, raw string) error {
+	// Called with the write mutex
+	err := sqlitex.Execute(conn, deleteWorkflowQuery, &sqlitex.ExecOptions{Args: []any{string(wf.UID)}})
 	if err != nil {
 		return err
 	}
-	// if workflow is archived, we don't need to store it in the sqlite store, we get if from the archive store instead
+	// if workflow is archived, we don't need to store it in the sqlite store, we get it from the archive store instead
 	if wf.GetLabels()[common.LabelKeyWorkflowArchivingStatus] == "Archived" {
 		return nil
 	}
-	workflow, err := json.Marshal(wf)
-	if err != nil {
-		return err
-	}
-	err = sqlitex.Execute(s.conn, insertWorkflowQuery,
+	err = sqlitex.Execute(conn, insertWorkflowQuery,
 		&sqlitex.ExecOptions{
-			Args: []any{string(wf.UID), s.instanceService.InstanceID(), wf.Name, workflowTitle(wf), wf.Namespace, wf.Status.Phase, wf.Status.StartedAt.Time, wf.Status.FinishedAt.Time, string(workflow), wf.ResourceVersion},
+			Args: []any{
+				string(wf.UID),
+				s.instanceService.InstanceID(),
+				wf.Name,
+				workflowTitle(wf),
+				wf.Namespace,
+				wf.Status.Phase,
+				wf.CreationTimestamp.Time.UTC().Format(time.RFC3339Nano),
+				wf.Status.StartedAt.Time.UTC().Format(time.RFC3339Nano),
+				wf.Status.FinishedAt.Time.UTC().Format(time.RFC3339Nano),
+				raw,
+				wf.ResourceVersion,
+			},
 		},
 	)
 	if err != nil {
 		return err
 	}
-	stmt, err := s.conn.Prepare(insertWorkflowLabelQuery)
+	stmt, err := conn.Prepare(insertWorkflowLabelQuery)
 	if err != nil {
 		return err
 	}
@@ -294,64 +544,4 @@ func (s *SQLiteStore) upsertWorkflow(wf *wfv1.Workflow) error {
 // workflowTitle returns the workflow's title annotation, which is stored in the title column.
 func workflowTitle(wf *wfv1.Workflow) string {
 	return wf.GetAnnotations()[annotationKeyTitle]
-}
-
-func (s *SQLiteStore) replaceWorkflows(workflows []*wfv1.Workflow) error {
-	err := sqlitex.Execute(s.conn, `delete from argo_workflows`, nil)
-	if err != nil {
-		return err
-	}
-	wfs := make([]*wfv1.Workflow, 0, len(workflows))
-	for _, wf := range workflows {
-		// if workflow is archived, we don't need to store it in the sqlite store, we get if from the archive store instead
-		if wf.GetLabels()[common.LabelKeyWorkflowArchivingStatus] != "Archived" {
-			wfs = append(wfs, wf)
-		}
-	}
-	// add all workflows to argo_workflows table
-	stmt, err := s.conn.Prepare(insertWorkflowQuery)
-	if err != nil {
-		return err
-	}
-	for _, wf := range wfs {
-		if err = stmt.Reset(); err != nil {
-			return err
-		}
-		stmt.BindText(1, string(wf.UID))
-		stmt.BindText(2, s.instanceService.InstanceID())
-		stmt.BindText(3, wf.Name)
-		stmt.BindText(4, workflowTitle(wf))
-		stmt.BindText(5, wf.Namespace)
-		stmt.BindText(6, string(wf.Status.Phase))
-		stmt.BindText(7, wf.Status.StartedAt.String())
-		stmt.BindText(8, wf.Status.FinishedAt.String())
-		var workflow []byte
-		workflow, err = json.Marshal(wf)
-		if err != nil {
-			return err
-		}
-		stmt.BindText(9, string(workflow))
-		stmt.BindText(10, wf.ResourceVersion)
-		if _, err = stmt.Step(); err != nil {
-			return err
-		}
-	}
-	stmt, err = s.conn.Prepare(insertWorkflowLabelQuery)
-	if err != nil {
-		return err
-	}
-	for _, wf := range wfs {
-		for key, val := range wf.GetLabels() {
-			if err = stmt.Reset(); err != nil {
-				return err
-			}
-			stmt.BindText(1, string(wf.UID))
-			stmt.BindText(2, key)
-			stmt.BindText(3, val)
-			if _, err = stmt.Step(); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
 }

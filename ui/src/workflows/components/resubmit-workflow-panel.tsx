@@ -1,4 +1,3 @@
-import {Checkbox} from 'argo-ui/src/components/checkbox';
 import React, {useContext, useState} from 'react';
 
 import {uiUrl} from '../../shared/base';
@@ -12,6 +11,7 @@ import {showReplaceWarning} from './submit-workflow-panel';
 interface Props {
     workflow: Workflow;
     isArchived: boolean;
+    onCancel?: () => void;
 }
 
 export function ResubmitWorkflowPanel(props: Props) {
@@ -23,6 +23,9 @@ export function ResubmitWorkflowPanel(props: Props) {
     const [isSubmitting, setIsSubmitting] = useState(false);
 
     async function submit() {
+        if (isSubmitting) {
+            return;
+        }
         setIsSubmitting(true);
         const parameters: ResubmitOpts['parameters'] = overrideParameters
             ? [...workflowParameters.filter(p => getValueFromParameter(p) !== undefined).map(p => p.name + '=' + getValueFromParameter(p))]
@@ -44,54 +47,88 @@ export function ResubmitWorkflowPanel(props: Props) {
         }
     }
 
+    function handleSubmit(event: React.FormEvent) {
+        event.preventDefault();
+        submit();
+    }
+
+    function handleKeyDown(event: React.KeyboardEvent) {
+        if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+            event.preventDefault();
+            submit();
+        }
+    }
+
     return (
-        <>
-            <h4>Resubmit Workflow</h4>
-            <h5>
-                {props.workflow.metadata.namespace}/{props.workflow.metadata.name}
-            </h5>
-            {error && <ErrorNotice error={error} />}
-            <div className='white-box'>
-                <div key='override-parameters' style={{marginBottom: 25}}>
-                    <label>Override Parameters</label>
-                    <div className='columns small-9'>
-                        <Checkbox checked={overrideParameters} onChange={setOverrideParameters} />
-                    </div>
+        <form className='console-form' onSubmit={handleSubmit} onKeyDown={handleKeyDown} noValidate>
+            <header className='console-form__header'>
+                <p className='ui-eyebrow'>Run action</p>
+                <h2 className='console-form__title'>Resubmit Workflow</h2>
+                <div className='console-form__meta'>
+                    <span className='console-form__pill console-form__pill--mono'>{props.workflow.metadata.name}</span>
+                    <span className='console-form__pill console-form__pill--mono'>ns/{props.workflow.metadata.namespace}</span>
                 </div>
+            </header>
 
-                {overrideParameters && (
-                    <div key='parameters' style={{marginBottom: 25}}>
-                        <label>Parameters</label>
-                        {workflowParameters.length > 0 && <ParametersInput parameters={workflowParameters} onChange={setWorkflowParameters} />}
-                        {workflowParameters.length === 0 && (
-                            <>
-                                <br />
-                                <label>No parameters</label>
-                            </>
-                        )}
-                    </div>
-                )}
-
-                <div key='memoized' style={{marginBottom: 25}}>
-                    <label>Memoized</label>
-                    <div className='columns small-9'>
-                        <Checkbox checked={memoized} onChange={setMemoized} />
-                    </div>
+            {error && (
+                <div role='alert'>
+                    <ErrorNotice error={error} />
                 </div>
+            )}
 
-                {overrideParameters && memoized && (
-                    <div key='warning-override-with-memoized'>
-                        <i className='fa fa-exclamation-triangle' style={{color: 'var(--status-pending-mark)'}} />
-                        Overriding parameters on memoized submitted workflows may have unexpected results.
-                    </div>
-                )}
+            <fieldset className='console-form__section'>
+                <legend className='console-form__legend'>Options</legend>
+                <div className='console-form__card'>
+                    <label className='console-form__toggle-card' htmlFor='resubmit-override-parameters'>
+                        <input id='resubmit-override-parameters' type='checkbox' checked={overrideParameters} onChange={event => setOverrideParameters(event.target.checked)} />
+                        <span className='console-form__toggle-body'>
+                            <strong>Override Parameters</strong>
+                            <small>Edit input parameter values before creating the new run.</small>
+                        </span>
+                    </label>
 
-                <div key='resubmit'>
-                    <button onClick={submit} className='argo-button argo-button--base' disabled={isSubmitting}>
-                        <i className='fa fa-plus' /> {isSubmitting ? 'Loading...' : 'Resubmit'}
+                    {overrideParameters && (
+                        <div className='console-form__field'>
+                            {workflowParameters.length > 0 ? (
+                                <ParametersInput parameters={workflowParameters} onChange={setWorkflowParameters} />
+                            ) : (
+                                <span className='console-form__empty'>No parameters</span>
+                            )}
+                        </div>
+                    )}
+
+                    <label className='console-form__toggle-card' htmlFor='resubmit-memoized'>
+                        <input id='resubmit-memoized' type='checkbox' checked={memoized} onChange={event => setMemoized(event.target.checked)} />
+                        <span className='console-form__toggle-body'>
+                            <strong>Memoized</strong>
+                            <small>Reuse cached outputs from previous runs when memoization keys match.</small>
+                        </span>
+                    </label>
+
+                    {overrideParameters && memoized && (
+                        <div className='console-form__warning' role='note'>
+                            <i className='fa fa-exclamation-triangle' aria-hidden='true' />
+                            <span>Overriding parameters on memoized submitted workflows may have unexpected results.</span>
+                        </div>
+                    )}
+                </div>
+            </fieldset>
+
+            <footer className='console-form__footer'>
+                <span className='console-form__shortcut'>
+                    <kbd>⌘</kbd>+<kbd>↵</kbd> to submit
+                </span>
+                <div className='console-form__actions'>
+                    {props.onCancel && (
+                        <button type='button' className='argo-button argo-button--base-o' onClick={props.onCancel}>
+                            Cancel
+                        </button>
+                    )}
+                    <button type='submit' className='argo-button argo-button--base' disabled={isSubmitting} aria-busy={isSubmitting}>
+                        <i className='fa fa-plus' aria-hidden='true' /> {isSubmitting ? 'Resubmitting...' : 'Resubmit'}
                     </button>
                 </div>
-            </div>
-        </>
+            </footer>
+        </form>
     );
 }

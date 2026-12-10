@@ -35,6 +35,7 @@ interface Props {
     workflowArtifacts?: Artifact[];
     templateAnnotations?: Record<string, string>;
     history: History;
+    onCancel?: () => void;
 }
 
 const workflowEntrypoint = '<default>';
@@ -208,74 +209,99 @@ export function SubmitWorkflowPanel(props: Props) {
         }
     }
 
+    function handleFormSubmit(event: React.FormEvent) {
+        event.preventDefault();
+        submit();
+    }
+
+    function handleKeyDown(event: React.KeyboardEvent) {
+        if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+            event.preventDefault();
+            submit();
+        }
+    }
+
+    const surveyedParameters = workflowParameters.filter(p => !askedQuestions.some(question => question.name === p.name));
+
     return (
-        <>
-            <h4>Run job</h4>
-            <h5>
-                {props.namespace}/{props.name}
-            </h5>
+        <form className='console-form submit-workflow-panel' onSubmit={handleFormSubmit} onKeyDown={handleKeyDown} noValidate>
+            <header className='console-form__header'>
+                <p className='ui-eyebrow'>Job submission</p>
+                <h2 className='console-form__title'>Run job</h2>
+                <h3 className='console-form__subtitle'>
+                    {props.namespace}/{props.name}
+                </h3>
+                <div className='console-form__meta'>
+                    <span className='console-form__pill'>{props.kind === 'ClusterWorkflowTemplate' ? 'Cluster template' : 'Workflow template'}</span>
+                </div>
+            </header>
+
             {error && (
-                <div ref={errorRef} tabIndex={-1}>
+                <div ref={errorRef} tabIndex={-1} role='alert'>
                     <ErrorNotice error={error} />
                 </div>
             )}
-            <div className='white-box'>
-                {props.onNamespaceChange && (
-                    <div key='namespace' style={{marginBottom: 25}}>
-                        <label htmlFor='submit-workflow-namespace'>Namespace</label>
-                        <TextInput id='submit-workflow-namespace' value={props.namespace} onChange={props.onNamespaceChange} />
-                    </div>
-                )}
-                <div key='message' style={{marginBottom: 25}}>
-                    <label htmlFor='submit-workflow-message'>Message (optional)</label>
-                    <TextInput id='submit-workflow-message' placeholder='A note stored with this run' value={message} onChange={setMessage} />
-                    <small>The message is shown on the run header and in lists, like a commit message.</small>
-                </div>
-                {askedQuestions.length > 0 && (
-                    <fieldset key='survey' style={{marginBottom: 25, border: 0, padding: 0}}>
-                        <legend>Form</legend>
-                        <p>Answer the form questions; your answers are passed to the job as parameters.</p>
-                        <SurveyForm questions={askedQuestions} answers={surveyAnswers} onChange={setSurveyAnswers} />
-                    </fieldset>
-                )}
-                <fieldset key='parameters' style={{marginBottom: 25, border: 0, padding: 0}}>
-                    <legend>Parameters</legend>
-                    <p>Values shown initially come from the template or the submission link. Review them before running.</p>
-                    {(() => {
-                        // parameters covered by a form question are asked there instead
-                        const surveyedParameters = workflowParameters.filter(p => !askedQuestions.some(question => question.name === p.name));
-                        return (
-                            surveyedParameters.length > 0 &&
-                            (Object.keys(parameterSources).length > 0 ? (
-                                <DynamicParametersInput
-                                    namespace={props.namespace}
-                                    templateKind={props.kind}
-                                    templateName={props.name}
-                                    parameters={surveyedParameters}
-                                    sources={parameterSources}
-                                    onChange={setWorkflowParameters}
-                                />
-                            ) : (
-                                <ParametersInput parameters={surveyedParameters} onChange={setWorkflowParameters} />
-                            ))
-                        );
-                    })()}
-                    {parameters.length > 0 && <ParametersInput parameters={parameters} onChange={setParameters} />}
-                    {workflowParameters.length === 0 && parameters.length === 0 ? (
-                        <>
-                            <br />
-                            <span>No parameters</span>
-                        </>
-                    ) : (
-                        <></>
+
+            <fieldset className='console-form__section'>
+                <legend className='console-form__legend'>Run details</legend>
+                <div className='console-form__card'>
+                    {props.onNamespaceChange && (
+                        <div key='namespace' className='console-form__field'>
+                            <label className='console-form__label' htmlFor='submit-workflow-namespace'>
+                                Namespace
+                            </label>
+                            <TextInput id='submit-workflow-namespace' value={props.namespace} onChange={props.onNamespaceChange} />
+                        </div>
                     )}
+                    <div key='message' className='console-form__field'>
+                        <label className='console-form__label' htmlFor='submit-workflow-message'>
+                            Message (optional)
+                        </label>
+                        <TextInput id='submit-workflow-message' placeholder='A note stored with this run' value={message} onChange={setMessage} />
+                        <p className='console-form__hint'>The message is shown on the run header and in lists, like a commit message.</p>
+                    </div>
+                </div>
+            </fieldset>
+
+            {askedQuestions.length > 0 && (
+                <fieldset key='survey' className='console-form__section'>
+                    <legend className='console-form__legend'>Form</legend>
+                    <p className='console-form__lead'>Answer the form questions; your answers are passed to the job as parameters.</p>
+                    <div className='console-form__card'>
+                        <SurveyForm questions={askedQuestions} answers={surveyAnswers} onChange={setSurveyAnswers} />
+                    </div>
                 </fieldset>
-                {props.workflowArtifacts && props.workflowArtifacts.length > 0 && (
-                    <div key='artifacts' style={{marginBottom: 25}}>
-                        <label>Input Artifacts</label>
+            )}
+
+            <fieldset key='parameters' className='console-form__section'>
+                <legend className='console-form__legend'>Parameters</legend>
+                <p className='console-form__lead'>Values shown initially come from the template or the submission link. Review them before running.</p>
+                <div className='console-form__card'>
+                    {surveyedParameters.length > 0 &&
+                        (Object.keys(parameterSources).length > 0 ? (
+                            <DynamicParametersInput
+                                namespace={props.namespace}
+                                templateKind={props.kind}
+                                templateName={props.name}
+                                parameters={surveyedParameters}
+                                sources={parameterSources}
+                                onChange={setWorkflowParameters}
+                            />
+                        ) : (
+                            <ParametersInput parameters={surveyedParameters} onChange={setWorkflowParameters} />
+                        ))}
+                    {parameters.length > 0 && <ParametersInput parameters={parameters} onChange={setParameters} />}
+                    {workflowParameters.length === 0 && parameters.length === 0 && <span className='console-form__empty'>No parameters</span>}
+                </div>
+            </fieldset>
+
+            {props.workflowArtifacts && props.workflowArtifacts.length > 0 && (
+                <fieldset key='artifacts' className='console-form__section'>
+                    <legend className='console-form__legend'>Input artifacts</legend>
+                    <div className='console-form__card'>
                         {props.workflowArtifacts.map(artifact => (
-                            <div key={artifact.name} style={{marginTop: 10}}>
-                                <label style={{fontWeight: 'normal', fontSize: '0.9em'}}>{artifact.name}</label>
+                            <div key={artifact.name} className='console-form__field'>
+                                <label className='console-form__label'>{artifact.name}</label>
                                 <ArtifactsInput
                                     namespace={props.namespace}
                                     workflowTemplateName={props.name}
@@ -284,60 +310,87 @@ export function SubmitWorkflowPanel(props: Props) {
                                     onUploadComplete={response => handleArtifactUpload(artifact.name, response)}
                                     onError={err => handleArtifactUploadError(artifact.name, err)}
                                 />
-                                {uploadedArtifacts[artifact.name] && <small style={{color: 'green'}}>✓ Uploaded: {uploadedArtifacts[artifact.name].key}</small>}
+                                {uploadedArtifacts[artifact.name] && (
+                                    <span className='console-form__uploaded'>
+                                        <i className='fa fa-check-circle' aria-hidden='true' /> Uploaded: {uploadedArtifacts[artifact.name].key}
+                                    </span>
+                                )}
                             </div>
                         ))}
                     </div>
-                )}
-                <div key='labels' style={{marginBottom: 25}}>
-                    <label htmlFor='submit-workflow-labels'>Labels</label>
-                    <TagsInput id='submit-workflow-labels' tags={labels} onChange={setLabels} />
-                </div>
-                <div key='advanced' className='submit-workflow-panel__advanced'>
-                    <input
-                        id='submit-workflow-advanced-configuration'
-                        type='checkbox'
-                        checked={showAdvancedConfiguration}
-                        onChange={event => setShowAdvancedConfiguration(event.target.checked)}
-                    />
-                    <label htmlFor='submit-workflow-advanced-configuration'>Advanced configuration</label>
-                </div>
-                {showAdvancedConfiguration && (
-                    <div key='entrypoint' title='Entrypoint' style={{marginBottom: 25}}>
-                        <label htmlFor='submit-workflow-entrypoint'>Entrypoint</label>
-                        <Select
-                            id='submit-workflow-entrypoint'
-                            value={entrypoint}
-                            options={templateOptions}
-                            onChange={selected => {
-                                const selectedTemp = templates.find(t => t.name === selected.value);
-                                setEntrypoint(selected.value);
-                                setParameters(selectedTemp?.inputs?.parameters || []);
-                            }}
-                        />
+                </fieldset>
+            )}
+
+            <fieldset key='labels' className='console-form__section'>
+                <legend className='console-form__legend'>Labels &amp; advanced</legend>
+                <div className='console-form__card'>
+                    <div className='console-form__field'>
+                        <label className='console-form__label' htmlFor='submit-workflow-labels'>
+                            Labels
+                        </label>
+                        <TagsInput id='submit-workflow-labels' tags={labels} onChange={setLabels} />
                     </div>
-                )}
-                <div key='review' className='submit-workflow-panel__review' role='group' aria-label='Submission summary'>
-                    <h4>Review</h4>
-                    <p>Template: {props.name}</p>
-                    <p>Template type: {props.kind === 'ClusterWorkflowTemplate' ? 'Cluster workflow template' : 'Workflow template'}</p>
-                    <p>Target namespace: {props.namespace}</p>
-                    {workflowParameters.length > 0 && <p>Parameters: {workflowParameters.map(parameter => parameter.name).join(', ')}. Review values above before running.</p>}
-                    <p>Labels: {labels.join(', ')}</p>
+                    <div className='console-form__toggle-card'>
+                        <input
+                            id='submit-workflow-advanced-configuration'
+                            type='checkbox'
+                            checked={showAdvancedConfiguration}
+                            aria-describedby='submit-workflow-advanced-hint'
+                            onChange={event => setShowAdvancedConfiguration(event.target.checked)}
+                        />
+                        <span className='console-form__toggle-body'>
+                            <label htmlFor='submit-workflow-advanced-configuration'>Advanced configuration</label>
+                            <small id='submit-workflow-advanced-hint'>Override the template entrypoint and supply template-specific parameters.</small>
+                        </span>
+                    </div>
+                    {showAdvancedConfiguration && (
+                        <div key='entrypoint' title='Entrypoint' className='console-form__field'>
+                            <label className='console-form__label' htmlFor='submit-workflow-entrypoint'>
+                                Entrypoint
+                            </label>
+                            <Select
+                                id='submit-workflow-entrypoint'
+                                value={entrypoint}
+                                options={templateOptions}
+                                onChange={selected => {
+                                    const selectedTemp = templates.find(t => t.name === selected.value);
+                                    setEntrypoint(selected.value);
+                                    setParameters(selectedTemp?.inputs?.parameters || []);
+                                }}
+                            />
+                        </div>
+                    )}
                 </div>
-                <span role='status' className='modern-visually-hidden'>
-                    {isSubmitting ? 'Submitting workflow' : uploadingArtifacts.size > 0 ? 'Uploading artifacts' : ''}
+            </fieldset>
+
+            <div key='review' className='console-form__review submit-workflow-panel__review' role='group' aria-label='Submission summary'>
+                <h4>Review</h4>
+                <p>Template: {props.name}</p>
+                <p>Template type: {props.kind === 'ClusterWorkflowTemplate' ? 'Cluster workflow template' : 'Workflow template'}</p>
+                <p>Target namespace: {props.namespace}</p>
+                {workflowParameters.length > 0 && <p>Parameters: {workflowParameters.map(parameter => parameter.name).join(', ')}. Review values above before running.</p>}
+                <p>Labels: {labels.join(', ')}</p>
+            </div>
+
+            <span role='status' className='modern-visually-hidden'>
+                {isSubmitting ? 'Submitting workflow' : uploadingArtifacts.size > 0 ? 'Uploading artifacts' : ''}
+            </span>
+
+            <footer key='submit' className='console-form__footer'>
+                <span className='console-form__shortcut'>
+                    <kbd>⌘</kbd>+<kbd>↵</kbd> to submit
                 </span>
-                <div key='submit'>
-                    <button
-                        onClick={submit}
-                        className='argo-button argo-button--base'
-                        disabled={isSubmitting || uploadingArtifacts.size > 0 || !surveyValid}
-                        aria-busy={isSubmitting}>
-                        <i className='fa fa-plus' aria-hidden='true' /> {isSubmitting ? 'Starting...' : uploadingArtifacts.size > 0 ? 'Uploading...' : 'Run job'}
+                <div className='console-form__actions'>
+                    {props.onCancel && (
+                        <button type='button' className='argo-button argo-button--base-o' onClick={props.onCancel}>
+                            Cancel
+                        </button>
+                    )}
+                    <button type='submit' className='argo-button argo-button--base' disabled={isSubmitting || uploadingArtifacts.size > 0 || !surveyValid} aria-busy={isSubmitting}>
+                        <i className='fa fa-play' aria-hidden='true' /> {isSubmitting ? 'Starting...' : uploadingArtifacts.size > 0 ? 'Uploading...' : 'Run job'}
                     </button>
                 </div>
-            </div>
-        </>
+            </footer>
+        </form>
     );
 }

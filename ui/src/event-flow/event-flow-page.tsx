@@ -1,5 +1,4 @@
 import {Page} from 'argo-ui/src/components/page/page';
-import {SlidingPanel} from 'argo-ui/src/components/sliding-panel/sliding-panel';
 import {useContext, useEffect, useRef, useState} from 'react';
 import * as React from 'react';
 import {RouteComponentProps} from 'react-router-dom';
@@ -7,6 +6,7 @@ import {Observable} from 'rxjs';
 import {filter, map} from 'rxjs/operators';
 
 import {uiUrl} from '../shared/base';
+import {AccessibleSlidingPanel} from '../shared/components/accessible-sliding-panel';
 import {Tabs} from '../shared/components/accessible-tabs';
 import {Button} from '../shared/components/button';
 import {ErrorNotice} from '../shared/components/error-notice';
@@ -269,7 +269,8 @@ export function EventFlowPage({history, location, match}: RouteComponentProps<an
                         }
                     ]
                 }
-            }}>
+            }}
+        >
             <PageHero title='Event Flow' subtitle='Trace events from event sources through sensors to the workflows they trigger.' pills={heroPills} />
             <div className='events-page'>
                 <div className='filter-bar events-page__filters'>
@@ -336,18 +337,28 @@ export function EventFlowPage({history, location, match}: RouteComponentProps<an
                         )}
                     </>
                 )}
-                <SlidingPanel isShown={!!selectedNode} onClose={() => setSelectedNode(null)}>
-                    {!!selectedNode && (
-                        <div>
-                            <h4>
-                                {selected.kind}/{selected.name}
-                            </h4>
-                            <h5>{selected.key}</h5>
+                <AccessibleSlidingPanel
+                    isShown={!!selectedNode}
+                    variant='drawer'
+                    size='lg'
+                    eyebrow={selected?.kind || 'Event node'}
+                    title={selected?.name || 'Details'}
+                    subtitle={selected ? [selected.namespace && `ns/${selected.namespace}`, selected.key].filter(Boolean).join(' · ') : undefined}
+                    headerActions={
+                        selected && (
                             <Button
                                 outline={true}
-                                onClick={() => navigation.goto(uiUrl(`${selected.kind === 'EventSource' ? 'event-sources' : 'sensors'}/${selected.namespace}/${selected.name}`))}>
+                                onClick={() => navigation.goto(uiUrl(`${selected.kind === 'EventSource' ? 'event-sources' : 'sensors'}/${selected.namespace}/${selected.name}`))}
+                            >
                                 Open/edit
                             </Button>
+                        )
+                    }
+                    closeLabel='Close event node inspector'
+                    onClose={() => setSelectedNode(null)}
+                >
+                    {!!selectedNode && (
+                        <div>
                             <Tabs
                                 navTransparent={true}
                                 selectedTabKey={tab}
@@ -396,7 +407,7 @@ export function EventFlowPage({history, location, match}: RouteComponentProps<an
                             />
                         </div>
                     )}
-                </SlidingPanel>
+                </AccessibleSlidingPanel>
             </div>
         </Page>
     );

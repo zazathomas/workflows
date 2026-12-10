@@ -14,11 +14,13 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode"
 
 	"golang.org/x/sync/errgroup"
+	"golang.org/x/sync/singleflight"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -26,7 +28,6 @@ import (
 	"github.com/argoproj/argo-workflows/v4/pkg/runner/api"
 	"github.com/argoproj/argo-workflows/v4/runner/broker"
 	"github.com/argoproj/argo-workflows/v4/server/auth"
-	authutil "github.com/argoproj/argo-workflows/v4/util/auth"
 	"github.com/argoproj/argo-workflows/v4/workflow/hydrator"
 )
 
@@ -49,9 +50,15 @@ const (
 	maxMissingJobRetries = 30
 	// defaultFleetTimeout bounds one broker fleet request, so a slow broker delays the
 	// Runner Fleet page by at most this long; fleetConcurrency brokers are asked at once.
-	defaultFleetTimeout = 4 * time.Second
-	defaultFleetFetches = 16
+	defaultFleetTimeout  = 4 * time.Second
+	defaultFleetFetches  = 16
+	fleetSnapCacheTTL    = 2 * time.Second
 )
+
+type cachedPoolSnapshot struct {
+	snap    PoolSnapshot
+	expires time.Time
+}
 
 // PoolSnapshot extends broker.FleetSnapshot with an optional connectivity error so one
 // unreachable broker does not block healthy pools from rendering.
@@ -88,6 +95,11 @@ type Handler struct {
 	// limits how many brokers are asked at once.
 	fleetTimeout     time.Duration
 	fleetConcurrency int
+	fleetGroup       singleflight.Group
+	fleetCacheMu     sync.RWMutex
+	fleetCache       map[string]cachedPoolSnapshot
+	// logHub shares one upstream broker poller across concurrent viewers of the same job.
+	logHub *remoteLogHub
 }
 
 // Option tunes a Handler. The defaults suit production; the options exist so tests can
@@ -158,7 +170,7 @@ func NewHandler(brokers []BrokerEndpoint, managedNamespace string, hydrator hydr
 		},
 		canManageCredentials: func(ctx context.Context, namespace string) (bool, error) {
 			// auth.CanI checks the argoproj.io group; secrets are a core resource.
-			return authutil.CanI(ctx, auth.GetKubeClient(ctx), []string{"update"}, "", namespace, "secrets")
+			return auth.CanIWithGroup(ctx, "update", "", "secrets", namespace, "")
 		},
 		hydrator:         hydrator,
 		pollInterval:     defaultPollInterval,
@@ -166,6 +178,8 @@ func NewHandler(brokers []BrokerEndpoint, managedNamespace string, hydrator hydr
 		fleetTimeout:     defaultFleetTimeout,
 		fleetConcurrency: defaultFleetFetches,
 		logStreams:       make(chan struct{}, DefaultMaxLogStreams),
+		fleetCache:       make(map[string]cachedPoolSnapshot),
+		logHub:           newRemoteLogHub(),
 	}
 	for _, opt := range opts {
 		opt(h)
@@ -261,9 +275,15 @@ func (h *Handler) handleFleet(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, FleetResponse{Configured: true, Pools: pools})
 }
 
-// fleetSnapshot fetches one pool's snapshot with a bounded wait. A broker that is down,
-// unhealthy, or slow is reported as an offline pool carrying the reason, so that it
-// neither blocks the other pools nor hides which broker is affected.
+func (h *Handler) invalidateFleetCache(key string) {
+	h.fleetCacheMu.Lock()
+	delete(h.fleetCache, key)
+	h.fleetCacheMu.Unlock()
+}
+
+// fleetSnapshot fetches one pool's snapshot with a bounded wait. Concurrent
+// callers share one broker fetch via singleflight, and healthy snapshots are
+// cached briefly so dozens of open Runner Fleet tabs do not stampede brokers.
 func (h *Handler) fleetSnapshot(ctx context.Context, ep BrokerEndpoint) PoolSnapshot {
 	offline := func(reason string) PoolSnapshot {
 		return PoolSnapshot{
@@ -278,19 +298,42 @@ func (h *Handler) fleetSnapshot(ctx context.Context, ep BrokerEndpoint) PoolSnap
 			Error: reason,
 		}
 	}
-	callCtx, cancel := context.WithTimeout(ctx, h.fleetTimeout)
-	defer cancel()
-	snap, err := fetchFleet(callCtx, ep)
-	if err != nil {
-		if errors.Is(callCtx.Err(), context.DeadlineExceeded) {
-			return offline("runner broker did not respond in time")
-		}
-		return offline(err.Error())
+	key := ep.Namespace + "/" + ep.Pool
+	now := time.Now()
+	h.fleetCacheMu.RLock()
+	if cached, ok := h.fleetCache[key]; ok && now.Before(cached.expires) {
+		h.fleetCacheMu.RUnlock()
+		return cached.snap
 	}
-	// Older brokers include revoked identities in both workers and enrolledWorkers.
-	snap.Workers = slices.DeleteFunc(snap.Workers, func(w broker.WorkerStatus) bool { return w.State == "revoked" })
-	snap.Health.EnrolledWorkers = len(snap.Workers)
-	return PoolSnapshot{FleetSnapshot: snap}
+	h.fleetCacheMu.RUnlock()
+
+	v, _, _ := h.fleetGroup.Do(key, func() (any, error) {
+		h.fleetCacheMu.RLock()
+		if cached, ok := h.fleetCache[key]; ok && time.Now().Before(cached.expires) {
+			h.fleetCacheMu.RUnlock()
+			return cached.snap, nil
+		}
+		h.fleetCacheMu.RUnlock()
+
+		callCtx, cancel := context.WithTimeout(ctx, h.fleetTimeout)
+		defer cancel()
+		snap, err := fetchFleet(callCtx, ep)
+		if err != nil {
+			if errors.Is(callCtx.Err(), context.DeadlineExceeded) {
+				return offline("runner broker did not respond in time"), nil
+			}
+			return offline(err.Error()), nil
+		}
+		// Older brokers include revoked identities in both workers and enrolledWorkers.
+		snap.Workers = slices.DeleteFunc(snap.Workers, func(w broker.WorkerStatus) bool { return w.State == "revoked" })
+		snap.Health.EnrolledWorkers = len(snap.Workers)
+		ps := PoolSnapshot{FleetSnapshot: snap}
+		h.fleetCacheMu.Lock()
+		h.fleetCache[key] = cachedPoolSnapshot{snap: ps, expires: time.Now().Add(fleetSnapCacheTTL)}
+		h.fleetCacheMu.Unlock()
+		return ps, nil
+	})
+	return v.(PoolSnapshot)
 }
 
 func (h *Handler) handleWorkerAction(w http.ResponseWriter, r *http.Request, rest string) {
@@ -357,6 +400,7 @@ func (h *Handler) handleWorkerAction(w http.ResponseWriter, r *http.Request, res
 		writeBrokerError(w, res.StatusCode, raw)
 		return
 	}
+	h.invalidateFleetCache(namespace + "/" + pool)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(raw)
@@ -665,19 +709,18 @@ func (h *Handler) handleLogs(w http.ResponseWriter, r *http.Request) {
 		displayName = node.Name
 	}
 
-	var offset int64
 	// pending holds the bytes of the line being assembled. Lines are cut on the newline
 	// byte, which can never occur inside a multi-byte UTF-8 sequence, so a character split
 	// across two polls is written whole once its remaining bytes arrive.
-	var pending []byte
-	missingCount := 0
-	// delay is how long the loop sleeps before the next poll: the base interval while
-	// output arrives, doubling up to maxPollInterval while the broker has nothing new.
-	delay := h.pollInterval
+	var (
+		pending []byte
+		gen     uint64
+		pos     int
+	)
 
-	emitLine := func(line []byte) {
+	emitLine := func(line []byte) bool {
 		if grepRe != nil && !grepRe.Match(line) {
-			return
+			return false
 		}
 		payload, err := json.Marshal(map[string]any{
 			"result": map[string]string{
@@ -686,40 +729,23 @@ func (h *Handler) handleLogs(w http.ResponseWriter, r *http.Request) {
 			},
 		})
 		if err != nil {
-			return
+			return false
 		}
 		_, _ = fmt.Fprintf(w, "data: %s\n\n", payload)
-		flusher.Flush()
+		return true
 	}
 
-	for {
-		chunk, status, err := fetchLogChunk(r.Context(), ep, string(wf.UID), node.Name, retry, offset)
-		if err != nil {
-			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-				return
-			}
-			if status == http.StatusNotFound && !node.Completed() && missingCount < maxMissingJobRetries {
-				missingCount++
-				if !sleepContext(r.Context(), h.pollInterval) {
-					return
-				}
-				continue
-			}
-			_, _ = fmt.Fprint(w, "event: done\ndata: {}\n\n")
-			flusher.Flush()
-			return
-		}
-		missingCount = 0
+	stream, unsubscribe := h.logHub.subscribe(ep, string(wf.UID), node.Name, retry, node.Completed(), h.pollInterval, h.maxPollInterval)
+	defer unsubscribe()
 
-		if chunk.NextOffset < offset {
-			// Attempt restarted and cleared logs; reset buffer and rewind.
+	for {
+		data, nextGen, nextPos, rewound, done, waitCh := stream.snapshot(gen, pos)
+		gen, pos = nextGen, nextPos
+		if rewound {
 			pending = nil
 		}
-		offset = chunk.NextOffset
-
-		data := chunkBytes(chunk)
+		wrote := false
 		if len(data) > 0 {
-			delay = h.pollInterval
 			pending = append(pending, data...)
 			for {
 				idx := bytes.IndexByte(pending, '\n')
@@ -728,11 +754,12 @@ func (h *Handler) handleLogs(w http.ResponseWriter, r *http.Request) {
 				}
 				line := bytes.TrimSuffix(pending[:idx], []byte("\r"))
 				pending = pending[idx+1:]
-				emitLine(line)
+				if emitLine(line) {
+					wrote = true
+				}
 			}
 		}
-
-		if chunk.Finished {
+		if done {
 			if len(pending) > 0 {
 				emitLine(bytes.TrimSuffix(pending, []byte("\r")))
 			}
@@ -740,13 +767,14 @@ func (h *Handler) handleLogs(w http.ResponseWriter, r *http.Request) {
 			flusher.Flush()
 			return
 		}
-
-		if !sleepContext(r.Context(), delay) {
-			return
+		if wrote {
+			// Flush once per batch of lines rather than per line.
+			flusher.Flush()
 		}
-		if len(data) == 0 {
-			// Nothing new: wait longer next time, up to maxPollInterval.
-			delay = min(delay*2, h.maxPollInterval)
+		select {
+		case <-r.Context().Done():
+			return
+		case <-waitCh:
 		}
 	}
 }
@@ -847,6 +875,7 @@ func fetchLogChunk(ctx context.Context, ep BrokerEndpoint, workflowUID, node str
 	q.Set("node", node)
 	q.Set("retry", strconv.Itoa(retry))
 	q.Set("offset", strconv.FormatInt(offset, 10))
+	q.Set("format", "raw")
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ep.BaseURL+broker.AdminPathPrefix+"logs?"+q.Encode(), nil)
 	if err != nil {
 		return broker.LogChunkResponse{}, 0, err
@@ -859,6 +888,26 @@ func fetchLogChunk(ctx context.Context, ep BrokerEndpoint, workflowUID, node str
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != http.StatusOK {
 		return broker.LogChunkResponse{}, res.StatusCode, fmt.Errorf("broker returned status %d", res.StatusCode)
+	}
+	if strings.HasPrefix(res.Header.Get("Content-Type"), "application/octet-stream") {
+		raw, err := io.ReadAll(io.LimitReader(res.Body, maxBrokerResponse))
+		if err != nil {
+			return broker.LogChunkResponse{}, res.StatusCode, err
+		}
+		off, _ := strconv.ParseInt(res.Header.Get("X-Log-Offset"), 10, 64)
+		nextOff, err := strconv.ParseInt(res.Header.Get("X-Log-Next-Offset"), 10, 64)
+		if err != nil {
+			nextOff = offset + int64(len(raw))
+		}
+		finished, _ := strconv.ParseBool(res.Header.Get("X-Log-Finished"))
+		return broker.LogChunkResponse{
+			Raw:        raw,
+			Offset:     off,
+			NextOffset: nextOff,
+			Finished:   finished,
+			Phase:      res.Header.Get("X-Log-Phase"),
+			WorkerID:   res.Header.Get("X-Log-Worker-ID"),
+		}, http.StatusOK, nil
 	}
 	var chunk broker.LogChunkResponse
 	if err := json.NewDecoder(io.LimitReader(res.Body, maxBrokerResponse)).Decode(&chunk); err != nil {

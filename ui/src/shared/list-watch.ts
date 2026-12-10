@@ -16,15 +16,27 @@ export const sortByYouth: Sorter = (a: Resource, b: Resource) => b.metadata.crea
 /**
  * ListWatch allows you to start watching for changes, automatically reconnecting on error.
  */
+export interface ListWatchOptions {
+    /** Batch rapid watch events into a single sort + onChange emission (ms). 0 flushes synchronously. */
+    batchMs?: number;
+    /** Optional upper bound on tracked items so unbounded ADDED events cannot exhaust browser memory. */
+    maxItems?: number;
+}
+
 export class ListWatch<T extends Resource> {
     private readonly list: () => Promise<{metadata: kubernetes.ListMeta; items: T[]}>;
     private readonly onLoad: (metadata: kubernetes.ListMeta) => void;
     private readonly onChange: (items: T[], item?: T, type?: Type) => void;
     private readonly onError: (error: Error) => void;
     private readonly sorter: (a: T, b: T) => number;
+    private readonly batchMs: number;
+    private readonly maxItems?: number;
     private items: T[];
     private retryWatch: RetryWatch<T>;
     private timeout: any;
+    private flushTimeout: any;
+    private lastEvent?: {item: T; type: Type};
+    private dirty = false;
     private reconnectAfterMs = 3000;
     private generation = 0;
 
@@ -35,13 +47,16 @@ export class ListWatch<T extends Resource> {
         onOpen: () => void, //  called, when watches is re-established after error,  so should clear any errors
         onChange: (items: T[], item?: T, type?: Type) => void, // called whenever items change, any users that changes state should use [...items]
         onError: (error: Error) => void, // called on any error
-        sorter: Sorter = sortByYouth // show the youngest first by default
+        sorter: Sorter = sortByYouth, // show the youngest first by default
+        options?: ListWatchOptions
     ) {
         this.onLoad = onLoad;
         this.list = list;
         this.onChange = onChange;
         this.onError = onError;
         this.sorter = sorter;
+        this.batchMs = options?.batchMs ?? 0;
+        this.maxItems = options?.maxItems;
         this.retryWatch = new RetryWatch<T>(
             watch,
             onOpen,
@@ -49,11 +64,34 @@ export class ListWatch<T extends Resource> {
                 if (e.type === 'ERROR') {
                     return;
                 }
-                this.items = mergeItem(e.object, e.type, this.items).sort(sorter);
-                onChange(this.items, e.object, e.type);
+                this.items = mergeItem(e.object, e.type, this.items);
+                this.lastEvent = {item: e.object, type: e.type};
+                this.dirty = true;
+                if (this.batchMs <= 0) {
+                    this.flush();
+                } else if (!this.flushTimeout) {
+                    this.flushTimeout = setTimeout(() => {
+                        this.flushTimeout = undefined;
+                        this.flush();
+                    }, this.batchMs);
+                }
             },
             onError
         );
+    }
+
+    private flush() {
+        if (!this.dirty) {
+            return;
+        }
+        this.dirty = false;
+        this.items.sort(this.sorter);
+        if (this.maxItems && this.maxItems > 0 && this.items.length > this.maxItems) {
+            this.items.length = this.maxItems;
+        }
+        const ev = this.lastEvent;
+        this.lastEvent = undefined;
+        this.onChange(this.items, ev?.item, ev?.type);
     }
 
     // Start watching
@@ -83,6 +121,9 @@ export class ListWatch<T extends Resource> {
     public stop() {
         this.generation++;
         clearTimeout(this.timeout);
+        clearTimeout(this.flushTimeout);
+        this.flushTimeout = undefined;
+        this.dirty = false;
         this.retryWatch.stop();
     }
 

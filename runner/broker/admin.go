@@ -214,12 +214,14 @@ func (s *Server) serveAdmin(w http.ResponseWriter, r *http.Request) {
 	case rest == "tokens" || strings.HasPrefix(rest, "tokens/"):
 		s.serveAdminTokens(w, r, rest)
 	case rest == "fleet":
-		snap, err := s.Fleet(r.Context())
+		raw, err := s.fleetJSONBytes(r.Context())
 		if err != nil {
 			writeError(w, err)
 			return
 		}
-		reply(w, http.StatusOK, snap)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(raw)
 	case rest == "logs":
 		s.serveAdminLogs(w, r)
 	case rest == "credentials" || strings.HasPrefix(rest, "credentials/"):
@@ -402,34 +404,86 @@ func (s *Server) serveAdminLogs(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	if q.Get("format") == "raw" {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("X-Log-Offset", strconv.FormatInt(chunk.Offset, 10))
+		w.Header().Set("X-Log-Next-Offset", strconv.FormatInt(chunk.NextOffset, 10))
+		w.Header().Set("X-Log-Finished", strconv.FormatBool(chunk.Finished))
+		if chunk.Phase != "" {
+			w.Header().Set("X-Log-Phase", chunk.Phase)
+		}
+		if chunk.WorkerID != "" {
+			w.Header().Set("X-Log-Worker-ID", chunk.WorkerID)
+		}
+		w.Header().Set("Content-Length", strconv.Itoa(len(chunk.Raw)))
+		w.WriteHeader(http.StatusOK)
+		if len(chunk.Raw) > 0 {
+			_, _ = w.Write(chunk.Raw)
+		}
+		return
+	}
 	reply(w, http.StatusOK, chunk)
 }
 
-// Fleet returns the current workers, active/queued jobs, and pool health for
-// this broker's scope. Snapshots are shared for fleetCacheTTL because every
-// open Runner Fleet page polls this endpoint.
-func (s *Server) Fleet(ctx context.Context) (FleetSnapshot, error) {
-	if snap, ok := s.cachedFleet(); ok {
-		return snap, nil
-	}
-	snap, err := s.computeFleet(ctx)
-	if err != nil {
-		return snap, err
-	}
-	s.fleetMu.Lock()
-	s.fleetSnap = &snap
-	s.fleetExpiry = time.Now().Add(fleetCacheTTL)
-	s.fleetMu.Unlock()
-	return snap, nil
+type cachedFleetValue struct {
+	snap FleetSnapshot
+	raw  []byte
 }
 
-func (s *Server) cachedFleet() (FleetSnapshot, bool) {
+// Fleet returns the current workers, active/queued jobs, and pool health for
+// this broker's scope. Snapshots are shared for fleetCacheTTL and deduplicated
+// via singleflight so concurrent polls never stampede PostgreSQL.
+func (s *Server) Fleet(ctx context.Context) (FleetSnapshot, error) {
+	v, err := s.loadFleet(ctx)
+	return v.snap, err
+}
+
+func (s *Server) fleetJSONBytes(ctx context.Context) ([]byte, error) {
+	v, err := s.loadFleet(ctx)
+	return v.raw, err
+}
+
+func (s *Server) loadFleet(ctx context.Context) (cachedFleetValue, error) {
+	if v, ok := s.cachedFleet(); ok {
+		return v, nil
+	}
+	// Detach from any single caller's short cancel so one cancelled HTTP request
+	// does not abort the shared singleflight compute for other waiters.
+	res, err, _ := s.fleetGroup.Do("fleet", func() (any, error) {
+		if v, ok := s.cachedFleet(); ok {
+			return v, nil
+		}
+		computeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		snap, err := s.computeFleet(computeCtx)
+		if err != nil {
+			return cachedFleetValue{}, err
+		}
+		raw, err := json.Marshal(snap)
+		if err != nil {
+			return cachedFleetValue{}, err
+		}
+		v := cachedFleetValue{snap: snap, raw: raw}
+		s.fleetMu.Lock()
+		s.fleetSnap = &snap
+		s.fleetJSON = raw
+		s.fleetExpiry = time.Now().Add(fleetCacheTTL)
+		s.fleetMu.Unlock()
+		return v, nil
+	})
+	if err != nil {
+		return cachedFleetValue{}, err
+	}
+	return res.(cachedFleetValue), nil
+}
+
+func (s *Server) cachedFleet() (cachedFleetValue, bool) {
 	s.fleetMu.Lock()
 	defer s.fleetMu.Unlock()
 	if s.fleetSnap == nil || !time.Now().Before(s.fleetExpiry) {
-		return FleetSnapshot{}, false
+		return cachedFleetValue{}, false
 	}
-	return *s.fleetSnap, true
+	return cachedFleetValue{snap: *s.fleetSnap, raw: s.fleetJSON}, true
 }
 
 // invalidateFleet drops the cached snapshot after a change the next Runner
@@ -437,6 +491,7 @@ func (s *Server) cachedFleet() (FleetSnapshot, bool) {
 func (s *Server) invalidateFleet() {
 	s.fleetMu.Lock()
 	s.fleetSnap = nil
+	s.fleetJSON = nil
 	s.fleetMu.Unlock()
 }
 
@@ -652,6 +707,7 @@ func (s *Server) revokeWorker(ctx context.Context, id string) (WorkerStatus, err
 		ws.LastHeartbeat, ws.LastSeen = &t, &t
 	}
 	ws.State = computeWorkerState(ws, time.Now().UTC())
+	s.invalidateWorkerKey(id)
 	s.invalidateFleet()
 	return ws, nil
 }
@@ -663,21 +719,22 @@ func (s *Server) revokeWorker(ctx context.Context, id string) (WorkerStatus, err
 func (s *Server) JobLogs(ctx context.Context, workflowUID, node string, retry int, offset int64) (LogChunkResponse, error) {
 	id := api.HashToken(fmt.Sprintf("%s\x00%s\x00%s\x00%d", s.scope, workflowUID, node, retry))
 	var (
-		attempt int
-		result  []byte
-		worker  string
+		attempt  int
+		result   []byte
+		worker   string
+		logBytes int64
 	)
 	// The job row is read first: a finished job's chunks all committed before
 	// its result, so the tail of a finished log is never held back.
-	err := s.db.QueryRowContext(ctx, `SELECT attempt, result, worker FROM runner_broker_jobs WHERE id=$1 AND scope=$2`, id, s.scope).
-		Scan(&attempt, &result, &worker)
+	err := s.db.QueryRowContext(ctx, `SELECT attempt, result, worker, log_bytes FROM runner_broker_jobs WHERE id=$1 AND scope=$2`, id, s.scope).
+		Scan(&attempt, &result, &worker, &logBytes)
 	if errors.Is(err, sql.ErrNoRows) {
 		return LogChunkResponse{}, errNotFound
 	}
 	if err != nil {
 		return LogChunkResponse{}, err
 	}
-	data, total, err := s.logRange(ctx, id, attempt, offset, maxLogReadBytes)
+	data, total, err := s.logRange(ctx, id, attempt, logBytes, offset, maxLogReadBytes)
 	if err != nil {
 		return LogChunkResponse{}, err
 	}

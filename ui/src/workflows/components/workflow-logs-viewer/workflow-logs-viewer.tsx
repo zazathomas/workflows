@@ -1,8 +1,8 @@
 import {Autocomplete} from 'argo-ui/src/components/autocomplete/autocomplete';
 import * as React from 'react';
-import {useContext, useEffect, useRef, useState} from 'react';
+import {useContext, useEffect, useMemo, useRef, useState} from 'react';
 import {Observable} from 'rxjs';
-import {filter, map, publishReplay, refCount, tap} from 'rxjs/operators';
+import {filter, map, shareReplay, tap} from 'rxjs/operators';
 
 import {copyText} from '../../../shared/clipboard';
 import {Button} from '../../../shared/components/button';
@@ -30,7 +30,74 @@ const timezones = Intl.supportedValuesOf('timeZone');
 // the plain (unstyled) lines kept for copy/download; the terminal keeps its
 // own scrollback, this only bounds the extra copy
 const MAX_PLAIN_LOG_LINES = 100000;
+// cap the RxJS replay buffer so long-running log streams do not retain an
+// unbounded duplicate of every emitted line in memory
+const LOG_REPLAY_BUFFER_LINES = 10000;
 const COPY_FEEDBACK_MS = 1500;
+const TIME_FIELD_REGEX = /time="(.*?)"/;
+
+/** Fixed-capacity O(1) ring buffer so capped log retention never shifts 100k elements per line. */
+class LogRingBuffer {
+    private buf: string[] = [];
+    private head = 0;
+    private count = 0;
+
+    constructor(private readonly capacity: number) {}
+
+    push(line: string) {
+        if (this.count < this.capacity) {
+            this.buf.push(line);
+            this.count++;
+        } else {
+            this.buf[this.head] = line;
+            this.head = (this.head + 1) % this.capacity;
+        }
+    }
+
+    clear() {
+        this.buf = [];
+        this.head = 0;
+        this.count = 0;
+    }
+
+    join(): string {
+        if (this.count === 0) return '';
+        if (this.head === 0) return this.buf.join('');
+        return this.buf.slice(this.head).join('') + this.buf.slice(0, this.head).join('');
+    }
+}
+
+interface CachedTimeFormatter {
+    dateTime: Intl.DateTimeFormat;
+    shortTz: string;
+}
+
+const timeFormatCache = new Map<string, CachedTimeFormatter | null>();
+
+function getTimeFormatter(timeZone: string): CachedTimeFormatter | null {
+    if (timeFormatCache.has(timeZone)) {
+        return timeFormatCache.get(timeZone);
+    }
+    try {
+        const dateTime = new Intl.DateTimeFormat('en-CA', {
+            timeZone,
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+            hour12: false
+        });
+        const shortTz = new Date().toLocaleTimeString('en-US', {timeZone, timeZoneName: 'short'}).split(' ')[2] || timeZone;
+        const entry = {dateTime, shortTz};
+        timeFormatCache.set(timeZone, entry);
+        return entry;
+    } catch {
+        timeFormatCache.set(timeZone, null);
+        return null;
+    }
+}
 
 interface WorkflowLogsViewerProps {
     workflow: models.Workflow;
@@ -44,21 +111,13 @@ function identity<T>(value: T) {
     return () => value;
 }
 
-// USED FOR MANUAL TESTING
-// const timeSpammer:Observable<string> = new Observable((subscriber) => {
-//   setInterval(() => {
-//     subscriber.next('time="2022-11-27T04:07:37.291Z" level=info msg="running spammer" argo=true\n');
-//   }, 2000);
-// });
-
 interface ParsedTime {
     quoted: string;
     fullstring: string;
 }
 // extract the time field from a string
 function parseTime(formattedString: string): undefined | ParsedTime {
-    const re = new RegExp('time="(.*?)"');
-    const table = re.exec(formattedString);
+    const table = TIME_FIELD_REGEX.exec(formattedString);
     if (table === null || table.length !== 2) {
         return undefined;
     }
@@ -70,14 +129,18 @@ function parseAndTransform(formattedString: string, timeZone: string) {
     if (maybeTime === undefined) {
         return formattedString;
     }
-
+    const fmt = getTimeFormatter(timeZone);
+    if (!fmt) {
+        return formattedString;
+    }
     try {
-        // hack to get a local ISO time: en-CA locale is very close to ISO (https://en.wikipedia.org/wiki/Date_and_time_notation_in_Canada)
-        const newTime = new Date(maybeTime.quoted).toLocaleString('en-CA', {timeZone, hour12: false}).replace(', ', 'T');
-        const shortTz = new Date().toLocaleTimeString('en-US', {timeZone, timeZoneName: 'short'}).split(' ')[2];
-        const newFormattedTime = `time="${newTime} ${shortTz}"`;
-        const newFormattedString = formattedString.replace(maybeTime.fullstring, newFormattedTime);
-        return newFormattedString;
+        const d = new Date(maybeTime.quoted);
+        if (Number.isNaN(d.getTime())) {
+            return formattedString;
+        }
+        const newTime = fmt.dateTime.format(d).replace(', ', 'T');
+        const newFormattedTime = `time="${newTime} ${fmt.shortTz}"`;
+        return formattedString.replace(maybeTime.fullstring, newFormattedTime);
     } catch {
         return formattedString;
     }
@@ -100,7 +163,7 @@ export function WorkflowLogsViewer({workflow, initialNodeId, initialPodName, con
     const [levelFilter, setLevelFilter] = useState<MinimumLevel>('all');
     const [copied, setCopied] = useState(false);
     // the plain (unstyled) lines of the current stream, kept for copy/download
-    const plainLogLines = useRef<string[]>([]);
+    const plainLogLines = useRef(new LogRingBuffer(MAX_PLAIN_LOG_LINES));
     const [showVerbosePodLogs, setShowVerbosePodLogs] = useState(() => {
         try {
             return window.localStorage.getItem(VERBOSE_LOGS_LOCALSTORAGE_KEY) === 'true';
@@ -122,9 +185,8 @@ export function WorkflowLogsViewer({workflow, initialNodeId, initialPodName, con
     });
     const [templateFromRef, setTemplateFromRef] = useState<models.Template>(null);
 
-    function setDebouncedGrep(value: string) {
-        debounce(() => setGrep(value), 1000)[0]();
-    }
+    const [setDebouncedGrep, cancelDebouncedGrep] = useMemo(() => debounce((value: string) => setGrep(value), 500), []);
+    useEffect(() => () => cancelDebouncedGrep(), [cancelDebouncedGrep]);
 
     // timezone used for ui rendering only
     const [uiTimezone, setUITimezone] = useState<string>(DEFAULT_TZ);
@@ -159,7 +221,7 @@ export function WorkflowLogsViewer({workflow, initialNodeId, initialPodName, con
     useEffect(() => {
         setError(null);
         setLoaded(false);
-        plainLogLines.current = [];
+        plainLogLines.current.clear();
         const source = services.workflows.getContainerLogs(workflow, podName, nodeId, selectedContainer, grep, archived).pipe(
             tap(() => setLoaded(true)),
             filter(e => showVerbosePodLogs || !isArgoRuntimeLog(e.content || '')),
@@ -188,18 +250,13 @@ export function WorkflowLogsViewer({workflow, initialNodeId, initialPodName, con
             }),
             tap(line => {
                 plainLogLines.current.push(line);
-                if (plainLogLines.current.length > MAX_PLAIN_LOG_LINES) {
-                    plainLogLines.current.shift();
-                }
             }),
             map((x: string) => parseAndTransform(x, timezone)),
             // style the line for the console (timestamps, severity, pod prefix) and
             // highlight the search term in bold on yellow — without matching the
-            // styling escapes. The visible text is unchanged. (One operator, to
-            // stay within rxjs' nine typed pipe() overloads.)
+            // styling escapes. The visible text is unchanged.
             map(x => highlightMatches(colorizeLogLine(x, {podPrefix: !podName}), grep)),
-            publishReplay(),
-            refCount()
+            shareReplay({bufferSize: LOG_REPLAY_BUFFER_LINES, refCount: true})
         );
 
         // const source = timeSpammer.pipe(
@@ -293,7 +350,7 @@ export function WorkflowLogsViewer({workflow, initialNodeId, initialPodName, con
 
     async function copyLogs() {
         // Handles the non-secure-context fallback internally.
-        const ok = await copyText(plainLogLines.current.join(''));
+        const ok = await copyText(plainLogLines.current.join());
         if (!ok) {
             setError(new Error('Could not copy the logs to the clipboard.'));
             return;
@@ -303,7 +360,7 @@ export function WorkflowLogsViewer({workflow, initialNodeId, initialPodName, con
     }
 
     function downloadLogs() {
-        const blob = new Blob([plainLogLines.current.join('')], {type: 'text/plain'});
+        const blob = new Blob([plainLogLines.current.join()], {type: 'text/plain'});
         const url = URL.createObjectURL(blob);
         const link = document.createElement('a');
         link.href = url;
@@ -315,7 +372,7 @@ export function WorkflowLogsViewer({workflow, initialNodeId, initialPodName, con
     // Semaphore-style raw log: the unprocessed lines in a plain-text tab. For a
     // running pod this is a snapshot of what has streamed so far.
     function openRawLogs() {
-        const blob = new Blob([plainLogLines.current.join('')], {type: 'text/plain'});
+        const blob = new Blob([plainLogLines.current.join()], {type: 'text/plain'});
         const url = URL.createObjectURL(blob);
         window.open(url, '_blank');
         window.setTimeout(() => URL.revokeObjectURL(url), 60000);

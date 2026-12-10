@@ -536,7 +536,8 @@ func (as *argoServer) newHTTPServer(ctx context.Context, port int, artifactServe
 
 	mux := http.NewServeMux()
 	loggingInterceptor := accesslog.NewLoggingInterceptor(log)
-	handler := as.clientSession(mux)
+	handler := apiGzipMiddleware(mux)
+	handler = as.clientSession(handler)
 	handler = loggingInterceptor.Interceptor(handler)
 	handler = rateLimitMiddleware.Handle(handler)
 	if len(ipKeyFuncHeaders) > 0 {

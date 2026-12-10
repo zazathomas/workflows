@@ -102,9 +102,8 @@ export function AppRouter({popupManager, history, notificationsManager}: {popupM
                 setModals(info.modals);
                 setNavBarBackgroundColor(info.navColor);
             })
-            .then(() => services.info.getVersion())
-            .then(setVersion)
             .catch(setError);
+        services.info.getVersion().then(setVersion).catch(setError);
     }, []);
 
     const managedNamespace = nsUtils.getManagedNamespace();

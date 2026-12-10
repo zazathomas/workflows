@@ -22,11 +22,12 @@ interface CronWorkflowRowProps {
     onRunNow?: (workflow: CronWorkflow) => void;
 }
 
-export function CronWorkflowRow(props: CronWorkflowRowProps) {
+export const CronWorkflowRow = React.memo(function CronWorkflowRow(props: CronWorkflowRowProps) {
     const wf = props.workflow;
     // title + description vars
     const title = (wf.metadata.annotations?.[ANNOTATION_TITLE] && `${escapeInvalidMarkdown(wf.metadata.annotations[ANNOTATION_TITLE])}`) ?? wf.metadata.name;
     const description = (wf.metadata.annotations?.[ANNOTATION_DESCRIPTION] && `\n${escapeInvalidMarkdown(wf.metadata.annotations[ANNOTATION_DESCRIPTION])}`) || '';
+    const hasAnnotation = title !== wf.metadata.name || description !== '';
     const markdown = `${title}${description}`;
     const errorCondition = getErrorCondition(wf.status?.conditions || []);
     const runsUrl = uiUrl(`workflows/${wf.metadata.namespace}?label=${labels.cronWorkflow}=${wf.metadata.name}`);
@@ -47,7 +48,7 @@ export function CronWorkflowRow(props: CronWorkflowRowProps) {
                 </div>
                 <Link to={{pathname: uiUrl(`cron-workflows/${wf.metadata.namespace}/${wf.metadata.name}`)}} className='columns small-2'>
                     <div className={description.length ? 'wf-rows-name' : ''}>
-                        <SuspenseReactMarkdownGfm markdown={markdown} />
+                        {hasAnnotation ? <SuspenseReactMarkdownGfm markdown={markdown} /> : <span>{wf.metadata.name}</span>}
                     </div>
                     <span>{errorCondition ? 'Error' : wf.spec.suspend ? 'Suspended' : 'Active'}</span>
                 </Link>
@@ -77,7 +78,7 @@ export function CronWorkflowRow(props: CronWorkflowRowProps) {
                     {wf.spec.suspend ? (
                         'Suspended'
                     ) : (
-                        <Ticker intervalMs={1000}>
+                        <Ticker intervalMs={15000}>
                             {() => {
                                 const next = getCronNextScheduledTime(wf.spec);
                                 return next ? <Timestamp date={next} displayISOFormat={props.displayISOFormatNextScheduled} /> : 'Unavailable';
@@ -106,7 +107,7 @@ export function CronWorkflowRow(props: CronWorkflowRowProps) {
             </div>
         </div>
     );
-}
+});
 
 export function getCronNextScheduledTime(spec: CronWorkflowSpec): Date {
     let out: Date;

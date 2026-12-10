@@ -4,12 +4,12 @@ import {useState} from 'react';
 
 import {Tabs} from '../../../shared/components/accessible-tabs';
 import {Button} from '../../../shared/components/button';
-import {ClipboardText} from '../../../shared/components/clipboard-text';
+import {InspectorSection, MetadataCard, MetadataRow} from '../../../shared/components/console-panel';
 import {DurationPanel} from '../../../shared/components/duration-panel';
 import {InlineTable} from '../../../shared/components/inline-table/inline-table';
 import LinkifiedText from '../../../shared/components/linkified-text';
 import {Links} from '../../../shared/components/links';
-import {Phase} from '../../../shared/components/phase';
+import {PhaseChip} from '../../../shared/components/phase-chip';
 import {Timestamp, TimestampSwitch} from '../../../shared/components/timestamp';
 import {Tooltip} from '../../../shared/components/tooltip';
 import * as models from '../../../shared/models';
@@ -69,18 +69,13 @@ interface Props {
     onRetryNode?: () => void;
 }
 
-const AttributeRow = (attr: {title: string; value: string | React.JSX.Element}) => (
-    <React.Fragment key={attr.title}>
-        <div>{attr.title}</div>
-        <div>{typeof attr.value === 'string' ? <LinkifiedText text={attr.value} /> : attr.value}</div>
-    </React.Fragment>
-);
 const AttributeRows = (props: {attributes: {title: string; value: string | React.JSX.Element}[]}) => (
-    <div className='workflow-details__attribute-grid'>
-        {props.attributes.map(attr => (
-            <AttributeRow key={attr.title} {...attr} />
-        ))}
-    </div>
+    <MetadataCard
+        rows={props.attributes.map(attr => ({
+            label: attr.title.charAt(0) + attr.title.slice(1).toLowerCase(),
+            value: typeof attr.value === 'string' ? <LinkifiedText text={attr.value} /> : attr.value
+        }))}
+    />
 );
 
 function DisplayWorkflowTime(props: {date: Date | string | number; timestampKey: TIMESTAMP_KEYS}) {
@@ -100,144 +95,135 @@ function DisplayWorkflowTime(props: {date: Date | string | number; timestampKey:
 function WorkflowNodeSummary(props: Props) {
     const {workflow, node} = props;
     const podName = getPodName(workflow, node);
+    const isRunning = node.phase === 'Running' || node.phase === 'Pending';
 
-    const attributes = [
-        {title: 'NAME', value: <ClipboardText text={props.node.name} />},
-        {title: 'ID', value: <ClipboardText text={props.node.id} />},
-        {title: 'TYPE', value: props.node.type},
-        {
-            title: 'PHASE',
-            value: <Phase value={props.node.phase} />
-        },
-        ...(props.node.message
+    const rows: MetadataRow[] = [
+        {label: 'Name', value: node.name, copyValue: node.name, mono: true},
+        {label: 'ID', value: node.id, copyValue: node.id, mono: true},
+        ...(node.type === 'Pod'
+            ? [
+                  {label: 'Pod', value: podName, copyValue: podName, mono: true},
+                  {label: 'Host node', value: node.hostNodeName || '-', copyValue: node.hostNodeName || undefined, mono: true}
+              ]
+            : []),
+        {label: 'Type', value: isRunnerNode(workflow, node) ? 'Remote runner' : node.type},
+        {label: 'Phase', value: <PhaseChip phase={node.phase} label={node.phase || 'Unknown'} />},
+        ...(node.message
             ? [
                   {
-                      title: 'MESSAGE',
-                      value: <span className='workflow-node-info__multi-line'>{props.node.message}</span>
+                      label: 'Message',
+                      value: <span className='workflow-node-info__multi-line'>{node.message}</span>,
+                      multiline: true
                   }
               ]
             : []),
-        {title: 'START TIME', value: <DisplayWorkflowTime date={props.node.startedAt} timestampKey={TIMESTAMP_KEYS.WORKFLOW_NODE_STARTED} />},
-        {title: 'END TIME', value: <DisplayWorkflowTime date={props.node.finishedAt} timestampKey={TIMESTAMP_KEYS.WORKFLOW_NODE_FINISHED} />},
+        {label: 'Started', value: <DisplayWorkflowTime date={node.startedAt} timestampKey={TIMESTAMP_KEYS.WORKFLOW_NODE_STARTED} />, mono: true},
+        {label: 'Finished', value: <DisplayWorkflowTime date={node.finishedAt} timestampKey={TIMESTAMP_KEYS.WORKFLOW_NODE_FINISHED} />, mono: true},
         {
-            title: 'DURATION',
-            value: <Ticker>{now => <DurationPanel duration={nodeDuration(props.node, now)} phase={props.node.phase} estimatedDuration={props.node.estimatedDuration} />}</Ticker>
+            label: 'Duration',
+            value: isRunning ? (
+                <Ticker>{now => <DurationPanel duration={nodeDuration(node, now)} phase={node.phase} estimatedDuration={node.estimatedDuration} />}</Ticker>
+            ) : (
+                <DurationPanel duration={nodeDuration(node, new Date())} phase={node.phase} estimatedDuration={node.estimatedDuration} />
+            ),
+            mono: true
         },
-        {title: 'PROGRESS', value: props.node.progress || '-'},
-        {
-            title: 'MEMOIZATION',
+        {label: 'Progress', value: node.progress || '-', mono: true}
+    ];
+
+    if (node.type === 'Retry') {
+        rows.push({
+            label: 'Failed hosts',
+            value: <pre className='workflow-node-info__multi-line'>{failHosts(node, workflow) || '-'}</pre>,
+            multiline: true
+        });
+    }
+    if (node.resourcesDuration) {
+        rows.push({
+            label: 'Resources duration',
+            value: <ResourcesDuration resourcesDuration={node.resourcesDuration} />
+        });
+    }
+    if (node.memoizationStatus) {
+        rows.push({
+            label: 'Memoization',
             value: (
                 <InlineTable
-                    rows={
-                        props.node.memoizationStatus
-                            ? [
-                                  {
-                                      left: <div> KEY </div>,
-                                      right: <div> {props.node.memoizationStatus.key} </div>
-                                  },
-                                  {
-                                      left: <div> CACHE NAME </div>,
-                                      right: <div> {props.node.memoizationStatus.cacheName} </div>
-                                  },
-                                  {
-                                      left: <div> HIT? </div>,
-                                      right: <div> {props.node.memoizationStatus.hit ? 'YES' : 'NO'} </div>
-                                  }
-                              ]
-                            : [{left: <div> N/A </div>, right: null}]
-                    }
+                    rows={[
+                        {left: <div>Key</div>, right: <div>{node.memoizationStatus.key}</div>},
+                        {left: <div>Cache</div>, right: <div>{node.memoizationStatus.cacheName}</div>},
+                        {left: <div>Hit</div>, right: <div>{node.memoizationStatus.hit ? 'Yes' : 'No'}</div>}
+                    ]}
                 />
-            )
-        }
-    ];
-    if (props.node.type === 'Pod') {
-        attributes.splice(
-            2,
-            0,
-            {title: 'POD NAME', value: <ClipboardText text={podName} />},
-            {
-                title: 'HOST NODE NAME',
-                value: <ClipboardText text={props.node.hostNodeName} />
-            }
-        );
-    }
-    if (props.node.type === 'Retry') {
-        attributes.push({
-            title: 'FAIL HOSTS',
-            value: <pre className='workflow-node-info__multi-line'>{failHosts(props.node, props.workflow)}</pre>
+            ),
+            multiline: true
         });
     }
-    if (props.node.resourcesDuration) {
-        attributes.push({
-            title: 'RESOURCES DURATION',
-            value: <ResourcesDuration resourcesDuration={props.node.resourcesDuration} />
-        });
-    }
-    const showLogs = () => props.onShowContainerLogs(props.node.id, getMainContainerNames(props.workflow, props.node)[0]);
+
+    const showLogs = () => props.onShowContainerLogs(node.id, getMainContainerNames(workflow, node)[0]);
 
     return (
-        <div className='white-box'>
-            <div className='white-box__details' style={{paddingBottom: '8px'}}>
-                {<AttributeRows attributes={attributes} />}
-            </div>
-            <div>
-                {props.node.type === 'Suspend' && props.onResume && (
+        <div className='inspector-stack workflow-node-info__summary'>
+            <div className='workflow-node-info__actions'>
+                {node.type === 'Suspend' && props.onResume && (
                     <Button icon='play' onClick={() => props.onResume()}>
-                        RESUME
+                        Resume
                     </Button>
-                )}{' '}
-                {props.node.type !== 'Container' && props.onShowYaml && (
-                    <Button icon='file-code' onClick={() => props.onShowYaml(props.node.id)}>
-                        MANIFEST
-                    </Button>
-                )}{' '}
-                {props.onRetryNode && ['Succeeded', 'Failed'].includes(props.node.phase) && (
-                    <Button icon='undo-alt' onClick={() => props.onRetryNode()}>
-                        RETRY NODE
-                    </Button>
-                )}{' '}
-                {(props.node.type === 'Pod' || isRunnerNode(props.workflow, props.node)) && props.onShowContainerLogs && (
+                )}
+                {(node.type === 'Pod' || isRunnerNode(workflow, node)) && props.onShowContainerLogs && (
                     <Button onClick={() => showLogs()} icon='bars'>
-                        LOGS
+                        Logs
                     </Button>
-                )}{' '}
-                {props.node.type === 'Pod' && props.onShowEvents && (
-                    <Button icon='bell' onClick={() => props.onShowEvents()}>
-                        EVENTS
-                    </Button>
-                )}{' '}
-                {props.node.type === 'Container' && props.onShowContainerLogs && (
+                )}
+                {node.type === 'Container' && props.onShowContainerLogs && (
                     <Button
                         icon='bars'
                         onClick={() =>
                             props.onShowContainerLogs(
-                                // find parent node id using node name,
-                                // in container set, the parent of the selected node id contains log output
-                                Object.keys(props.workflow.status.nodes).find(key => props.workflow.status.nodes[key].name === props.node.name.replace(/.[^.]*$/, '')),
-                                props.node.name.replace(/.*\./, '')
+                                Object.keys(workflow.status.nodes).find(key => workflow.status.nodes[key].name === node.name.replace(/.[^.]*$/, '')),
+                                node.name.replace(/.*\./, '')
                             )
-                        }>
-                        logs
+                        }
+                    >
+                        Logs
                     </Button>
-                )}{' '}
-                {props.node.type === 'Pod' && (
+                )}
+                {node.type === 'Pod' && props.onShowEvents && (
+                    <Button outline icon='bell' onClick={() => props.onShowEvents()}>
+                        Events
+                    </Button>
+                )}
+                {node.type !== 'Container' && props.onShowYaml && (
+                    <Button outline icon='file-code' onClick={() => props.onShowYaml(node.id)}>
+                        Manifest
+                    </Button>
+                )}
+                {props.onRetryNode && ['Succeeded', 'Failed'].includes(node.phase) && (
+                    <Button outline icon='undo-alt' onClick={() => props.onRetryNode()}>
+                        Retry node
+                    </Button>
+                )}
+                {node.type === 'Pod' && (
                     <Links
                         button={true}
                         object={{
                             metadata: {
-                                namespace: props.workflow.metadata.namespace,
+                                namespace: workflow.metadata.namespace,
                                 name: podName
                             },
-                            workflow: props.workflow,
+                            workflow,
                             status: {
-                                startedAt: props.node.startedAt,
-                                finishedAt: props.node.finishedAt
+                                startedAt: node.startedAt,
+                                finishedAt: node.finishedAt
                             }
                         }}
                         scope='pod'
                     />
                 )}
             </div>
+            <InspectorSection eyebrow='Step details'>
+                <MetadataCard rows={rows} />
+            </InspectorSection>
         </div>
     );
 }
@@ -481,6 +467,13 @@ function WorkflowNodeArtifacts(props: {workflow: Workflow; node: NodeStatus; arc
 
 export const WorkflowNodeInfo = (props: Props) => (
     <div className='workflow-node-info'>
+        <header className='workflow-node-info__header'>
+            <p className='ui-eyebrow'>{isRunnerNode(props.workflow, props.node) ? 'Remote runner step' : props.node.type || 'Workflow step'}</p>
+            <div className='workflow-node-info__title-row'>
+                <h2 className='workflow-node-info__title'>{props.node.displayName || props.node.name}</h2>
+                <PhaseChip phase={props.node.phase} label={props.node.phase || 'Unknown'} />
+            </div>
+        </header>
         <Tabs
             navCenter={true}
             navTransparent={true}

@@ -2,6 +2,7 @@ import * as React from 'react';
 import {useEffect, useState} from 'react';
 
 import {artifactKey, artifactURN} from '../../../shared/artifacts';
+import {InspectorSection, MetadataCard} from '../../../shared/components/console-panel';
 import ErrorBoundary from '../../../shared/components/error-boundary';
 import {ErrorNotice} from '../../../shared/components/error-notice';
 import {FirstTimeUserPanel} from '../../../shared/components/first-time-user-panel';
@@ -62,66 +63,83 @@ export function ArtifactPanel({
     }
 
     return (
-        <div style={{margin: 16, marginTop: 48}}>
+        <div className='workflow-node-info'>
+            <header className='workflow-node-info__header'>
+                <p className='ui-eyebrow'>{input ? 'Input artifact' : 'Output artifact'}</p>
+                <div className='workflow-node-info__title-row'>
+                    <h2 className='workflow-node-info__title'>{artifact.name}</h2>
+                </div>
+            </header>
             <FirstTimeUserPanel
                 id='ArtifactPanel'
                 explanation={
                     'This panel shows your workflow artifacts. This will work for any artifact that the argo-server can access. ' +
                     'That typically means you used access/key to connect to the repository, rather than annotations like eks.amazonaws.com/role-arn.'
-                }>
+                }
+            >
                 <ErrorBoundary>
-                    <div className='white-box'>
-                        <h3>
-                            <i className='fa fa-file-alt' /> {artifact.name}
-                        </h3>
-                        <p>
-                            <small>{urn}</small>
-                        </p>
+                    <div className='inspector-stack'>
+                        <InspectorSection
+                            eyebrow='Metadata'
+                            actions={
+                                !artifact.deleted && (
+                                    <LinkButton to={downloadUrl}>
+                                        <i className='fa fa-download' aria-hidden='true' /> {filename || 'Download'}
+                                    </LinkButton>
+                                )
+                            }
+                        >
+                            <MetadataCard
+                                rows={[
+                                    {label: 'Name', value: artifact.name, copyValue: artifact.name, mono: true},
+                                    {label: 'Location', value: urn, copyValue: urn, mono: true},
+                                    ...(artifactGCStrategy && artifactGCStrategy !== 'Never' && !artifact.deleted
+                                        ? [
+                                              {
+                                                  label: 'Garbage collection',
+                                                  value: `Deleted after workflow ${artifactGCStrategy === 'OnWorkflowCompletion' ? 'completes' : 'is deleted'}`
+                                              }
+                                          ]
+                                        : [])
+                                ]}
+                            />
+                        </InspectorSection>
                         {error && <ErrorNotice error={error} />}
-                        {artifact.deleted ? (
-                            <p>Artifact has been deleted.</p>
-                        ) : show ? (
-                            <ViewBox>
-                                {object ? (
-                                    <SuspenseMonacoEditor
-                                        value={object}
-                                        language='json'
-                                        height='500px'
-                                        options={{
-                                            readOnly: true,
-                                            minimap: {
-                                                enabled: false
-                                            },
-                                            guides: {
-                                                indentation: true
-                                            }
-                                        }}
-                                    />
-                                ) : (
-                                    <iframe title={`Artifact ${artifact.name}`} src={downloadUrl} style={{width: '100%', height: '500px', border: 'none'}} />
-                                )}
-                            </ViewBox>
-                        ) : tgz ? (
-                            <p>Artifact cannot be shown because it is a tgz.</p>
-                        ) : (
-                            <p>
-                                Unknown extension &quot;{ext}&quot;,{' '}
-                                <button type='button' className='text-button' onClick={() => setShow(true)}>
-                                    show anyway
-                                </button>
-                                .
-                            </p>
-                        )}
-                        {artifactGCStrategy !== '' && artifactGCStrategy !== 'Never' && !artifact.deleted && (
-                            <p>Artifact will be automatically deleted shortly after the workflow {artifactGCStrategy === 'OnWorkflowCompletion' ? 'completes' : 'is deleted'}.</p>
-                        )}
-                        {!artifact.deleted && (
-                            <p style={{marginTop: 10}}>
-                                <LinkButton to={downloadUrl}>
-                                    <i className='fa fa-download' /> {filename || 'Download'}
-                                </LinkButton>
-                            </p>
-                        )}
+                        <InspectorSection eyebrow='Preview'>
+                            {artifact.deleted ? (
+                                <p className='inspector-empty-note'>Artifact has been deleted.</p>
+                            ) : show ? (
+                                <ViewBox>
+                                    {object ? (
+                                        <SuspenseMonacoEditor
+                                            value={object}
+                                            language='json'
+                                            height='500px'
+                                            options={{
+                                                readOnly: true,
+                                                minimap: {
+                                                    enabled: false
+                                                },
+                                                guides: {
+                                                    indentation: true
+                                                }
+                                            }}
+                                        />
+                                    ) : (
+                                        <iframe title={`Artifact ${artifact.name}`} src={downloadUrl} style={{width: '100%', height: '500px', border: 'none'}} />
+                                    )}
+                                </ViewBox>
+                            ) : tgz ? (
+                                <p className='inspector-empty-note'>Artifact cannot be previewed because it is a compressed tar archive (.tgz).</p>
+                            ) : (
+                                <p className='inspector-empty-note'>
+                                    Unknown extension &quot;{ext}&quot; —{' '}
+                                    <button type='button' className='argo-button argo-button--base-o argo-button--sm' onClick={() => setShow(true)}>
+                                        Preview anyway
+                                    </button>
+                                </p>
+                            )}
+                        </InspectorSection>
                         <GiveFeedbackLink href='https://github.com/argoproj/argo-workflows/issues/7743' />
                     </div>
                 </ErrorBoundary>
@@ -130,4 +148,6 @@ export function ArtifactPanel({
     );
 }
 
-const ViewBox = ({children}: {children: React.ReactElement}) => <div style={{border: 'solid 1px #ddd', padding: 10}}>{children}</div>;
+const ViewBox = ({children}: {children: React.ReactElement}) => (
+    <div style={{border: '1px solid var(--border)', borderRadius: 'var(--radius-lg)', overflow: 'hidden', background: 'var(--surface)'}}>{children}</div>
+);

@@ -17,20 +17,24 @@ export function WorkflowTemplateCreator({namespace, onCreate}: {namespace: strin
     const [error, setError] = useState<Error>();
     return (
         <>
-            <div>
-                <UploadButton onUpload={setTemplate} onError={setError} />
-                <Button
-                    icon='plus'
-                    onClick={async () => {
-                        try {
-                            const newTemplate = await services.workflowTemplate.create(template, nsUtils.getNamespaceWithDefault(template.metadata.namespace));
-                            onCreate(newTemplate);
-                        } catch (err) {
-                            setError(err);
-                        }
-                    }}>
-                    Create
-                </Button>
+            <div className='console-creator-bar'>
+                <span className='console-form__pill console-form__pill--mono'>ns/{nsUtils.getNamespaceWithDefault(template.metadata.namespace)}</span>
+                <div className='console-creator-bar__actions'>
+                    <UploadButton onUpload={setTemplate} onError={setError} />
+                    <Button
+                        icon='plus'
+                        onClick={async () => {
+                            try {
+                                const newTemplate = await services.workflowTemplate.create(template, nsUtils.getNamespaceWithDefault(template.metadata.namespace));
+                                onCreate(newTemplate);
+                            } catch (err) {
+                                setError(err);
+                            }
+                        }}
+                    >
+                        Create
+                    </Button>
+                </div>
             </div>
             <ErrorNotice error={error} />
             <WorkflowTemplateEditor template={template} serialization={serialization} lang={lang} onLangChange={setLang} onChange={setTemplate} onError={setError} />

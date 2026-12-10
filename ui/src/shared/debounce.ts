@@ -17,5 +17,5 @@ export default function debounce<T extends (...args: any[]) => any>(fn: T, debou
         }, debounceMs);
     };
 
-    return [debouncedFn, cancel];
+    return [debouncedFn, cancel] as const;
 }

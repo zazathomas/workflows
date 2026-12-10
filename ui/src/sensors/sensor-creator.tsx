@@ -16,20 +16,24 @@ export function SensorCreator({namespace, onCreate}: {namespace: string; onCreat
     const [error, setError] = useState<Error>();
     return (
         <>
-            <div>
-                <UploadButton onUpload={setSensor} onError={setError} />
-                <Button
-                    icon='plus'
-                    onClick={async () => {
-                        try {
-                            const newSensor = await services.sensor.create(sensor, nsUtils.getNamespaceWithDefault(sensor.metadata.namespace));
-                            onCreate(newSensor);
-                        } catch (err) {
-                            setError(err);
-                        }
-                    }}>
-                    Create
-                </Button>
+            <div className='console-creator-bar'>
+                <span className='console-form__pill console-form__pill--mono'>ns/{nsUtils.getNamespaceWithDefault(sensor.metadata.namespace)}</span>
+                <div className='console-creator-bar__actions'>
+                    <UploadButton onUpload={setSensor} onError={setError} />
+                    <Button
+                        icon='plus'
+                        onClick={async () => {
+                            try {
+                                const newSensor = await services.sensor.create(sensor, nsUtils.getNamespaceWithDefault(sensor.metadata.namespace));
+                                onCreate(newSensor);
+                            } catch (err) {
+                                setError(err);
+                            }
+                        }}
+                    >
+                        Create
+                    </Button>
+                </div>
             </div>
             <ErrorNotice error={error} />
             <SensorEditor sensor={sensor} serialization={serialization} lang={lang} onChange={setSensor} onLangChange={setLang} onError={setError} />

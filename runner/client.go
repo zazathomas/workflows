@@ -46,7 +46,12 @@ func NewClientWithTLS(serverURL string, key ed25519.PrivateKey, runnerID string,
 	if base.Scheme != "https" && base.Scheme != "http" {
 		return nil, fmt.Errorf("server URL must be http or https, got %q", serverURL)
 	}
-	transport := &http.Transport{}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	transport.ForceAttemptHTTP2 = true
+	transport.MaxIdleConns = 32
+	transport.MaxIdleConnsPerHost = 16
+	transport.IdleConnTimeout = 90 * time.Second
 	if tlsConfig != nil {
 		transport.TLSClientConfig = tlsConfig
 	}

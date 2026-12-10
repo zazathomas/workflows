@@ -40,7 +40,11 @@ The runner binary (`argo-runner`, see [runners.md](runners.md)) reads these; fla
 | --- | --- |
 | `BROKER_DATABASE_URL` | PostgreSQL DSN for `serve` and `migrate`. Do not share it with workers or the plugin. |
 | `BROKER_NAMESPACE`, `BROKER_POOL` | The single namespace and pool served by this broker Deployment. |
-| `BROKER_CONCURRENCY` | Maximum simultaneous job attempts per pool, default 8. Use the same value on every replica. |
+| `BROKER_CONCURRENCY` | Maximum simultaneous job attempts per pool, default 8 (up to 4096). Use the same value on every replica. |
+| `BROKER_DB_MAX_OPEN_CONNS` | Maximum open PostgreSQL connections per broker replica, default 32 (1–512). |
+| `BROKER_MAX_QUEUED` | Maximum unfinished jobs allowed per pool before returning HTTP 429, default 2048. |
+| `BROKER_MAX_CLAIM_WAITERS` | Maximum concurrent idle `/claim` long-poll waiters per broker replica, default 1024. |
+| `BROKER_RETENTION_HOURS` | Prune finished jobs (and cascaded log chunks/outputs) older than this many hours during maintenance. Default `0` (disabled). |
 | `BROKER_PLUGIN_TOKEN_FILE` | File containing the bearer credential for plugin requests. |
 | `BROKER_PLUGIN_TOKEN` | Plugin-only fallback when the stock agent's sidecar can inject the credential as an environment variable but cannot add a volume. |
 | `BROKER_ADMIN_TOKENS_FILE` | JSON file of [scoped admin tokens](runner-broker.md#scoped-admin-tokens) for the broker's `/v1/admin/*` fleet management, log-reading, and credential endpoints, such as `[{"token":"...","scopes":["fleet:read","logs:read"]}]`. The broker re-reads it on `SIGHUP` and keeps the last good tokens when the new file is invalid. When set, it replaces `BROKER_ADMIN_TOKEN_FILE`. |

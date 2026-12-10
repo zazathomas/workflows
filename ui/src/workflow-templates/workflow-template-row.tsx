@@ -26,10 +26,11 @@ export function runsLabelSelector(clusterScoped: boolean, name: string): string 
     return `${clusterScoped ? labelKeys.clusterWorkflowTemplate : labelKeys.workflowTemplate}=${name}`;
 }
 
-export function WorkflowTemplateRow(props: WorkflowTemplateRowProps) {
+export const WorkflowTemplateRow = React.memo(function WorkflowTemplateRow(props: WorkflowTemplateRowProps) {
     const wf = props.workflow;
     // title + description vars
-    const title = (wf.metadata.annotations?.[ANNOTATION_TITLE] && `${escapeInvalidMarkdown(wf.metadata.annotations[ANNOTATION_TITLE])}`) ?? wf.metadata.name;
+    const hasTitleAnnotation = Boolean(wf.metadata.annotations?.[ANNOTATION_TITLE]);
+    const title = (hasTitleAnnotation && `${escapeInvalidMarkdown(wf.metadata.annotations[ANNOTATION_TITLE])}`) || wf.metadata.name;
     const description = (wf.metadata.annotations?.[ANNOTATION_DESCRIPTION] && `\n\n${escapeInvalidMarkdown(wf.metadata.annotations[ANNOTATION_DESCRIPTION])}`) || '';
     const detailPath = props.clusterScoped ? uiUrl(`cluster-workflow-templates/${wf.metadata.name}`) : uiUrl(`workflow-templates/${wf.metadata.namespace}/${wf.metadata.name}`);
     const submitSearch = props.clusterScoped
@@ -71,9 +72,7 @@ export function WorkflowTemplateRow(props: WorkflowTemplateRowProps) {
                 </div>
                 <Link to={{pathname: detailPath}} className='columns small-5 workflow-templates-list__name' role='rowheader'>
                     <span className='workflow-templates-list__badge'>{props.clusterScoped ? 'Cluster' : 'Namespace'}</span>
-                    <div className='wf-rows-name'>
-                        <SuspenseReactMarkdownGfm markdown={title} />
-                    </div>
+                    <div className='wf-rows-name'>{hasTitleAnnotation ? <SuspenseReactMarkdownGfm markdown={title} /> : <span>{wf.metadata.name}</span>}</div>
                     {description && <div className='workflow-templates-list__description'>{description.trim()}</div>}
                 </Link>
                 <div className='columns small-2' role='cell'>
@@ -120,4 +119,4 @@ export function WorkflowTemplateRow(props: WorkflowTemplateRowProps) {
             )}
         </div>
     );
-}
+});

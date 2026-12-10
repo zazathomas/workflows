@@ -1,9 +1,48 @@
-@import 'node_modules/argo-ui/src/styles/config';
-
 .workflow-node-info {
-    height: calc(100vh - 2 * #{$top-bar-height});
-    height: calc(100dvh - 2 * #{$top-bar-height});
+    display: flex;
+    height: calc(100vh - 2 * var(--top-bar-height));
+    height: calc(100dvh - 2 * var(--top-bar-height));
+    flex-direction: column;
     overflow-y: auto;
+    padding: var(--space-4);
+    container-type: inline-size;
+
+    &__header {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-1);
+        padding: var(--space-2) var(--space-6) var(--space-4) 0;
+        border-bottom: 1px solid var(--border);
+        margin-bottom: var(--space-3);
+    }
+
+    &__title-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--space-2);
+    }
+
+    &__title {
+        min-width: 0;
+        margin: 0;
+        color: var(--text-strong);
+        font-size: var(--text-lg);
+        font-weight: 700;
+        letter-spacing: -0.015em;
+        word-break: break-word;
+    }
+
+    &__summary {
+        padding-top: var(--space-2);
+    }
+
+    &__actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--space-2);
+    }
 
     .tabs {
         a {
@@ -13,23 +52,24 @@
     }
 
     &__multi-line {
-        line-height: 24px;
         display: inline-block;
-        vertical-align: middle;
-        overflow-x: auto !important; // override `.workflow-details__atribute-grid pre` selector
+        max-width: 100%;
+        line-height: 1.5;
+        white-space: pre-wrap;
+        word-break: break-word;
+        overflow-x: auto;
     }
 
     &__artifact-details span {
-        padding-right: 0.5em;
-        padding-left: 0.5em;
-        border-left: 1px solid $argo-color-gray-5;
-
         display: inline-block;
         width: 33%;
+        padding-right: 0.5em;
+        padding-left: 0.5em;
+        border-left: 1px solid var(--border);
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
-        line-height: 1em;
+        line-height: 1.2;
 
         &:first-child {
             padding-left: 0;
@@ -43,127 +83,95 @@
 
     &__sidecar-back {
         position: absolute;
-        left: 16px;
-        top: 8px;
-        font-size: var(--text-2xl) !important;
+        left: var(--space-3);
+        top: var(--space-2);
         z-index: 10;
-        min-width: 24px;
-        min-height: 24px;
+        min-width: 28px;
+        min-height: 28px;
         padding: 0;
         border: 0;
         background: none;
+        color: var(--accent);
         cursor: pointer;
-        color: $argo-color-teal-5;
+        font-size: var(--text-lg);
     }
 
     &__sidecar {
-        display: block;
+        display: flex;
         width: 100%;
-        padding: 1em 0;
-        border: 0;
-        background: none;
-        color: inherit;
-        text-align: left;
-        text-transform: uppercase;
-        border-top: 1px solid $argo-color-gray-5;
+        align-items: center;
+        justify-content: space-between;
+        padding: var(--space-3) var(--space-4);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-md);
+        background: var(--surface);
+        color: var(--text-primary);
         cursor: pointer;
         font-size: var(--text-xs);
+        font-weight: 600;
+        text-align: left;
+        margin-bottom: var(--space-2);
+
+        &:hover {
+            background: var(--surface-hover);
+            border-color: var(--border-strong);
+        }
 
         span {
-            color: $argo-color-teal-5;
-        }
-
-        i {
-            float: right;
-            font-size: var(--text-xl);
-        }
-
-        &:last-child {
-            border-bottom: 1px solid $argo-color-gray-5;
+            color: var(--accent);
         }
     }
 
     .row.header {
-        color: $argo-color-gray-8;
-        background-color: $argo-color-gray-1;
-        border-bottom: 1px solid $argo-color-gray-5;
         display: flex;
-        line-height: 1.2em;
-        padding: 4px 0;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
+        padding: var(--space-2) var(--space-3);
+        border-bottom: 1px solid var(--border);
+        background-color: var(--surface-sunken);
+        color: var(--text-secondary);
+        font-size: var(--text-2xs);
+        font-weight: 700;
+        letter-spacing: 0.07em;
+        text-transform: uppercase;
+        line-height: 1.3;
+    }
+
+    .row.artifact-row {
+        display: flex;
+        padding: var(--space-2) var(--space-3);
+        border-bottom: 1px solid var(--border);
+        color: var(--text-primary);
+        font-size: var(--text-xs);
+
+        &:last-child {
+            border-bottom: 0;
+        }
 
         &:hover {
-            overflow: visible;
-            white-space: normal;
+            background-color: var(--surface-hover);
         }
 
         .columns {
             overflow: hidden;
             text-overflow: ellipsis;
             white-space: nowrap;
-            word-wrap: break-word;
-            word-break: break-all;
-            overflow-wrap: break-word;
             text-align: left;
-            padding-left: 0;
-
-            &:hover {
-                overflow: visible;
-                white-space: normal;
-
-            }
         }
     }
 
-
-    .hoverable {
-        display: block;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-        transition: all 0.2s ease-in-out;
-        word-wrap: break-word;
-        word-break: break-all;
-        overflow-wrap: break-word;
-
-        &:hover {
-            overflow: visible;
-            white-space: normal;
-            position: relative;
-            z-index: 1;
-        }
+    .artifact-name {
+        flex: 0 0 28%;
     }
 
-    .artifact-row {
-        color: $argo-color-gray-8;
-        display: flex;
-        border-bottom: 1px solid $argo-color-gray-5;
-        padding: 8px 0;
-        text-align: left;
+    .node-name {
+        flex: 0 0 22%;
+    }
 
-        &:hover {
-            background-color: $argo-color-gray-3;
-        }
+    .path {
+        flex: 0 0 30%;
+        font-family: var(--font-mono);
+    }
 
-        .columns {
-            padding-left: 0;
-
-            &.artifact-name {
-                display: flex;
-
-                a {
-                    margin-right: 1em;
-                    text-decoration: none;
-                }
-
-                .artifact-name-text {
-                    overflow: hidden;
-                    text-overflow: ellipsis;
-                    white-space: nowrap;
-                }
-            }
-        }
+    .created-at {
+        flex: 0 0 20%;
     }
 }

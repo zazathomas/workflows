@@ -140,7 +140,8 @@ export function ClusterWorkflowTemplateDetails({history, location, match}: Route
                         }
                     ]
                 }
-            }}>
+            }}
+        >
             <>
                 <ErrorNotice error={error} />
                 {!template ? (
@@ -160,7 +161,14 @@ export function ClusterWorkflowTemplateDetails({history, location, match}: Route
                 )}
             </>
             {template && (
-                <AccessibleSlidingPanel isShown={!!sidePanel} onClose={() => setSidePanel('')} isMiddle={true} closeLabel='Close job panel'>
+                <AccessibleSlidingPanel
+                    isShown={!!sidePanel}
+                    variant={sidePanel === 'trigger' ? 'drawer' : 'modal'}
+                    size={sidePanel === 'trigger' ? 'md' : 'lg'}
+                    onClose={() => setSidePanel('')}
+                    isMiddle={true}
+                    closeLabel='Close job panel'
+                >
                     {sidePanel === 'trigger' ? (
                         <TriggerPanel kind='ClusterWorkflowTemplate' namespace={namespace || ''} name={template.metadata.name} />
                     ) : (
@@ -174,6 +182,7 @@ export function ClusterWorkflowTemplateDetails({history, location, match}: Route
                             workflowParameters={template.spec.arguments?.parameters || []}
                             templateAnnotations={template.metadata.annotations}
                             history={history}
+                            onCancel={() => setSidePanel('')}
                         />
                     )}
                 </AccessibleSlidingPanel>

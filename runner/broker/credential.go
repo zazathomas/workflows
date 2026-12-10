@@ -5,6 +5,7 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
@@ -12,6 +13,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -253,6 +255,25 @@ type sealedCredential struct {
 	ciphertext []byte
 }
 
+const (
+	// dekCacheTTL bounds how long an unwrapped KMS data key stays cached in
+	// memory so hot claim paths avoid repeated KMS round-trips while keeping
+	// revocation latency bounded.
+	dekCacheTTL        = 2 * time.Minute
+	dekCacheMaxEntries = 256
+)
+
+type dekCacheKey struct {
+	name        string
+	keyID       string
+	wrappedHash [32]byte
+}
+
+type dekCacheEntry struct {
+	aead    cipher.AEAD
+	expires time.Time
+}
+
 // credentialCipher seals credential entries with AES-256-GCM. The associated
 // data binds every ciphertext to its scope and name, so a stored row cannot
 // be replayed under another credential or in another pool. Entries are sealed
@@ -264,11 +285,14 @@ type credentialCipher struct {
 	keys    *Keyring
 	aeads   map[string]cipher.AEAD
 	wrapper KeyWrapper
+
+	dekMu    sync.RWMutex
+	dekCache map[dekCacheKey]dekCacheEntry
 }
 
 // newCredentialCipher needs a keyring, a KeyWrapper or both.
 func newCredentialCipher(scope string, keys *Keyring, wrapper KeyWrapper) (*credentialCipher, error) {
-	c := &credentialCipher{scope: scope, wrapper: wrapper}
+	c := &credentialCipher{scope: scope, wrapper: wrapper, dekCache: make(map[dekCacheKey]dekCacheEntry)}
 	if keys != nil {
 		c.keys = keys
 		c.aeads = make(map[string]cipher.AEAD, len(keys.keys))
@@ -383,6 +407,66 @@ func gcmSeal(aead cipher.AEAD, plain, aad []byte) (nonce, ciphertext []byte, err
 	return nonce, aead.Seal(nil, nonce, plain, aad), nil
 }
 
+// unwrapAEAD returns the AES-GCM cipher for a KMS-wrapped data key, caching
+// successful unwraps for dekCacheTTL keyed by (name, keyID, sha256(wrappedDEK))
+// so tampered ciphertexts or renamed rows never hit a cached entry.
+func (c *credentialCipher) unwrapAEAD(ctx context.Context, name, keyID string, wrappedDEK []byte) (cipher.AEAD, error) {
+	if c.wrapper == nil {
+		return nil, fmt.Errorf("decrypt credential %q: sealed by KMS key %q but no BROKER_CREDENTIAL_KMS is configured", name, keyID)
+	}
+	cacheKey := dekCacheKey{name: name, keyID: keyID, wrappedHash: sha256.Sum256(wrappedDEK)}
+	now := time.Now()
+	c.dekMu.RLock()
+	if entry, ok := c.dekCache[cacheKey]; ok && now.Before(entry.expires) {
+		c.dekMu.RUnlock()
+		return entry.aead, nil
+	}
+	c.dekMu.RUnlock()
+
+	aad := c.aad(name)
+	dek, err := c.wrapper.Unwrap(ctx, wrappedDEK, keyID, aad)
+	if err != nil {
+		return nil, fmt.Errorf("unwrap data key of credential %q: %w", name, err)
+	}
+	aead, err := newAEAD(dek)
+	if err != nil {
+		return nil, fmt.Errorf("decrypt credential %q: malformed data key", name)
+	}
+	c.dekMu.Lock()
+	if c.dekCache == nil {
+		c.dekCache = make(map[dekCacheKey]dekCacheEntry)
+	}
+	if len(c.dekCache) >= dekCacheMaxEntries {
+		for k, v := range c.dekCache {
+			if !now.Before(v.expires) {
+				delete(c.dekCache, k)
+			}
+		}
+		if len(c.dekCache) >= dekCacheMaxEntries {
+			clear(c.dekCache)
+		}
+	}
+	c.dekCache[cacheKey] = dekCacheEntry{aead: aead, expires: now.Add(dekCacheTTL)}
+	c.dekMu.Unlock()
+	return aead, nil
+}
+
+func (c *credentialCipher) invalidateDEK(name string) {
+	c.dekMu.Lock()
+	for k := range c.dekCache {
+		if k.name == name {
+			delete(c.dekCache, k)
+		}
+	}
+	c.dekMu.Unlock()
+}
+
+func (c *credentialCipher) clearDEKCache() {
+	c.dekMu.Lock()
+	clear(c.dekCache)
+	c.dekMu.Unlock()
+}
+
 // open decrypts and decodes the entries of one row. It fails when the key
 // that sealed the row is no longer available, when the scope or the name
 // differs from the ones used to seal, or when the stored nonce, wrapped data
@@ -392,15 +476,9 @@ func (c *credentialCipher) open(ctx context.Context, name string, row sealedCred
 	aad := c.aad(name)
 	var aead cipher.AEAD
 	if len(row.wrappedDEK) > 0 {
-		if c.wrapper == nil {
-			return nil, fmt.Errorf("decrypt credential %q: sealed by KMS key %q but no BROKER_CREDENTIAL_KMS is configured", name, row.keyID)
-		}
-		dek, err := c.wrapper.Unwrap(ctx, row.wrappedDEK, row.keyID, aad)
-		if err != nil {
-			return nil, fmt.Errorf("unwrap data key of credential %q: %w", name, err)
-		}
-		if aead, err = newAEAD(dek); err != nil {
-			return nil, fmt.Errorf("decrypt credential %q: malformed data key", name)
+		var err error
+		if aead, err = c.unwrapAEAD(ctx, name, row.keyID, row.wrappedDEK); err != nil {
+			return nil, err
 		}
 	} else {
 		if row.keyID == "" {
@@ -632,7 +710,11 @@ func (s *Server) PutCredential(ctx context.Context, name string, req PutCredenti
 	if err != nil {
 		return CredentialMetadata{}, err
 	}
-	return meta, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return CredentialMetadata{}, err
+	}
+	c.invalidateDEK(name)
+	return meta, nil
 }
 
 // DeleteCredential removes a credential, or returns errNotFound.
@@ -654,7 +736,13 @@ func (s *Server) DeleteCredential(ctx context.Context, name string) error {
 	} else if n != 1 {
 		return errNotFound
 	}
-	return tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	if c := s.cipher.Load(); c != nil {
+		c.invalidateDEK(name)
+	}
+	return nil
 }
 
 // RekeyCredentials re-seals every credential in this scope that is not yet
@@ -677,6 +765,7 @@ func (s *Server) RekeyCredentials(ctx context.Context) (int, error) {
 		}
 		moved += n
 		if done {
+			c.clearDEKCache()
 			return moved, nil
 		}
 	}
@@ -754,6 +843,48 @@ func (s *Server) checkCredentialAccess(ctx context.Context, in *submission) erro
 		}
 	}
 	return rows.Err()
+}
+
+// prewarmCredentials unwraps KMS-wrapped DEKs for the requested credentials
+// outside any DB transaction or pool lock, so claim() hits the in-memory DEK
+// cache in microseconds rather than holding the pool advisory lock across
+// remote KMS round-trips.
+func (s *Server) prewarmCredentials(ctx context.Context, names []string) error {
+	if len(names) == 0 {
+		return nil
+	}
+	c := s.cipher.Load()
+	if c == nil || c.wrapper == nil {
+		return nil
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT name, key_id, wrapped_dek FROM runner_broker_credentials WHERE scope=$1 AND name=ANY($2) AND wrapped_dek IS NOT NULL`, s.scope, textArray(names))
+	if err != nil {
+		return err
+	}
+	type wrappedRow struct {
+		name, keyID string
+		wrappedDEK  []byte
+	}
+	var pending []wrappedRow
+	for rows.Next() {
+		var r wrappedRow
+		if err := rows.Scan(&r.name, &r.keyID, &r.wrappedDEK); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if len(r.wrappedDEK) > 0 {
+			pending = append(pending, r)
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	for _, r := range pending {
+		if _, err := c.unwrapAEAD(ctx, r.name, r.keyID, r.wrappedDEK); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // resolveCredentials decrypts the requested credentials inside tx, in the

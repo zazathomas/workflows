@@ -141,14 +141,14 @@ test('renders pool health, enrolled workers, labels, heartbeats, active jobs, an
 
     const workerHeader = await screen.findByRole('rowheader', {name: /gpu-worker-01/});
     expect(workerHeader.firstElementChild).toHaveTextContent('gpu-worker-01');
-    const toggle = within(workerHeader).getByText('gpu-worker-01');
-    fireEvent.click(toggle);
-    expect(toggle.closest('details')).toHaveAttribute('open');
-    for (const value of ['10.0.1.7', '02:00:00:00:00:07', '203.0.113.7', '10.0.0.2', 'gpu, linux']) {
-        expect(within(workerHeader).getByText(value)).toBeVisible();
+    const trigger = within(workerHeader).getByRole('button', {name: 'gpu-worker-01'});
+    fireEvent.click(trigger);
+    const drawer = screen.getByRole('dialog', {name: 'gpu-worker-01'});
+    for (const value of ['10.0.1.7', '02:00:00:00:00:07', '203.0.113.7', '10.0.0.2', 'gpu', 'linux']) {
+        expect(within(drawer).getByText(value)).toBeVisible();
     }
-    fireEvent.click(toggle);
-    expect(toggle.closest('details')).not.toHaveAttribute('open');
+    fireEvent.click(within(drawer).getByRole('button', {name: 'Close remote runner details'}));
+    expect(screen.queryByRole('dialog', {name: 'gpu-worker-01'})).not.toBeInTheDocument();
     expect(screen.getByText('Healthy')).toBeInTheDocument();
     expect(screen.getByText('10s ago')).toBeInTheDocument();
     expect(screen.getAllByText('gpu').length).toBeGreaterThan(0);

@@ -1,14 +1,20 @@
-@import 'node_modules/argo-ui/src/styles/config';
-
 .workflow-drawer {
     width: 100%;
-    margin: 0 15px;
-    padding: 1.5em 15px;
+    padding: var(--space-4) var(--space-5);
     border-top: 1px solid var(--border);
     border-radius: 0 0 var(--radius-lg) var(--radius-lg);
-    background-color: var(--surface);
+    background-color: var(--surface-sunken);
     font-size: var(--text-sm);
-    line-height: 30px;
+    line-height: 1.5;
+
+    &__title {
+        margin-bottom: var(--space-2);
+        color: var(--accent);
+        font-size: var(--text-2xs);
+        font-weight: 700;
+        letter-spacing: 0.09em;
+        text-transform: uppercase;
+    }
 
     &__section {
         padding: 1em 0;

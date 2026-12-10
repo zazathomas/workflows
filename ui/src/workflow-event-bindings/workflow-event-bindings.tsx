@@ -1,10 +1,10 @@
 import {Page} from 'argo-ui/src/components/page/page';
-import {SlidingPanel} from 'argo-ui/src/components/sliding-panel/sliding-panel';
 import * as React from 'react';
 import {useContext, useEffect, useRef, useState} from 'react';
 import {RouteComponentProps} from 'react-router-dom';
 
 import {absoluteUrl, uiUrl} from '../shared/base';
+import {AccessibleSlidingPanel} from '../shared/components/accessible-sliding-panel';
 import {ErrorNotice} from '../shared/components/error-notice';
 import {InfoIcon} from '../shared/components/fa-icons';
 import {GraphPanel} from '../shared/components/graph/graph-panel';
@@ -108,7 +108,8 @@ export function WorkflowEventBindings({match, location, history}: RouteComponent
                     {title: 'Workflow Event Bindings', path: uiUrl('workflow-event-bindings')},
                     {title: namespace, path: uiUrl('workflow-event-bindings/' + namespace)}
                 ]
-            }}>
+            }}
+        >
             <PageHero
                 title='Workflow Event Bindings'
                 subtitle='Route incoming webhook events to the workflows they should launch.'
@@ -176,9 +177,18 @@ export function WorkflowEventBindings({match, location, history}: RouteComponent
                         <Footnote>
                             <InfoIcon /> {introductionText} {learnMore}.
                         </Footnote>
-                        <SlidingPanel isShown={!!selectedWorkflowEventBinding} onClose={() => setSelectedWorkflowEventBinding(null)}>
+                        <AccessibleSlidingPanel
+                            isShown={!!selectedWorkflowEventBinding}
+                            variant='drawer'
+                            size='lg'
+                            eyebrow='Workflow event binding'
+                            title={selected?.metadata?.name || 'Event binding'}
+                            subtitle={selected?.metadata?.namespace ? `ns/${selected.metadata.namespace}` : undefined}
+                            closeLabel='Close event binding inspector'
+                            onClose={() => setSelectedWorkflowEventBinding(null)}
+                        >
                             {selected && <SerializingObjectEditor value={selected} />}
-                        </SlidingPanel>
+                        </AccessibleSlidingPanel>
                     </>
                 )}
             </div>

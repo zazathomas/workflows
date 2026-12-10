@@ -1,9 +1,14 @@
 package static
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/argoproj/argo-workflows/v4/ui"
 )
 
 func TestReplaceBaseHRef(t *testing.T) {
@@ -115,4 +120,31 @@ func TestContentSecurityPolicy(t *testing.T) {
 	assert.Contains(t, contentSecurityPolicy("SAMEORIGIN"), "frame-ancestors 'self'")
 	// No X-Frame-Options (embedding allowed) means no frame-ancestors either.
 	assert.NotContains(t, contentSecurityPolicy(""), "frame-ancestors")
+}
+
+func TestFilesServerCachingAndCompression(t *testing.T) {
+	srv := NewFilesServer("/", false, "SAMEORIGIN", "", ui.Embedded)
+
+	// Index HTML: no-cache + ETag + gzip negotiation + 304 support
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	rec := httptest.NewRecorder()
+	srv.ServerFiles(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "no-cache", rec.Header().Get("Cache-Control"))
+	assert.NotEmpty(t, rec.Header().Get("ETag"))
+	assert.Contains(t, rec.Header().Get("Vary"), "Accept-Encoding")
+
+	// Conditional 304 on matching ETag
+	req304 := httptest.NewRequest(http.MethodGet, "/", nil)
+	req304.Header.Set("If-None-Match", rec.Header().Get("ETag"))
+	rec304 := httptest.NewRecorder()
+	srv.ServerFiles(rec304, req304)
+	assert.Equal(t, http.StatusNotModified, rec304.Code)
+
+	// Helper classification for hashed assets and fonts
+	assert.True(t, isImmutableAsset("/main.3a43dac168d042313624.js"))
+	assert.True(t, isImmutableAsset("/assets/fonts/fa-solid-900.woff2"))
+	assert.False(t, isImmutableAsset("/index.html"))
+	assert.False(t, isImmutableAsset("/assets/js/theme-boot.js"))
 }

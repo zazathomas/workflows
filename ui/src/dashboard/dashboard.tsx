@@ -85,16 +85,12 @@ export function Dashboard({match, history}: RouteComponentProps<any>) {
         setWorkflows(undefined);
         setError(undefined);
         setNext(undefined);
-        services.workflows
-            .runView(namespace, 'summary')
-            .then(list => {
+        Promise.all([services.workflows.runView(namespace, 'summary'), services.cronWorkflows.list(namespace, [])])
+            .then(([list, crons]) => {
                 if (disposed) return;
                 setWorkflows(list.items || []);
                 setNext(list.metadata?.continue);
-                return services.cronWorkflows.list(namespace, []).then(crons => {
-                    if (disposed) return;
-                    setCronWorkflows(crons || []);
-                });
+                setCronWorkflows(crons || []);
             })
             .catch(err => {
                 if (!disposed) setError(err);

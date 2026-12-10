@@ -1,7 +1,7 @@
-import {SlidingPanel} from 'argo-ui/src/components/sliding-panel/sliding-panel';
 import * as React from 'react';
 import {useState} from 'react';
 
+import {AccessibleSlidingPanel} from '../shared/components/accessible-sliding-panel';
 import {Tabs} from '../shared/components/accessible-tabs';
 import {Node} from '../shared/components/graph/types';
 import {Sensor} from '../shared/models';
@@ -27,13 +27,18 @@ export function SensorSidePanel({
     const [logTab, setLogTab] = useState<Node>(queryParams.get('logTab'));
 
     return (
-        <SlidingPanel isShown={isShown} onClose={onClose}>
+        <AccessibleSlidingPanel
+            isShown={isShown}
+            variant='drawer'
+            size='lg'
+            eyebrow='Sensor'
+            title={sensor ? `${sensor.metadata.name}${selectedTrigger ? '/' + selectedTrigger : ''}` : 'Sensor'}
+            subtitle={sensor ? `ns/${namespace}` : undefined}
+            closeLabel='Close sensor inspector'
+            onClose={onClose}
+        >
             {!!sensor && (
                 <div>
-                    <h4>
-                        {sensor.metadata.name}
-                        {selectedTrigger ? '/' + selectedTrigger : ''}
-                    </h4>
                     <Tabs
                         navTransparent={true}
                         selectedTabKey={logTab}
@@ -53,6 +58,6 @@ export function SensorSidePanel({
                     />
                 </div>
             )}
-        </SlidingPanel>
+        </AccessibleSlidingPanel>
     );
 }

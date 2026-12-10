@@ -2,12 +2,18 @@ package static
 
 import (
 	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"fmt"
 	"io/fs"
+	"mime"
 	"net/http"
+	"path"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/argoproj/argo-workflows/v4"
@@ -20,6 +26,17 @@ type FilesServer struct {
 	xframeOpts      string
 	corsAllowOrigin string
 	staticAssets    embed.FS
+	staticFS        fs.FS
+	fileServer      http.Handler
+
+	indexOnce  sync.Once
+	indexData  []byte
+	indexGzip  []byte
+	indexETag  string
+	indexErr   error
+	modTime    time.Time
+	buildETag  string
+	gzipCache  sync.Map // cleanPath -> []byte
 }
 
 // Matches the one `<base href="...">` tag, with or without a self-closing
@@ -28,8 +45,28 @@ type FilesServer struct {
 // document.
 var baseHRefRegex = regexp.MustCompile(`<base href="[^"]*"\s*/?>`)
 
+// Matches webpack content-hashed assets (e.g. main.a1b2c3d4e5f6.js, route-workflows.0123456789ab.css).
+var contentHashAssetRegex = regexp.MustCompile(`\.[0-9a-f]{8,}\.(js|css)$`)
+
 func NewFilesServer(baseHRef string, hsts bool, xframeOpts string, corsAllowOrigin string, staticAssets embed.FS) *FilesServer {
-	return &FilesServer{baseHRef, hsts, xframeOpts, corsAllowOrigin, staticAssets}
+	staticFS, _ := fs.Sub(staticAssets, ui.EMBED_PATH)
+	ver := argo.GetVersion()
+	modTime, err := time.Parse(ver.BuildDate, time.RFC3339)
+	if err != nil {
+		modTime = time.Now().UTC().Truncate(time.Second)
+	}
+	sum := sha256.Sum256([]byte(ver.Version + "|" + ver.GitCommit + "|" + ver.BuildDate))
+	return &FilesServer{
+		baseHRef:        baseHRef,
+		hsts:            hsts,
+		xframeOpts:      xframeOpts,
+		corsAllowOrigin: corsAllowOrigin,
+		staticAssets:    staticAssets,
+		staticFS:        staticFS,
+		fileServer:      http.FileServer(http.FS(staticFS)),
+		modTime:         modTime,
+		buildETag:       hex.EncodeToString(sum[:8]),
+	}
 }
 
 func (s *FilesServer) ServerFiles(w http.ResponseWriter, r *http.Request) {
@@ -53,22 +90,179 @@ func (s *FilesServer) ServerFiles(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Strict-Transport-Security", "max-age=31536000")
 	}
 
-	if r.URL.Path == "/" || !s.uiAssetExists(r.URL.Path) {
+	cleanPath := path.Clean("/" + r.URL.Path)
+	if cleanPath == "/" || strings.HasSuffix(cleanPath, ".br") || strings.HasSuffix(cleanPath, ".gz") || !s.uiAssetExists(cleanPath) {
+		s.serveIndex(w, r)
+		return
+	}
+
+	s.serveAsset(w, r, cleanPath)
+}
+
+func (s *FilesServer) loadIndex() {
+	s.indexOnce.Do(func() {
 		data, err := s.getIndexData()
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			s.indexErr = err
 			return
 		}
-
-		modTime, err := time.Parse(argo.GetVersion().BuildDate, time.RFC3339)
-		if err != nil {
-			modTime = time.Now()
+		s.indexData = data
+		sum := sha256.Sum256(data)
+		s.indexETag = `"` + hex.EncodeToString(sum[:12]) + `"`
+		if gz, err := gzipBytes(data); err == nil && len(gz) < len(data) {
+			s.indexGzip = gz
 		}
-		http.ServeContent(w, r, "index.html", modTime, bytes.NewReader(data))
-	} else {
-		staticFS, _ := fs.Sub(s.staticAssets, ui.EMBED_PATH)
-		http.FileServer(http.FS(staticFS)).ServeHTTP(w, r)
+	})
+}
+
+func (s *FilesServer) serveIndex(w http.ResponseWriter, r *http.Request) {
+	s.loadIndex()
+	if s.indexErr != nil {
+		http.Error(w, s.indexErr.Error(), http.StatusInternalServerError)
+		return
 	}
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Vary", "Accept-Encoding")
+	w.Header().Set("ETag", s.indexETag)
+	if matchesETag(r.Header.Get("If-None-Match"), s.indexETag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	if len(s.indexGzip) > 0 && acceptsEncoding(r.Header.Get("Accept-Encoding"), "gzip") {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Content-Encoding", "gzip")
+		w.Header().Set("Content-Length", fmt.Sprint(len(s.indexGzip)))
+		w.WriteHeader(http.StatusOK)
+		if r.Method != http.MethodHead {
+			_, _ = w.Write(s.indexGzip)
+		}
+		return
+	}
+	http.ServeContent(w, r, "index.html", s.modTime, bytes.NewReader(s.indexData))
+}
+
+func (s *FilesServer) serveAsset(w http.ResponseWriter, r *http.Request, cleanPath string) {
+	if isImmutableAsset(cleanPath) {
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	} else {
+		w.Header().Set("Cache-Control", "public, max-age=300")
+	}
+	pathHash := sha256.Sum256([]byte(cleanPath))
+	etag := fmt.Sprintf(`"%s-%x"`, s.buildETag, pathHash[:6])
+	w.Header().Set("ETag", etag)
+	w.Header().Set("Vary", "Accept-Encoding")
+	if matchesETag(r.Header.Get("If-None-Match"), etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+
+	ae := r.Header.Get("Accept-Encoding")
+	if acceptsEncoding(ae, "br") && s.uiAssetExists(cleanPath+".br") {
+		if raw, err := s.staticAssets.ReadFile(ui.EMBED_PATH + cleanPath + ".br"); err == nil {
+			s.writeEncodedAsset(w, r, cleanPath, "br", raw)
+			return
+		}
+	}
+	if acceptsEncoding(ae, "gzip") {
+		if s.uiAssetExists(cleanPath + ".gz") {
+			if raw, err := s.staticAssets.ReadFile(ui.EMBED_PATH + cleanPath + ".gz"); err == nil {
+				s.writeEncodedAsset(w, r, cleanPath, "gzip", raw)
+				return
+			}
+		}
+		if isCompressibleAsset(cleanPath) {
+			if gz := s.cachedGzip(cleanPath); len(gz) > 0 {
+				s.writeEncodedAsset(w, r, cleanPath, "gzip", gz)
+				return
+			}
+		}
+	}
+
+	s.fileServer.ServeHTTP(w, r)
+}
+
+func (s *FilesServer) writeEncodedAsset(w http.ResponseWriter, r *http.Request, cleanPath, encoding string, raw []byte) {
+	if ct := mime.TypeByExtension(path.Ext(cleanPath)); ct != "" {
+		w.Header().Set("Content-Type", ct)
+	}
+	w.Header().Set("Content-Encoding", encoding)
+	w.Header().Set("Content-Length", fmt.Sprint(len(raw)))
+	w.WriteHeader(http.StatusOK)
+	if r.Method != http.MethodHead {
+		_, _ = w.Write(raw)
+	}
+}
+
+func (s *FilesServer) cachedGzip(cleanPath string) []byte {
+	if v, ok := s.gzipCache.Load(cleanPath); ok {
+		return v.([]byte)
+	}
+	raw, err := s.staticAssets.ReadFile(ui.EMBED_PATH + cleanPath)
+	if err != nil || len(raw) < 1024 {
+		s.gzipCache.Store(cleanPath, []byte(nil))
+		return nil
+	}
+	gz, err := gzipBytes(raw)
+	if err != nil || len(gz) >= len(raw) {
+		s.gzipCache.Store(cleanPath, []byte(nil))
+		return nil
+	}
+	s.gzipCache.Store(cleanPath, gz)
+	return gz
+}
+
+func gzipBytes(raw []byte) ([]byte, error) {
+	var buf bytes.Buffer
+	gw, err := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+	if err != nil {
+		return nil, err
+	}
+	if _, err = gw.Write(raw); err != nil {
+		_ = gw.Close()
+		return nil, err
+	}
+	if err = gw.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+func isImmutableAsset(cleanPath string) bool {
+	return contentHashAssetRegex.MatchString(cleanPath) || strings.HasPrefix(cleanPath, "/assets/fonts/")
+}
+
+func isCompressibleAsset(cleanPath string) bool {
+	switch path.Ext(cleanPath) {
+	case ".js", ".css", ".json", ".svg", ".html", ".txt":
+		return true
+	}
+	return false
+}
+
+func acceptsEncoding(header, encoding string) bool {
+	for _, part := range strings.Split(header, ",") {
+		name, params, _ := strings.Cut(strings.TrimSpace(part), ";")
+		if strings.EqualFold(strings.TrimSpace(name), encoding) {
+			if strings.Contains(params, "q=0") && !strings.Contains(params, "q=0.") {
+				return false
+			}
+			return true
+		}
+	}
+	return false
+}
+
+func matchesETag(ifNoneMatch, etag string) bool {
+	if ifNoneMatch == "" {
+		return false
+	}
+	for _, part := range strings.Split(ifNoneMatch, ",") {
+		p := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(part), "W/"))
+		if p == etag || p == "*" {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *FilesServer) getIndexData() ([]byte, error) {

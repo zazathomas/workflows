@@ -284,6 +284,13 @@ func (e *Executor) Execute(ctx context.Context, job *api.JobSpec) api.Result {
 // token) are redacted from the stream before it leaves the host, across read
 // boundaries (see logRedactor). The returned channel closes when the pump has
 // fully drained the stream.
+const (
+	// logFlushBytes and logFlushInterval coalesce chatty container log reads
+	// into fewer signed broker POSTs while keeping live log latency low.
+	logFlushBytes    = 16 << 10
+	logFlushInterval = 250 * time.Millisecond
+)
+
 func (e *Executor) streamLogs(ctx context.Context, job *api.JobSpec, containerID string, secrets []string) chan struct{} {
 	done := make(chan struct{})
 	if e.transfers == nil {
@@ -302,42 +309,109 @@ func (e *Executor) streamLogs(ctx context.Context, job *api.JobSpec, containerID
 		// (the executor stops the container). The pump therefore drains the
 		// complete log before the result is returned; a cancelled job
 		// context only stops further uploads.
-		var offset int64
-		buf := make([]byte, api.MaxLogChunkBytes)
-		// The daemon multiplexes stdout and stderr into 8-byte framed
-		// records (stream byte, three zeros, big-endian length) that do not
-		// align with our reads: the demuxer keeps a partial frame for the
-		// next read instead of dropping it.
-		demuxer := &logDemuxer{}
-		redactor := newLogRedactor(secrets)
-		for {
-			n, readErr := stream.Read(buf)
-			if n > 0 {
-				data, err := demuxer.Decode(buf[:n])
-				if err != nil {
-					return
-				}
-				// Only the part of the decoded chunk that cannot begin a
-				// secret cut short by this read is uploaded; the rest is
-				// redacted with the next read.
-				data = redactor.Feed(data)
-				if len(data) > 0 {
-					if err := e.sendLogChunk(ctx, job, offset, data); err != nil {
-						// Best effort: stop streaming on permanent failure.
+		chunks := make(chan []byte, 4)
+		go func() {
+			defer close(chunks)
+			buf := make([]byte, api.MaxLogChunkBytes)
+			// The daemon multiplexes stdout and stderr into 8-byte framed
+			// records (stream byte, three zeros, big-endian length) that do not
+			// align with our reads: the demuxer keeps a partial frame for the
+			// next read instead of dropping it.
+			demuxer := &logDemuxer{}
+			redactor := newLogRedactor(secrets)
+			for {
+				n, readErr := stream.Read(buf)
+				if n > 0 {
+					data, decErr := demuxer.Decode(buf[:n])
+					if decErr != nil {
 						return
 					}
-					offset += int64(len(data))
+					// Only the part of the decoded chunk that cannot begin a
+					// secret cut short by this read is uploaded; the rest is
+					// redacted with the next read.
+					data = redactor.Feed(data)
+					if len(data) > 0 {
+						cp := append([]byte(nil), data...)
+						select {
+						case chunks <- cp:
+						case <-ctx.Done():
+							return
+						}
+					}
+				}
+				if readErr != nil {
+					// The stream ended, so nothing can complete a secret begun
+					// in the held-back tail: release it.
+					if tail := redactor.Flush(); len(tail) > 0 {
+						cp := append([]byte(nil), tail...)
+						select {
+						case chunks <- cp:
+						case <-ctx.Done():
+						}
+					}
+					return
+				}
+				if ctx.Err() != nil {
+					return
 				}
 			}
-			if readErr != nil {
-				// The stream ended, so nothing can complete a secret begun
-				// in the held-back tail: release it.
-				if tail := redactor.Flush(); len(tail) > 0 {
-					_ = e.sendLogChunk(ctx, job, offset, tail)
-				}
-				return
+		}()
+
+		var (
+			offset  int64
+			pending []byte
+			timer   *time.Timer
+			timerCh <-chan time.Time
+		)
+		stopTimer := func() {
+			if timer != nil {
+				timer.Stop()
+				timer = nil
+				timerCh = nil
 			}
-			if ctx.Err() != nil {
+		}
+		defer stopTimer()
+
+		flush := func() bool {
+			stopTimer()
+			for len(pending) > 0 {
+				n := min(len(pending), api.MaxLogChunkBytes)
+				if err := e.sendLogChunk(ctx, job, offset, pending[:n]); err != nil {
+					// Best effort: stop streaming on permanent failure.
+					return false
+				}
+				offset += int64(n)
+				pending = pending[n:]
+			}
+			pending = pending[:0]
+			return true
+		}
+
+		for {
+			select {
+			case data, ok := <-chunks:
+				if !ok {
+					_ = flush()
+					return
+				}
+				if len(pending) == 0 && timer == nil {
+					timer = time.NewTimer(logFlushInterval)
+					timerCh = timer.C
+				}
+				pending = append(pending, data...)
+				if len(pending) >= logFlushBytes {
+					if !flush() {
+						_ = stream.Close()
+						return
+					}
+				}
+			case <-timerCh:
+				if !flush() {
+					_ = stream.Close()
+					return
+				}
+			case <-ctx.Done():
+				_ = stream.Close()
 				return
 			}
 		}

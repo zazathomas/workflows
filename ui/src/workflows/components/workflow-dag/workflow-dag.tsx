@@ -56,6 +56,17 @@ const classNames = (() => {
 
 export class WorkflowDag extends React.Component<WorkflowDagProps, WorkflowDagRenderOptions> {
     private graph: Graph;
+    private cachedTags: {[key: string]: boolean} = {};
+    private lastBuildDeps?: {
+        nodes: {[nodeId: string]: NodeStatus};
+        workflowName: string;
+        artifactRepositoryRef?: ArtifactRepositoryRefStatus;
+        expandNodes: Set<string>;
+        showArtifacts: boolean;
+        showInvokingTemplateName: boolean;
+        showTemplateRefsGrouping: boolean;
+        hideHealthyNodes: boolean;
+    };
 
     constructor(props: Readonly<WorkflowDagProps>) {
         super(props);
@@ -72,11 +83,39 @@ export class WorkflowDag extends React.Component<WorkflowDagProps, WorkflowDagRe
         return this.props.artifactRepositoryRef?.artifactRepository || {};
     }
 
-    public render() {
+    private ensureGraph() {
+        const d = this.lastBuildDeps;
+        if (
+            d &&
+            d.nodes === this.props.nodes &&
+            d.workflowName === this.props.workflowName &&
+            d.artifactRepositoryRef === this.props.artifactRepositoryRef &&
+            d.expandNodes === this.state.expandNodes &&
+            d.showArtifacts === this.state.showArtifacts &&
+            d.showInvokingTemplateName === this.state.showInvokingTemplateName &&
+            d.showTemplateRefsGrouping === this.state.showTemplateRefsGrouping &&
+            d.hideHealthyNodes === this.state.hideHealthyNodes
+        ) {
+            return;
+        }
         this.prepareGraph();
-
         const tags: {[key: string]: boolean} = {};
         Object.values(this.props.nodes || {}).forEach(n => (tags[getNodeLabelTemplateName(n)] = true));
+        this.cachedTags = tags;
+        this.lastBuildDeps = {
+            nodes: this.props.nodes,
+            workflowName: this.props.workflowName,
+            artifactRepositoryRef: this.props.artifactRepositoryRef,
+            expandNodes: this.state.expandNodes,
+            showArtifacts: this.state.showArtifacts,
+            showInvokingTemplateName: this.state.showInvokingTemplateName,
+            showTemplateRefsGrouping: this.state.showTemplateRefsGrouping,
+            hideHealthyNodes: this.state.hideHealthyNodes
+        };
+    }
+
+    public render() {
+        this.ensureGraph();
 
         return (
             <GraphPanel
@@ -87,7 +126,7 @@ export class WorkflowDag extends React.Component<WorkflowDagProps, WorkflowDagRe
                 nodeClassNamesTitle={'Node Phase'}
                 nodeClassNames={classNames}
                 nodeTagsTitle={'Template'}
-                nodeTags={tags}
+                nodeTags={this.cachedTags}
                 nodeSize={this.props.nodeSize || 32}
                 defaultIconShape='circle'
                 hideNodeTypes={true}
@@ -152,15 +191,28 @@ export class WorkflowDag extends React.Component<WorkflowDagProps, WorkflowDagRe
         }
 
         const allNodes = this.props.nodes;
+        // Pre-index boundaryID -> children in O(N) instead of O(N^2) scanning allNodes per node.
+        let childrenByBoundary: Map<string, string[]> | undefined;
+        if (this.state.showTemplateRefsGrouping) {
+            childrenByBoundary = new Map<string, string[]>();
+            for (const node of Object.values(allNodes)) {
+                if (node.boundaryID && genres[node.type]) {
+                    let list = childrenByBoundary.get(node.boundaryID);
+                    if (!list) {
+                        list = [];
+                        childrenByBoundary.set(node.boundaryID, list);
+                    }
+                    list.push(node.id);
+                }
+            }
+        }
         const getChildren = (nodeId: string): string[] => {
             if (!allNodes[nodeId] || !allNodes[nodeId].children) {
                 return [];
             }
 
-            if (this.state.showTemplateRefsGrouping) {
-                return Object.values(allNodes)
-                    .filter(node => node.boundaryID === nodeId && genres[node.type])
-                    .map(node => node.id);
+            if (childrenByBoundary) {
+                return childrenByBoundary.get(nodeId) || [];
             }
 
             return allNodes[nodeId].children.filter(child => allNodes[child]);

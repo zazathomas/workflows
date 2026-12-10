@@ -15,7 +15,9 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierr "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/tools/cache"
 
 	"github.com/argoproj/argo-workflows/v4/errors"
@@ -61,6 +63,7 @@ type workflowServer struct {
 	wfArchive             sqldb.WorkflowArchive
 	wfLister              store.WorkflowLister
 	wfReflector           *cache.Reflector
+	watchHub              *workflowWatchHub
 	wftmplStore           servertypes.WorkflowTemplateStore
 	cwftmplStore          servertypes.ClusterWorkflowTemplateStore
 	wfDefaults            *wfv1.Workflow
@@ -83,9 +86,11 @@ func NewServer(ctx context.Context, instanceIDService instanceid.Service, offloa
 		artifactRepositories:  artifactRepositories,
 	}
 	if wfStore != nil && namespace != nil {
+		hub := newWorkflowWatchHub(wfStore)
 		lw := informerutil.WorkflowListWatch(wfClientSet.ArgoprojV1alpha1().Workflows(*namespace), instanceIDService, "api")
-		wfReflector := cache.NewReflector(lw, &wfv1.Workflow{}, wfStore, reSyncDuration)
+		wfReflector := cache.NewReflector(lw, &wfv1.Workflow{}, hub, reSyncDuration)
 		ws.wfReflector = wfReflector
+		ws.watchHub = hub
 	}
 	return ws
 }
@@ -331,9 +336,10 @@ func (s *workflowServer) WatchWorkflows(req *workflowpkg.WatchWorkflowsRequest, 
 	ctx := ws.Context()
 	wfClient := auth.GetWfClient(ctx)
 	opts := &metav1.ListOptions{}
+	var wfName string
 	if req.ListOptions != nil {
 		opts = req.ListOptions
-		wfName := argoutil.RecoverWorkflowNameFromSelectorStringIfAny(opts.FieldSelector)
+		wfName = argoutil.RecoverWorkflowNameFromSelectorStringIfAny(opts.FieldSelector)
 		if wfName != "" {
 			// If we are using an alias (such as `@latest`) we need to dereference it.
 			// s.getWorkflow does that for us
@@ -341,16 +347,47 @@ func (s *workflowServer) WatchWorkflows(req *workflowpkg.WatchWorkflowsRequest, 
 			if err != nil {
 				return sutils.ToStatusError(err, codes.Internal)
 			}
+			wfName = wf.Name
 			opts.FieldSelector = argoutil.GenerateFieldSelectorFromWorkflowName(wf.Name)
 		}
 	}
 	s.instanceIDService.With(opts)
-	wfIf := wfClient.ArgoprojV1alpha1().Workflows(req.Namespace)
-	watch, err := wfIf.Watch(ctx, *opts)
-	if err != nil {
-		return sutils.ToStatusError(err, codes.Internal)
+
+	var (
+		resultCh <-chan watch.Event
+		stopFn   func()
+		fromHub  bool
+	)
+	// Fan out watches from argo-server's shared reflector hub whenever the hub
+	// is synced and the selector shape is supported (empty or metadata.name=...),
+	// turning N concurrent browser watches into 1 kube-apiserver watch.
+	if s.watchHub != nil && s.watchHub.IsSynced() &&
+		(opts.FieldSelector == "" || (wfName != "" && opts.FieldSelector == argoutil.GenerateFieldSelectorFromWorkflowName(wfName))) &&
+		(opts.ResourceVersion != "" || wfName != "") {
+		if sel, selErr := labels.Parse(opts.LabelSelector); selErr == nil {
+			allowed, authErr := auth.CanI(ctx, "watch", workflow.WorkflowPlural, req.Namespace, wfName)
+			if authErr != nil {
+				return sutils.ToStatusError(authErr, codes.Internal)
+			}
+			if !allowed {
+				return status.Error(codes.PermissionDenied, fmt.Sprintf("Permission denied, you are not allowed to watch workflows in namespace %q", req.Namespace))
+			}
+			sub, unsub := s.watchHub.Subscribe(req.Namespace, wfName, sel)
+			resultCh = sub.ch
+			stopFn = unsub
+			fromHub = true
+		}
 	}
-	defer watch.Stop()
+	if !fromHub {
+		wfIf := wfClient.ArgoprojV1alpha1().Workflows(req.Namespace)
+		w, err := wfIf.Watch(ctx, *opts)
+		if err != nil {
+			return sutils.ToStatusError(err, codes.Internal)
+		}
+		resultCh = w.ResultChan()
+		stopFn = w.Stop
+	}
+	defer stopFn()
 	cleaner := fields.NewCleaner(req.Fields).WithoutPrefix("result.object.")
 
 	clean := func(x *wfv1.Workflow) (*wfv1.Workflow, error) {
@@ -369,9 +406,7 @@ func (s *workflowServer) WatchWorkflows(req *workflowpkg.WatchWorkflowsRequest, 
 	// Eagerly send the headers so that we can begin our keepalive loop if no results are received
 	// immediately.  Without this, we cannot detect a streaming response, and we can't write to the
 	// response since a subsequent write by the stream causes an error.
-	err = ws.SendHeader(metadata.MD{})
-
-	if err != nil {
+	if err := ws.SendHeader(metadata.MD{}); err != nil {
 		return err
 	}
 
@@ -379,7 +414,7 @@ func (s *workflowServer) WatchWorkflows(req *workflowpkg.WatchWorkflowsRequest, 
 		select {
 		case <-ctx.Done():
 			return nil
-		case event, open := <-watch.ResultChan():
+		case event, open := <-resultCh:
 			if !open {
 				return sutils.ToStatusError(io.EOF, codes.ResourceExhausted)
 			}
@@ -390,6 +425,10 @@ func (s *workflowServer) WatchWorkflows(req *workflowpkg.WatchWorkflowsRequest, 
 				return sutils.ToStatusError(apierr.FromObject(event.Object), codes.Internal)
 			}
 			if !cleaner.WillExclude("status.nodes") {
+				if fromHub {
+					// Never mutate the shared workflow instance broadcast by the reflector hub.
+					wf = wf.DeepCopy()
+				}
 				if err := s.hydrator.Hydrate(ctx, wf); err != nil {
 					return sutils.ToStatusError(err, codes.Internal)
 				}
@@ -399,8 +438,7 @@ func (s *workflowServer) WatchWorkflows(req *workflowpkg.WatchWorkflowsRequest, 
 				return sutils.ToStatusError(fmt.Errorf("unable to CleanFields in request: %w", err), codes.Internal)
 			}
 			logger.WithFields(logging.Fields{"workflow": wf.Name, "type": event.Type, "phase": wf.Status.Phase}).Debug(ctx, "Sending workflow event")
-			err = ws.Send(&workflowpkg.WorkflowWatchEvent{Type: string(event.Type), Object: newWf})
-			if err != nil {
+			if err := ws.Send(&workflowpkg.WorkflowWatchEvent{Type: string(event.Type), Object: newWf}); err != nil {
 				return sutils.ToStatusError(err, codes.Internal)
 			}
 		}

@@ -1,9 +1,7 @@
-import {Checkbox} from 'argo-ui/src/components/checkbox';
 import React, {useContext, useState} from 'react';
 
 import {ErrorNotice} from '../../shared/components/error-notice';
 import {getValueFromParameter, ParametersInput} from '../../shared/components/parameters-input';
-import {Tooltip} from '../../shared/components/tooltip';
 import {Context} from '../../shared/context';
 import {Parameter, RetryOpts, Workflow} from '../../shared/models';
 import {services} from '../../shared/services';
@@ -15,6 +13,7 @@ interface Props {
     isArchived: boolean;
     isWorkflowInCluster: boolean;
     onRetrySuccess: () => void;
+    onCancel?: () => void;
 }
 
 export function RetryWorkflowNode(props: Props) {
@@ -23,8 +22,13 @@ export function RetryWorkflowNode(props: Props) {
     const [restartSuccessful, setRestartSuccessful] = useState(false);
     const [workflowParameters, setWorkflowParameters] = useState<Parameter[]>(structuredClone(props.workflow.spec.arguments.parameters || []));
     const [error, setError] = useState<Error>();
+    const [isSubmitting, setIsSubmitting] = useState(false);
 
     async function submit() {
+        if (isSubmitting) {
+            return;
+        }
+        setIsSubmitting(true);
         const parameters: RetryOpts['parameters'] = overrideParameters
             ? [...workflowParameters.filter(p => getValueFromParameter(p) !== undefined).map(p => p.name + '=' + getValueFromParameter(p))]
             : [];
@@ -43,62 +47,90 @@ export function RetryWorkflowNode(props: Props) {
             props.onRetrySuccess();
         } catch (err) {
             setError(err);
+            setIsSubmitting(false);
+        }
+    }
+
+    function handleSubmit(event: React.FormEvent) {
+        event.preventDefault();
+        submit();
+    }
+
+    function handleKeyDown(event: React.KeyboardEvent) {
+        if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+            event.preventDefault();
+            submit();
         }
     }
 
     return (
-        <div style={{padding: 16}}>
-            <h4>Retry Node</h4>
-            <h5>
-                {props.workflow.metadata.namespace}/{props.nodeId}
-            </h5>
-
-            <p>Note: Retrying this node will re-execute this node and all downstream nodes.</p>
-
-            {error && <ErrorNotice error={error} />}
-            <div className='white-box' style={{overflow: 'auto', maxHeight: '55vh'}}>
-                {/* Override Parameters */}
-                <div key='override-parameters' style={{marginBottom: 25}}>
-                    <label>Override Parameters</label>
-                    <div className='columns small-9'>
-                        <Checkbox checked={overrideParameters} onChange={setOverrideParameters} />
-                    </div>
+        <form className='console-form' onSubmit={handleSubmit} onKeyDown={handleKeyDown} noValidate>
+            <header className='console-form__header'>
+                <p className='ui-eyebrow'>Step action</p>
+                <h2 className='console-form__title'>Retry Node</h2>
+                <div className='console-form__meta'>
+                    <span className='console-form__pill console-form__pill--mono'>{props.nodeId}</span>
+                    <span className='console-form__pill console-form__pill--mono'>ns/{props.workflow.metadata.namespace}</span>
                 </div>
+            </header>
 
-                {overrideParameters && (
-                    <div key='parameters' style={{marginBottom: 25}}>
-                        <label>Parameters</label>
-                        {workflowParameters.length > 0 ? (
-                            <ParametersInput parameters={workflowParameters} onChange={setWorkflowParameters} />
-                        ) : (
-                            <>
-                                <br />
-                                <label>No parameters</label>
-                            </>
-                        )}
-                    </div>
-                )}
+            <div className='console-form__warning' role='note'>
+                <i className='fa fa-info-circle' aria-hidden='true' />
+                <span>Retrying this node will re-execute this node and all downstream nodes.</span>
+            </div>
 
-                {/* Restart Successful */}
-                <div key='restart-successful' style={{marginBottom: 25}}>
-                    <label>
-                        Restart Successful{' '}
-                        <Tooltip content='Leaving this box unchecked avoids re-running nodes that have run successfully before'>
-                            <i className='fa fa-question-circle' style={{marginLeft: 4}} />
-                        </Tooltip>
+            {error && (
+                <div role='alert'>
+                    <ErrorNotice error={error} />
+                </div>
+            )}
+
+            <fieldset className='console-form__section'>
+                <legend className='console-form__legend'>Options</legend>
+                <div className='console-form__card'>
+                    <label className='console-form__toggle-card' htmlFor='retry-node-override-parameters'>
+                        <input id='retry-node-override-parameters' type='checkbox' checked={overrideParameters} onChange={event => setOverrideParameters(event.target.checked)} />
+                        <span className='console-form__toggle-body'>
+                            <strong>Override Parameters</strong>
+                            <small>Edit workflow parameters before re-running this branch.</small>
+                        </span>
                     </label>
-                    <div className='columns small-9'>
-                        <Checkbox checked={restartSuccessful} onChange={setRestartSuccessful} />
-                    </div>
-                </div>
 
-                {/* Retry button */}
-                <div key='retry'>
-                    <button onClick={submit} className='argo-button argo-button--base'>
-                        <i className='fa fa-undo-alt' /> Retry
+                    {overrideParameters && (
+                        <div className='console-form__field'>
+                            {workflowParameters.length > 0 ? (
+                                <ParametersInput parameters={workflowParameters} onChange={setWorkflowParameters} />
+                            ) : (
+                                <span className='console-form__empty'>No parameters</span>
+                            )}
+                        </div>
+                    )}
+
+                    <label className='console-form__toggle-card' htmlFor='retry-node-restart-successful'>
+                        <input id='retry-node-restart-successful' type='checkbox' checked={restartSuccessful} onChange={event => setRestartSuccessful(event.target.checked)} />
+                        <span className='console-form__toggle-body'>
+                            <strong>Restart Successful</strong>
+                            <small>Leaving this unchecked avoids re-running nodes that have already succeeded.</small>
+                        </span>
+                    </label>
+                </div>
+            </fieldset>
+
+            <footer className='console-form__footer'>
+                <span className='console-form__shortcut'>
+                    <kbd>⌘</kbd>+<kbd>↵</kbd> to submit
+                </span>
+                <div className='console-form__actions'>
+                    {props.onCancel && (
+                        <button type='button' className='argo-button argo-button--base-o' onClick={props.onCancel}>
+                            Cancel
+                        </button>
+                    )}
+                    <button type='submit' className='argo-button argo-button--base' disabled={isSubmitting} aria-busy={isSubmitting}>
+                        <i className='fa fa-undo-alt' aria-hidden='true' /> {isSubmitting ? 'Retrying...' : 'Retry'}
                     </button>
                 </div>
-            </div>
-        </div>
+            </footer>
+        </form>
     );
 }

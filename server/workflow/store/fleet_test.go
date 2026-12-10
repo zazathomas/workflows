@@ -16,7 +16,7 @@ import (
 func TestFleetSubstringFiltersBeforePagination(t *testing.T) {
 	s, err := NewSQLiteStore(instanceid.NewService(""))
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = s.conn.Close() })
+	t.Cleanup(func() { _ = s.Close() })
 	var snapshot []any
 	for i, title := range []string{"Preflight 100%_!", "Preflight 100aa", "Another 100%_!"} {
 		name := fmt.Sprintf("run-%d", i)

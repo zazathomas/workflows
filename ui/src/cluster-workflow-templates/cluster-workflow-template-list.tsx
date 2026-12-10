@@ -1,10 +1,10 @@
 import {Page} from 'argo-ui/src/components/page/page';
-import {SlidingPanel} from 'argo-ui/src/components/sliding-panel/sliding-panel';
 import * as React from 'react';
 import {useContext, useEffect, useState} from 'react';
 import {Link, RouteComponentProps} from 'react-router-dom';
 
 import {uiUrl} from '../shared/base';
+import {AccessibleSlidingPanel} from '../shared/components/accessible-sliding-panel';
 import {ErrorNotice} from '../shared/components/error-notice';
 import {ExampleManifests} from '../shared/components/example-manifests';
 import {InfoIcon} from '../shared/components/fa-icons';
@@ -129,16 +129,25 @@ export function ClusterWorkflowTemplateList({history, location}: RouteComponentP
                         }
                     ]
                 }
-            }}>
+            }}
+        >
             <PageHero
                 title='Cluster Workflow Templates'
                 subtitle='Cluster-scoped templates that any namespace can run as a job, subject to permissions.'
                 pills={templates ? [{label: `${templates.length} ${templates.length === 1 ? 'template' : 'templates'}`}] : undefined}
             />
             <div className='cluster-workflow-templates-list'>{renderTemplates()}</div>
-            <SlidingPanel isShown={sidePanel !== null} onClose={() => setSidePanel(null)}>
+            <AccessibleSlidingPanel
+                isShown={sidePanel !== null}
+                variant='modal'
+                size='xl'
+                eyebrow='Templates'
+                title='Create cluster workflow template'
+                closeLabel='Close create cluster workflow template'
+                onClose={() => setSidePanel(null)}
+            >
                 <ClusterWorkflowTemplateCreator onCreate={wf => navigation.goto(uiUrl(`cluster-workflow-templates/${wf.metadata.name}`))} />
-            </SlidingPanel>
+            </AccessibleSlidingPanel>
         </Page>
     );
 }

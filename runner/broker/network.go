@@ -23,6 +23,8 @@ func (s *Server) recordClaim(ctx context.Context, worker string, raw []byte, rem
 	if addr, err := netip.ParseAddrPort(remote); err == nil {
 		peer = addr.Addr().Unmap().String()
 	}
-	_, err = s.db.ExecContext(ctx, `UPDATE runner_broker_workers SET last_seen=clock_timestamp(),network=$3::jsonb,peer_ip=$4 WHERE id=$1 AND scope=$2 AND active`, worker, s.scope, string(data), peer)
+	_, err = s.db.ExecContext(ctx, `UPDATE runner_broker_workers SET last_seen=clock_timestamp(),network=$3::jsonb,peer_ip=$4
+		WHERE id=$1 AND scope=$2 AND active
+		AND (last_seen IS NULL OR last_seen < clock_timestamp() - interval '15 seconds' OR network IS DISTINCT FROM $3::jsonb OR peer_ip <> $4)`, worker, s.scope, string(data), peer)
 	return err
 }

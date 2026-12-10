@@ -33,18 +33,18 @@ export function ParametersInput(props: ParametersInputProps) {
     }
 
     return (
-        <>
+        <div className='console-form__grid'>
             {props.parameters.map((parameter, index) => {
                 const inputId = `parameter-${parameter.name}-${index}`;
                 const descriptionId = `${inputId}-description`;
                 const required = isRequired(parameter);
                 const value = getValueFromParameter(parameter);
                 return (
-                    <div key={parameter.name + '_' + index} style={{marginBottom: 14}}>
+                    <div key={parameter.name + '_' + index} className='console-form__field parameter-field'>
                         <div className='parameter-label'>
-                            <label htmlFor={inputId}>
+                            <label className='console-form__label' htmlFor={inputId}>
                                 {parameter.name}
-                                {required && <span> (required)</span>}
+                                {required && <span className='console-form__required'> (required)</span>}
                             </label>
                             <ParameterDescription id={descriptionId} description={parameter.description} />
                         </div>
@@ -58,8 +58,12 @@ export function ParametersInput(props: ParametersInputProps) {
                         ) : (
                             <textarea
                                 id={inputId}
-                                className='argo-field'
+                                className='argo-field parameter-field__input'
+                                rows={1}
                                 value={value}
+                                autoCorrect='off'
+                                autoCapitalize='none'
+                                spellCheck={false}
                                 aria-required={required}
                                 aria-describedby={parameter.description ? descriptionId : undefined}
                                 onChange={event => onParameterChange(parameter, event.target.value)}
@@ -68,6 +72,6 @@ export function ParametersInput(props: ParametersInputProps) {
                     </div>
                 );
             })}
-        </>
+        </div>
     );
 }

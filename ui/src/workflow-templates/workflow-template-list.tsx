@@ -259,7 +259,8 @@ export function WorkflowTemplateList({match, location, history}: RouteComponentP
                         }
                     ]
                 }
-            }}>
+            }}
+        >
             <PageHero
                 title='Jobs'
                 subtitle='Reusable workflow templates you can launch with parameters or attach to schedules.'
@@ -372,7 +373,14 @@ export function WorkflowTemplateList({match, location, history}: RouteComponentP
                     {jobType !== 'cluster' && templates && !error && <PaginationPanel onChange={setPagination} pagination={pagination} numRecords={null} />}
                 </div>
             </div>
-            <AccessibleSlidingPanel isShown={sidePanel} onClose={() => setSidePanel(false)} closeLabel='Close create job template' isMiddle={!editorType}>
+            <AccessibleSlidingPanel
+                isShown={sidePanel}
+                variant='modal'
+                size={editorType ? 'xl' : 'md'}
+                onClose={() => setSidePanel(false)}
+                closeLabel='Close create job template'
+                isMiddle={!editorType}
+            >
                 {!editorType ? (
                     <div className='job-template-chooser'>
                         <h2>Create job template</h2>

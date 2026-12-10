@@ -1,4 +1,13 @@
-@import 'node_modules/argo-ui/src/styles/config';
+.parameter-field {
+    min-width: 0;
+
+    &__input {
+        min-height: 36px;
+        resize: vertical;
+        font-family: var(--font-mono);
+        font-size: var(--text-sm);
+    }
+}
 
 .parameter-label {
     display: flex;

@@ -1,10 +1,10 @@
 import {Page} from 'argo-ui/src/components/page/page';
-import {SlidingPanel} from 'argo-ui/src/components/sliding-panel/sliding-panel';
 import * as React from 'react';
 import {useContext, useEffect, useRef, useState} from 'react';
 import {RouteComponentProps} from 'react-router-dom';
 
 import {uiUrl} from '../shared/base';
+import {AccessibleSlidingPanel} from '../shared/components/accessible-sliding-panel';
 import {ErrorNotice} from '../shared/components/error-notice';
 import {ExampleManifests} from '../shared/components/example-manifests';
 import {InfoIcon} from '../shared/components/fa-icons';
@@ -136,7 +136,8 @@ export function CronWorkflowList({match, location, history}: RouteComponentProps
                         }
                     ]
                 }
-            }}>
+            }}
+        >
             <PageHero
                 title='Schedules'
                 subtitle='Cron-based job triggers with timezone handling, concurrency policies, and next-run previews.'
@@ -216,9 +217,17 @@ export function CronWorkflowList({match, location, history}: RouteComponentProps
                     )}
                 </div>
             </div>
-            <SlidingPanel isShown={sidePanel} onClose={() => setSidePanel(false)}>
+            <AccessibleSlidingPanel
+                isShown={sidePanel}
+                variant='modal'
+                size='xl'
+                eyebrow='Schedules'
+                title='Create schedule'
+                closeLabel='Close create schedule'
+                onClose={() => setSidePanel(false)}
+            >
                 <CronWorkflowCreator namespace={namespace} onCreate={wf => navigation.goto(uiUrl(`cron-workflows/${wf.metadata.namespace}/${wf.metadata.name}`))} />
-            </SlidingPanel>
+            </AccessibleSlidingPanel>
         </Page>
     );
 }

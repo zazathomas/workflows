@@ -223,6 +223,10 @@ func parseGCPKMS(rest string) (kmsConfig, error) {
 // an optional PEM file, TLS 1.2 or later, a bounded timeout and no redirects.
 func kmsClient(caCert string) (*http.Client, error) {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.ForceAttemptHTTP2 = true
+	transport.MaxIdleConns = 64
+	transport.MaxIdleConnsPerHost = 32
+	transport.IdleConnTimeout = 90 * time.Second
 	transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
 	if caCert != "" {
 		pem, err := os.ReadFile(caCert)

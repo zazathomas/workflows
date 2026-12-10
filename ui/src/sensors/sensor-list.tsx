@@ -1,5 +1,4 @@
 import {Page} from 'argo-ui/src/components/page/page';
-import {SlidingPanel} from 'argo-ui/src/components/sliding-panel/sliding-panel';
 import classNames from 'classnames';
 import * as React from 'react';
 import {useContext, useEffect, useRef, useState} from 'react';
@@ -7,6 +6,7 @@ import {Link, RouteComponentProps} from 'react-router-dom';
 
 import {ID} from '../event-flow/id';
 import {uiUrl} from '../shared/base';
+import {AccessibleSlidingPanel} from '../shared/components/accessible-sliding-panel';
 import {ErrorNotice} from '../shared/components/error-notice';
 import {Node} from '../shared/components/graph/types';
 import {Loading} from '../shared/components/loading';
@@ -113,7 +113,8 @@ export function SensorList({match, location, history}: RouteComponentProps<any>)
                         }
                     ]
                 }
-            }}>
+            }}
+        >
             <PageHero
                 title='Sensors'
                 subtitle='Listeners that watch the event bus and trigger workflows or other actions when the right event arrives.'
@@ -160,7 +161,8 @@ export function SensorList({match, location, history}: RouteComponentProps<any>)
                                 <Link
                                     className='row argo-table-list__row'
                                     key={`${s.metadata.namespace}/${s.metadata.name}`}
-                                    to={uiUrl(`sensors/${s.metadata.namespace}/${s.metadata.name}`)}>
+                                    to={uiUrl(`sensors/${s.metadata.namespace}/${s.metadata.name}`)}
+                                >
                                     <div className='columns small-1'>
                                         <i className={classNames('fa', statusIconClasses(s.status != null ? s.status.conditions : [], 'fa-satellite-dish'))} aria-hidden='true' />
                                     </div>
@@ -174,7 +176,8 @@ export function SensorList({match, location, history}: RouteComponentProps<any>)
                                             onClick={e => {
                                                 e.preventDefault();
                                                 setSelectedNode(`${s.metadata.namespace}/Sensor/${s.metadata.name}`);
-                                            }}>
+                                            }}
+                                        >
                                             <i className='fa fa-bars' />
                                         </div>
                                     </div>
@@ -186,9 +189,17 @@ export function SensorList({match, location, history}: RouteComponentProps<any>)
                         </Footnote>
                     </>
                 )}
-                <SlidingPanel isShown={sidePanel} onClose={() => setSidePanel(false)}>
+                <AccessibleSlidingPanel
+                    isShown={sidePanel}
+                    variant='modal'
+                    size='xl'
+                    eyebrow='Events'
+                    title='Create sensor'
+                    closeLabel='Close create sensor'
+                    onClose={() => setSidePanel(false)}
+                >
                     <SensorCreator namespace={namespace} onCreate={s => navigation.goto(uiUrl(`sensors/${s.metadata.namespace}/${s.metadata.name}`))} />
-                </SlidingPanel>
+                </AccessibleSlidingPanel>
                 {!!selectedNode && (
                     <SensorSidePanel
                         isShown={!!selectedNode}

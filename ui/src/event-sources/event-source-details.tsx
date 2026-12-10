@@ -1,12 +1,12 @@
 import {NotificationType} from 'argo-ui/src/components/notifications/notifications';
 import {Page} from 'argo-ui/src/components/page/page';
-import {SlidingPanel} from 'argo-ui/src/components/sliding-panel/sliding-panel';
 import * as React from 'react';
 import {useContext, useEffect, useRef, useState} from 'react';
 import {RouteComponentProps} from 'react-router';
 
 import {ID} from '../event-flow/id';
 import {uiUrl} from '../shared/base';
+import {AccessibleSlidingPanel} from '../shared/components/accessible-sliding-panel';
 import {Tabs} from '../shared/components/accessible-tabs';
 import {ErrorNotice} from '../shared/components/error-notice';
 import {Loading} from '../shared/components/loading';
@@ -136,7 +136,8 @@ export function EventSourceDetails({history, location, match}: RouteComponentPro
                         }
                     ]
                 }
-            }}>
+            }}
+        >
             <>
                 <ErrorNotice error={error} />
                 {!eventSource ? (
@@ -154,13 +155,18 @@ export function EventSourceDetails({history, location, match}: RouteComponentPro
                     />
                 )}
             </>
-            <SlidingPanel isShown={!!selected} onClose={() => setSelectedNode(null)}>
+            <AccessibleSlidingPanel
+                isShown={!!selected}
+                variant='drawer'
+                size='lg'
+                eyebrow='Event source'
+                title={selected ? `${selected.name}${selected.key ? '/' + selected.key : ''}` : 'Event source'}
+                subtitle={selected ? `ns/${selected.namespace}` : undefined}
+                closeLabel='Close event source inspector'
+                onClose={() => setSelectedNode(null)}
+            >
                 {!!selectedNode && (
                     <div>
-                        <h4>
-                            {selected.name}
-                            {selected.key ? '/' + selected.key : ''}
-                        </h4>
                         <Tabs
                             navTransparent={true}
                             selectedTabKey={tab}
@@ -180,7 +186,7 @@ export function EventSourceDetails({history, location, match}: RouteComponentPro
                         />
                     </div>
                 )}
-            </SlidingPanel>
+            </AccessibleSlidingPanel>
         </Page>
     );
 }

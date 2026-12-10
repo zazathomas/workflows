@@ -24,6 +24,13 @@ var runViewLatency = promauto.NewHistogramVec(prometheus.HistogramOpts{
 	Help: "Latency of authorized fork run-view requests.",
 }, []string{"view"})
 
+// WorkflowSummaryLister is an optional fast path implemented by SQLiteStore to
+// project compact workflow summaries straight from indexed columns without
+// unmarshaling full workflow JSON blobs.
+type WorkflowSummaryLister interface {
+	ListWorkflowSummaries(ctx context.Context, namespace string, limit, offset int) (*wfv1.WorkflowList, error)
+}
+
 // RunView returns a compact summary projection from the server's reflected
 // Workflow store. Projections omit Workflow specs, parameters, and node status.
 type RunView struct {
@@ -32,7 +39,7 @@ type RunView struct {
 }
 
 func NewRunView(lister store.WorkflowLister) *RunView {
-	return &RunView{store: lister, slots: make(chan struct{}, 8)}
+	return &RunView{store: lister, slots: make(chan struct{}, 64)}
 }
 
 func (h *RunView) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -85,20 +92,33 @@ func (h *RunView) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	started := time.Now()
 	defer func() { runViewLatency.WithLabelValues(view).Observe(time.Since(started).Seconds()) }()
-	opts := metav1.ListOptions{Limit: int64(limit + 1), Continue: strconv.Itoa(offset)}
-	list, err := h.store.ListWorkflows(ctx, namespace, "", "", "", opts)
+	var (
+		list      *wfv1.WorkflowList
+		projected bool
+	)
+	if summaryLister, ok := h.store.(WorkflowSummaryLister); ok {
+		list, err = summaryLister.ListWorkflowSummaries(ctx, namespace, limit+1, offset)
+		projected = true
+	} else {
+		opts := metav1.ListOptions{Limit: int64(limit + 1), Continue: strconv.Itoa(offset)}
+		list, err = h.store.ListWorkflows(ctx, namespace, "", "", "", opts)
+	}
 	if err != nil {
 		logging.RequireLoggerFromContext(ctx).WithError(err).Warn(ctx, "run view failed")
 		http.Error(w, "run view unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	out := wfv1.WorkflowList{Items: make([]wfv1.Workflow, 0, limit)}
+	out := wfv1.WorkflowList{Items: make([]wfv1.Workflow, 0, min(len(list.Items), limit))}
 	if len(list.Items) > limit {
 		out.Continue = strconv.Itoa(offset + limit)
 		list.Items = list.Items[:limit]
 	}
-	for i := range list.Items {
-		out.Items = append(out.Items, projectWorkflow(&list.Items[i]))
+	if projected {
+		out.Items = list.Items
+	} else {
+		for i := range list.Items {
+			out.Items = append(out.Items, projectWorkflow(&list.Items[i]))
+		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")

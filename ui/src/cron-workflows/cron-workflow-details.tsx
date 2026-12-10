@@ -1,11 +1,11 @@
 import {NotificationType} from 'argo-ui/src/components/notifications/notifications';
 import {Page} from 'argo-ui/src/components/page/page';
-import {SlidingPanel} from 'argo-ui/src/components/sliding-panel/sliding-panel';
 import * as React from 'react';
 import {useContext, useEffect, useRef, useState} from 'react';
 import {RouteComponentProps} from 'react-router';
 
 import {uiUrl} from '../shared/base';
+import {AccessibleSlidingPanel} from '../shared/components/accessible-sliding-panel';
 import {ErrorNotice} from '../shared/components/error-notice';
 import {openLinkWithKey} from '../shared/components/links';
 import {Loading} from '../shared/components/loading';
@@ -213,7 +213,8 @@ export function CronWorkflowDetails({match, location, history}: RouteComponentPr
                 actionMenu: {
                     items: getItems()
                 }
-            }}>
+            }}
+        >
             <>
                 <ErrorNotice error={error} />
                 {cronWorkflow && nextRuns.length > 0 && (
@@ -247,9 +248,17 @@ export function CronWorkflowDetails({match, location, history}: RouteComponentPr
                         showChanges={true}
                     />
                 )}
-                <SlidingPanel isShown={!!sidePanel} onClose={() => setSidePanel(null)}>
+                <AccessibleSlidingPanel
+                    isShown={!!sidePanel}
+                    variant='drawer'
+                    size='md'
+                    eyebrow='Share'
+                    title='Widget gallery'
+                    closeLabel='Close share panel'
+                    onClose={() => setSidePanel(null)}
+                >
                     {sidePanel === 'share' && <WidgetGallery namespace={namespace} label={'workflows.argoproj.io/cron-workflow=' + name} />}
-                </SlidingPanel>
+                </AccessibleSlidingPanel>
                 <>
                     <ErrorNotice error={error} />
                     {!workflows ? (

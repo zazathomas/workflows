@@ -635,11 +635,13 @@ export function WorkflowDetails({history, location, match}: RouteComponentProps<
                         {title: namespace, path: uiUrl('workflows/' + namespace)},
                         {title: workflowTitle, path: uiUrl('workflows/' + namespace + '/' + name)}
                     ]
-                }}>
+                }}
+            >
                 <h1 className='modern-visually-hidden'>{workflowTitle} workflow details</h1>
                 <div
                     className={classNames('workflow-details__command-bar', workflow?.status?.phase ? `workflow-details__command-bar--${workflow.status.phase.toLowerCase()}` : '')}
-                    aria-label='Workflow controls'>
+                    aria-label='Workflow controls'
+                >
                     <div className='workflow-details__actions'>
                         {primaryToolbarItems.map(item => (
                             <button type='button' className='argo-button argo-button--base workflow-details__primary-action' onClick={item.action} key={item.title as string}>
@@ -661,7 +663,8 @@ export function WorkflowDetails({history, location, match}: RouteComponentProps<
                                     <button type='button' className='argo-button argo-button--base-o' aria-expanded={opened} aria-haspopup='menu'>
                                         More actions <i className='fa fa-caret-down' aria-hidden='true' />
                                     </button>
-                                )}>
+                                )}
+                            >
                                 <ul className='workflow-details__more-menu' role='menu'>
                                     {secondaryToolbarItems.map(item => {
                                         const destructive = ['Stop', 'Terminate', 'Delete'].includes(item.title as string);
@@ -671,7 +674,8 @@ export function WorkflowDetails({history, location, match}: RouteComponentProps<
                                                     type='button'
                                                     role='menuitem'
                                                     className={classNames({'workflow-details__danger-action': destructive})}
-                                                    onClick={item.action}>
+                                                    onClick={item.action}
+                                                >
                                                     {item.iconClassName && <i className={item.iconClassName} aria-hidden='true' />} {item.title}
                                                 </button>
                                             </li>
@@ -704,7 +708,8 @@ export function WorkflowDetails({history, location, match}: RouteComponentProps<
                                 const tabs = event.currentTarget.querySelectorAll<HTMLElement>('[role=tab]');
                                 tabs[nextIndex]?.focus();
                             }
-                        }}>
+                        }}
+                    >
                         <button
                             type='button'
                             role='tab'
@@ -714,7 +719,8 @@ export function WorkflowDetails({history, location, match}: RouteComponentProps<
                             className={classNames({active: tab === 'summary'})}
                             onClick={() => setTab('summary')}
                             tabIndex={tab === 'summary' ? 0 : -1}
-                            title='Summary'>
+                            title='Summary'
+                        >
                             <i className='fa fa-columns' aria-hidden='true' />
                             <span>Overview</span>
                             {workflow && workflow.status.conditions && hasWarningConditionBadge(workflow.status.conditions) && <span className='badge' />}
@@ -728,7 +734,8 @@ export function WorkflowDetails({history, location, match}: RouteComponentProps<
                             className={classNames({active: tab === 'workflow'})}
                             onClick={() => setTab('workflow')}
                             tabIndex={tab === 'workflow' ? 0 : -1}
-                            title='Workflow graph'>
+                            title='Workflow graph'
+                        >
                             <i className='argo-icon-workflow' aria-hidden='true' />
                             <span>Graph</span>
                         </button>
@@ -741,7 +748,8 @@ export function WorkflowDetails({history, location, match}: RouteComponentProps<
                             className={classNames({active: tab === 'events'})}
                             onClick={() => setTab('events')}
                             tabIndex={tab === 'events' ? 0 : -1}
-                            title='Events'>
+                            title='Events'
+                        >
                             <i className='argo-icon-notification' aria-hidden='true' />
                             <span>Events</span>
                         </button>
@@ -754,7 +762,8 @@ export function WorkflowDetails({history, location, match}: RouteComponentProps<
                             className={classNames({active: tab === 'timeline'})}
                             onClick={() => setTab('timeline')}
                             tabIndex={tab === 'timeline' ? 0 : -1}
-                            title='Timeline'>
+                            title='Timeline'
+                        >
                             <i className='argo-icon-timeline' aria-hidden='true' />
                             <span>Timeline</span>
                         </button>
@@ -763,7 +772,8 @@ export function WorkflowDetails({history, location, match}: RouteComponentProps<
                                 className={classNames('workflow-details__live-indicator', {'workflow-details__live-indicator--offline': !isWatching})}
                                 role='status'
                                 aria-live='polite'
-                                aria-label={isWatching ? 'Live workflow updates connected' : 'Live workflow updates paused'}>
+                                aria-label={isWatching ? 'Live workflow updates connected' : 'Live workflow updates paused'}
+                            >
                                 <i className={`fa ${isWatching ? 'fa-circle' : 'fa-pause-circle'}`} aria-hidden='true' />
                                 <span>{isWatching ? 'Live' : 'Live updates paused'}</span>
                                 {lastUpdatedAt && <span className='workflow-details__live-updated'>Updated {lastUpdatedAt.toLocaleTimeString()}</span>}
@@ -792,7 +802,8 @@ export function WorkflowDetails({history, location, match}: RouteComponentProps<
                                             minWidth: !isSidePanelExpanded || isSidePanelAnimating ? 0 : `${INITIAL_SIDE_PANEL_WIDTH}px`,
                                             transition: isSidePanelAnimating ? `width ${ANIMATION_MS}ms` : 'unset',
                                             width: isSidePanelExpanded ? `${sidePanelWidth}px` : 0
-                                        }}>
+                                        }}
+                                    >
                                         <button
                                             className='workflow-details__step-info-close'
                                             aria-label='Close step details'
@@ -802,21 +813,13 @@ export function WorkflowDetails({history, location, match}: RouteComponentProps<
                                                 } else {
                                                     setNodeId(null);
                                                 }
-                                            }}>
+                                            }}
+                                        >
                                             <i className='argo-icon-close' />
                                         </button>
 
                                         <div className='workflow-details__step-info-drag-handle' {...sidePanelDragHandleProps} />
-                                        {selectedNode && showRetryNode && (
-                                            <RetryWorkflowNode
-                                                nodeId={selectedNode.id}
-                                                workflow={workflow}
-                                                isArchived={isArchivedWorkflow(workflow)}
-                                                isWorkflowInCluster={isWorkflowInCluster(workflow)}
-                                                onRetrySuccess={() => setShowRetryNode(false)}
-                                            />
-                                        )}
-                                        {selectedNode && !showRetryNode && (
+                                        {selectedNode && (
                                             <WorkflowNodeInfo
                                                 node={selectedNode}
                                                 onTabSelected={setNodePanelView}
@@ -839,12 +842,27 @@ export function WorkflowDetails({history, location, match}: RouteComponentProps<
                             ))}
                     </div>
                 </div>
+                {workflow && selectedNode && (
+                    <AccessibleSlidingPanel isShown={!!showRetryNode} variant='modal' size='md' closeLabel='Close retry node dialog' onClose={() => setShowRetryNode(false)}>
+                        <RetryWorkflowNode
+                            nodeId={selectedNode.id}
+                            workflow={workflow}
+                            isArchived={isArchivedWorkflow(workflow)}
+                            isWorkflowInCluster={isWorkflowInCluster(workflow)}
+                            onCancel={() => setShowRetryNode(false)}
+                            onRetrySuccess={() => setShowRetryNode(false)}
+                        />
+                    </AccessibleSlidingPanel>
+                )}
                 {workflow && (
                     <AccessibleSlidingPanel
                         isShown={!!sidePanel}
+                        variant={['resubmit', 'retry'].includes(parsedSidePanel.type) ? 'modal' : 'drawer'}
+                        size={['resubmit', 'retry'].includes(parsedSidePanel.type) ? 'md' : 'lg'}
                         closeLabel='Close workflow panel'
                         onClose={() => setSidePanel(null)}
-                        isMiddle={['resubmit', 'retry'].includes(parsedSidePanel.type)}>
+                        isMiddle={['resubmit', 'retry'].includes(parsedSidePanel.type)}
+                    >
                         {parsedSidePanel.type === 'logs' && (
                             <WorkflowLogsViewer
                                 workflow={workflow}
@@ -858,9 +876,16 @@ export function WorkflowDetails({history, location, match}: RouteComponentProps<
                         {parsedSidePanel.type === 'share' && <WidgetGallery namespace={namespace} name={name} />}
                         {parsedSidePanel.type === 'compare' && <CompareRunsPanel workflow={workflow} />}
                         {parsedSidePanel.type === 'yaml' && <WorkflowYamlViewer workflow={workflow} selectedNode={selectedNode} />}
-                        {parsedSidePanel.type === 'resubmit' && <ResubmitWorkflowPanel workflow={workflow} isArchived={isArchivedWorkflow(workflow)} />}
+                        {parsedSidePanel.type === 'resubmit' && (
+                            <ResubmitWorkflowPanel workflow={workflow} isArchived={isArchivedWorkflow(workflow)} onCancel={() => setSidePanel(null)} />
+                        )}
                         {parsedSidePanel.type === 'retry' && (
-                            <RetryWorkflowPanel workflow={workflow} isArchived={isArchivedWorkflow(workflow)} isWorkflowInCluster={isWorkflowInCluster(workflow)} />
+                            <RetryWorkflowPanel
+                                workflow={workflow}
+                                isArchived={isArchivedWorkflow(workflow)}
+                                isWorkflowInCluster={isWorkflowInCluster(workflow)}
+                                onCancel={() => setSidePanel(null)}
+                            />
                         )}
                         {!parsedSidePanel}
                     </AccessibleSlidingPanel>

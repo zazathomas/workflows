@@ -728,7 +728,7 @@ func TestExecutorRedactsSecretSplitAcrossReads(t *testing.T) {
 	result := NewExecutor(docker, p).WithTransfers(transfers).Execute(t.Context(), job)
 	require.Equal(t, api.PhaseSucceeded, result.Phase, result.Message)
 
-	require.GreaterOrEqual(t, len(transfers.logs), 2, "the held-back tail is uploaded separately")
+	require.GreaterOrEqual(t, len(transfers.logs), 1, "redacted log is uploaded")
 	for i, chunk := range transfers.logs {
 		assert.NotContains(t, string(chunk.Data), "s3c", "not even the first half of the secret may be uploaded (chunk %d)", i)
 	}
@@ -754,8 +754,29 @@ func TestExecutorFlushesHeldBackLogOnEOF(t *testing.T) {
 	result := NewExecutor(docker, p).WithTransfers(transfers).Execute(t.Context(), job)
 	require.Equal(t, api.PhaseSucceeded, result.Phase, result.Message)
 
-	require.Greater(t, len(transfers.logs), 1, "the stream is longer than the holdback window")
+	require.GreaterOrEqual(t, len(transfers.logs), 1, "the held-back stream is flushed on EOF")
 	assert.Equal(t, log, uploadedLog(t, transfers.logs))
+}
+
+// Rapid small Docker log reads are coalesced into larger broker uploads so
+// chatty containers do not trigger one signed HTTP POST per line.
+func TestExecutorCoalescesSmallLogReads(t *testing.T) {
+	docker := newFakeDocker()
+	docker.files["/work/message.txt"] = "hello\n"
+	var want strings.Builder
+	for i := range 200 {
+		line := fmt.Sprintf("line %03d: build step output\n", i)
+		want.WriteString(line)
+		docker.logs = append(docker.logs, dockerFrame(1, line)...)
+	}
+	docker.logReadSize = 16
+	transfers := newFakeTransfers()
+
+	result := NewExecutor(docker, testPolicy()).WithTransfers(transfers).Execute(t.Context(), testJob())
+	require.Equal(t, api.PhaseSucceeded, result.Phase, result.Message)
+
+	assert.Less(t, len(transfers.logs), 10, "hundreds of tiny reads should coalesce into a handful of chunks")
+	assert.Equal(t, want.String(), uploadedLog(t, transfers.logs))
 }
 
 // A Secret value too short to redact does not turn unrelated log text into

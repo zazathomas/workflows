@@ -1,10 +1,11 @@
 'use strict;'; /* eslint-env node */
+/* eslint-disable @typescript-eslint/no-var-requires -- CommonJS webpack config */
 
 const MonacoWebpackPlugin = require('monaco-editor-webpack-plugin');
 const CopyWebpackPlugin = require('copy-webpack-plugin');
 const HtmlWebpackPlugin = require('html-webpack-plugin');
-// eslint-disable-next-line @typescript-eslint/no-var-requires -- CommonJS webpack config, like the requires around it
 const MiniCssExtractPlugin = require('mini-css-extract-plugin');
+const {EsbuildPlugin} = require('esbuild-loader');
 // const BundleAnalyzerPlugin = require('webpack-bundle-analyzer').BundleAnalyzerPlugin;
 const webpack = require('webpack');
 
@@ -30,16 +31,42 @@ const config = {
         path: __dirname + '/dist/app'
     },
 
-    // Enable source maps in production for easier debugging, but use faster eval-source-map in development for better performance
-    // Docs: https://webpack.js.org/configuration/devtool/
-    devtool: isProd ? 'source-map' : 'eval-source-map',
+    // Omit source maps from embedded production binaries by default (opt in
+    // via ARGO_UI_SOURCEMAPS=true) so multi-MB .js.map files are not compiled
+    // into argo-server via ui/embed.go.
+    devtool: isProd ? (process.env.ARGO_UI_SOURCEMAPS === 'true' ? 'source-map' : false) : 'eval-source-map',
 
     optimization: {
-        // webpack's default minimizer also rewrites emitted HTML and strips
-        // attribute quotes, which breaks the server's `<base href="...">` rewrite
-        // for a non-root base href. html-webpack-plugin already minifies
-        // index.html with quote-preserving options (below).
-        minimizeOptions: {html: false}
+        // EsbuildPlugin minifies JS and CSS (never touching HTML, preserving
+        // `<base href="...">` quotes for the server rewrite) and runs an order
+        // of magnitude faster than Terser.
+        minimizer: isProd ? [new EsbuildPlugin({target: 'es2022', css: true})] : undefined,
+        splitChunks: isProd
+            ? {
+                  chunks: 'async',
+                  maxInitialRequests: 6,
+                  maxAsyncRequests: 10,
+                  cacheGroups: {
+                      reactVendor: {
+                          test: /[\\/]node_modules[\\/](react|react-dom|react-router|react-router-dom|history)[\\/]/,
+                          name: 'vendor-react',
+                          chunks: 'initial',
+                          priority: 20
+                      },
+                      rxjsVendor: {
+                          test: /[\\/]node_modules[\\/]rxjs[\\/]/,
+                          name: 'vendor-rxjs',
+                          chunks: 'initial',
+                          priority: 15
+                      },
+                      defaultVendors: {
+                          test: /[\\/]node_modules[\\/]/,
+                          priority: -10,
+                          reuseExistingChunk: true
+                      }
+                  }
+              }
+            : false
     },
 
     resolve: {
@@ -138,6 +165,7 @@ const config = {
                 }
             ]
         }),
+        new webpack.IgnorePlugin({resourceRegExp: /^\.\/locale$/, contextRegExp: /moment$/}),
         new MonacoWebpackPlugin({languages: ['json', 'yaml']})
         // new BundleAnalyzerPlugin()
     ],

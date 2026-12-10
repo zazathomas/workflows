@@ -19,16 +19,27 @@ import (
 	"unicode/utf8"
 
 	"github.com/lib/pq"
+	"golang.org/x/sync/singleflight"
 	"golang.org/x/time/rate"
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/argoproj/argo-workflows/v4/pkg/runner/api"
 )
 
-const SubmitPath = "/v1/plugin/submit"
-const maxRequest = 2 << 20
+const (
+	SubmitPath      = "/v1/plugin/submit"
+	maxRequest      = 2 << 20
+	maxConcurrency  = 4096
+	workerKeyTTL    = 10 * time.Second
+	workerKeyMaxCap = 4096
+)
 
 var pgArray = pq.Array
+
+type cachedWorkerKey struct {
+	key     ed25519.PublicKey
+	expires time.Time
+}
 
 type Config struct {
 	Namespace   string
@@ -49,6 +60,15 @@ type Config struct {
 	// run before the broker fails it. Zero or less selects
 	// DefaultInterestSeconds.
 	InterestSeconds int
+	// MaxQueued caps the number of unfinished jobs in this pool. Zero or less
+	// selects defaultMaxQueued.
+	MaxQueued int
+	// MaxClaimWaiters caps concurrent /claim long-poll waiters. Zero or less
+	// selects defaultMaxClaimWaiters.
+	MaxClaimWaiters int
+	// RetentionHours prunes finished jobs older than this many hours during
+	// Maintain. Zero disables pruning.
+	RetentionHours int
 }
 
 // Server is one broker pool. The credential cipher is nil when the broker
@@ -56,10 +76,13 @@ type Config struct {
 type Server struct {
 	db                                  *sql.DB
 	scope, namespace, pool, pluginToken string
+	notifyChannel                       string
 	admin                               *AdminAuthorizer
 	cipher                              atomic.Pointer[credentialCipher]
 	concurrency                         int
 	interestSeconds                     int
+	maxQueued                           int
+	retentionHours                      int
 	slots                               chan struct{}
 	claimSlots                          chan struct{}
 	adminSlots                          chan struct{}
@@ -67,34 +90,151 @@ type Server struct {
 	enrolLimit                          *rate.Limiter
 	fleetMu                             sync.Mutex
 	fleetSnap                           *FleetSnapshot
+	fleetJSON                           []byte
 	fleetExpiry                         time.Time
+	fleetGroup                          singleflight.Group
+	workMu                              sync.Mutex
+	workCh                              chan struct{}
+	keyMu                               sync.RWMutex
+	workerKeys                          map[string]cachedWorkerKey
 }
 
 func NewServer(db *sql.DB, cfg Config) (*Server, error) {
-	if db == nil || len(validation.IsDNS1123Label(cfg.Namespace)) != 0 || len(validation.IsDNS1123Label(cfg.Pool)) != 0 || !validCredential(cfg.PluginToken) || cfg.Concurrency < 1 || cfg.Concurrency > 256 {
-		return nil, errors.New("broker requires a database, DNS-label namespace and pool, random plugin token and concurrency between 1 and 256")
+	if db == nil || len(validation.IsDNS1123Label(cfg.Namespace)) != 0 || len(validation.IsDNS1123Label(cfg.Pool)) != 0 || !validCredential(cfg.PluginToken) || cfg.Concurrency < 1 || cfg.Concurrency > maxConcurrency {
+		return nil, fmt.Errorf("broker requires a database, DNS-label namespace and pool, random plugin token and concurrency between 1 and %d", maxConcurrency)
 	}
+	maxQ := cfg.MaxQueued
+	if maxQ <= 0 {
+		maxQ = defaultMaxQueued
+	}
+	claimWaiters := cfg.MaxClaimWaiters
+	if claimWaiters <= 0 {
+		claimWaiters = defaultMaxClaimWaiters
+	}
+	scope := cfg.Namespace + "/" + cfg.Pool
 	s := &Server{
 		db:              db,
-		scope:           cfg.Namespace + "/" + cfg.Pool,
+		scope:           scope,
 		namespace:       cfg.Namespace,
 		pool:            cfg.Pool,
+		notifyChannel:   "runner_broker_work_" + api.HashToken(scope)[:16],
 		pluginToken:     cfg.PluginToken,
 		admin:           cfg.Admin,
 		concurrency:     cfg.Concurrency,
 		interestSeconds: interestSeconds(cfg.InterestSeconds),
+		maxQueued:       maxQ,
+		retentionHours:  max(cfg.RetentionHours, 0),
 		slots:           make(chan struct{}, 128),
-		claimSlots:      make(chan struct{}, 80),
+		claimSlots:      make(chan struct{}, claimWaiters),
 		// Admin requests (fleet views and log tails) have their own slots, so
 		// viewers can never crowd out worker heartbeats, claims and results.
 		adminSlots: make(chan struct{}, 64),
-		enrolSlots: make(chan struct{}, 8),
+		enrolSlots: make(chan struct{}, 16),
 		enrolLimit: rate.NewLimiter(rate.Limit(4), 16),
+		workCh:     make(chan struct{}),
+		workerKeys: make(map[string]cachedWorkerKey),
 	}
 	if err := s.installCipher(cfg.CredentialKeys, cfg.CredentialKMS); err != nil {
 		return nil, err
 	}
 	return s, nil
+}
+
+// workWaitChan returns the current wakeup channel for idle /claim waiters.
+func (s *Server) workWaitChan() <-chan struct{} {
+	s.workMu.Lock()
+	ch := s.workCh
+	s.workMu.Unlock()
+	return ch
+}
+
+// notifyWork wakes all local /claim waiters immediately.
+func (s *Server) notifyWork() {
+	s.workMu.Lock()
+	close(s.workCh)
+	s.workCh = make(chan struct{})
+	s.workMu.Unlock()
+}
+
+// notifyWorkCluster wakes local /claim waiters and broadcasts a PostgreSQL
+// NOTIFY so peer broker replicas wake their idle workers too.
+func (s *Server) notifyWorkCluster(ctx context.Context) {
+	s.notifyWork()
+	if s.db != nil {
+		_, _ = s.db.ExecContext(ctx, `SELECT pg_notify($1, '')`, s.notifyChannel)
+	}
+}
+
+// StartNotifier subscribes to PostgreSQL LISTEN/NOTIFY for this pool so
+// multi-replica brokers wake idle /claim waiters as soon as another replica
+// inserts a job or frees a concurrency slot. It stops when ctx is cancelled.
+func (s *Server) StartNotifier(ctx context.Context, dsn string) {
+	if dsn == "" {
+		return
+	}
+	listener := pq.NewListener(dsn, time.Second, 30*time.Second, nil)
+	if err := listener.Listen(s.notifyChannel); err != nil {
+		_ = listener.Close()
+		return
+	}
+	go func() {
+		defer func() { _ = listener.Close() }()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case n, ok := <-listener.Notify:
+				if !ok {
+					return
+				}
+				if n != nil {
+					s.notifyWork()
+				}
+			}
+		}
+	}()
+}
+
+func (s *Server) invalidateWorkerKey(id string) {
+	s.keyMu.Lock()
+	delete(s.workerKeys, id)
+	s.keyMu.Unlock()
+}
+
+func (s *Server) lookupWorkerKey(ctx context.Context, id string, skipCache bool) (ed25519.PublicKey, error) {
+	now := time.Now()
+	if !skipCache {
+		s.keyMu.RLock()
+		entry, ok := s.workerKeys[id]
+		s.keyMu.RUnlock()
+		if ok && now.Before(entry.expires) {
+			return entry.key, nil
+		}
+	}
+	var key []byte
+	err := s.db.QueryRowContext(ctx, `SELECT key FROM runner_broker_workers WHERE id=$1 AND scope=$2 AND active`, id, s.scope).Scan(&key)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && len(key) != ed25519.PublicKeySize) {
+		s.invalidateWorkerKey(id)
+		return nil, errProof
+	}
+	if err != nil {
+		return nil, err
+	}
+	pub := ed25519.PublicKey(key)
+	s.keyMu.Lock()
+	if len(s.workerKeys) >= workerKeyMaxCap {
+		for k, v := range s.workerKeys {
+			if !now.Before(v.expires) {
+				delete(s.workerKeys, k)
+			}
+		}
+		if len(s.workerKeys) >= workerKeyMaxCap {
+			clear(s.workerKeys)
+		}
+	}
+	s.workerKeys[id] = cachedWorkerKey{key: pub, expires: now.Add(workerKeyTTL)}
+	s.keyMu.Unlock()
+	return pub, nil
 }
 
 // installCipher builds the credential cipher from the keyring and the KMS
@@ -212,6 +352,58 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.serveAdmin(w, r.WithContext(ctx))
 		return
 	}
+	// Long-polling /claim requests use their own claimSlots semaphore so
+	// hundreds of idle workers never consume active-request slots needed by
+	// heartbeats, results, logs, and plugin submits.
+	if r.URL.Path == api.APIPathPrefix+"/claim" {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", 405)
+			return
+		}
+		select {
+		case s.claimSlots <- struct{}{}:
+			defer func() { <-s.claimSlots }()
+		default:
+			writeError(w, errCapacity)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+		defer cancel()
+		r = r.WithContext(ctx)
+		worker, raw, err := s.authenticate(w, r)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		if err := s.recordClaim(ctx, worker, raw, r.RemoteAddr); err != nil {
+			writeError(w, err)
+			return
+		}
+		// Wait on push notifications from submit/complete/LISTEN instead of
+		// polling PostgreSQL every second while idle.
+		deadline := time.NewTimer(4 * time.Second)
+		defer deadline.Stop()
+		for {
+			waitCh := s.workWaitChan()
+			job, err := s.claim(ctx, worker)
+			if err != nil {
+				writeError(w, err)
+				return
+			}
+			if job != nil {
+				reply(w, 200, api.ClaimResponse{Job: job})
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-deadline.C:
+				reply(w, 200, api.ClaimResponse{})
+				return
+			case <-waitCh:
+			}
+		}
+	}
 	select {
 	case s.slots <- struct{}{}:
 		defer func() { <-s.slots }()
@@ -242,14 +434,6 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeError(w, err)
 			return
 		}
-		// A credential whose allowlists exclude this workflow is rejected now,
-		// before the job is queued, with the reason in the node message.
-		if len(in.Credentials) > 0 {
-			if err := s.checkCredentialAccess(ctx, &in); err != nil {
-				writeError(w, err)
-				return
-			}
-		}
 		out, err := s.submit(ctx, in)
 		if err != nil {
 			writeError(w, err)
@@ -273,37 +457,6 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch endpoint {
-	case "/claim":
-		// Reserve capacity for heartbeats, results and plugin RPCs.
-		select {
-		case s.claimSlots <- struct{}{}:
-			defer func() { <-s.claimSlots }()
-		default:
-			writeError(w, errCapacity)
-			return
-		}
-		if err := s.recordClaim(ctx, worker, raw, r.RemoteAddr); err != nil {
-			writeError(w, err)
-			return
-		}
-		// Poll briefly so idle hosts don't generate database traffic every second.
-		for i := 0; i < 4; i++ {
-			job, err := s.claim(ctx, worker)
-			if err != nil {
-				writeError(w, err)
-				return
-			}
-			if job != nil {
-				reply(w, 200, api.ClaimResponse{Job: job})
-				return
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(time.Second):
-			}
-		}
-		reply(w, 200, api.ClaimResponse{})
 	case "/heartbeat":
 		var in api.HeartbeatRequest
 		if json.Unmarshal(raw, &in) != nil || !validJobCredential(in.JobID, in.Token) {
@@ -372,6 +525,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeError(w, errProof)
 			return
 		}
+		s.invalidateWorkerKey(worker)
 		w.WriteHeader(204)
 	case api.LogsEndpoint, api.ArtifactInputPath, api.ArtifactOutputPath:
 		s.transfer(w, r, worker, endpoint, raw)
@@ -560,17 +714,21 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (string, [
 	if err != nil || time.Since(stamp) > api.ProofTimestampWindow || time.Until(stamp) > api.ProofTimestampWindow {
 		return "", nil, errProof
 	}
-	var key []byte
-	err = s.db.QueryRowContext(r.Context(), `SELECT key FROM runner_broker_workers WHERE id=$1 AND scope=$2 AND active`, id, s.scope).Scan(&key)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && len(key) != ed25519.PublicKeySize) {
-		return "", nil, errProof
-	}
+	key, err := s.lookupWorkerKey(r.Context(), id, false)
 	if err != nil {
 		return "", nil, err
 	}
-	payload, err := api.VerifyProofJWS(parts[0], ed25519.PublicKey(key))
+	payload, err := api.VerifyProofJWS(parts[0], key)
 	if err != nil {
-		return "", nil, errProof
+		// Retry once without cache in case the worker rotated its key on a peer replica.
+		key, err = s.lookupWorkerKey(r.Context(), id, true)
+		if err != nil {
+			return "", nil, err
+		}
+		payload, err = api.VerifyProofJWS(parts[0], key)
+		if err != nil {
+			return "", nil, errProof
+		}
 	}
 	limit := int64(maxRequest)
 	if r.URL.Path == api.APIPathPrefix+api.ArtifactOutputPath {
@@ -587,7 +745,7 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (string, [
 	if !bytes.Equal(payload, []byte(api.ProofCanonical(r.Method, r.URL.Path, r.URL.RawQuery, digest, parts[1], parts[2]))) {
 		return "", nil, errProof
 	}
-	result, err := s.db.ExecContext(r.Context(), `INSERT INTO runner_broker_proofs(worker,nonce,expires) SELECT id,$2,$3 FROM runner_broker_workers WHERE id=$1 AND key=$4 AND active ON CONFLICT DO NOTHING`, id, parts[2], stamp.Add(api.ProofTimestampWindow+time.Minute), key)
+	result, err := s.db.ExecContext(r.Context(), `INSERT INTO runner_broker_proofs(worker,nonce,expires) SELECT id,$2,$3 FROM runner_broker_workers WHERE id=$1 AND key=$4 AND active ON CONFLICT DO NOTHING`, id, parts[2], stamp.Add(api.ProofTimestampWindow+time.Minute), []byte(key))
 	if err != nil {
 		return "", nil, err
 	}
@@ -724,10 +882,18 @@ func writeError(w http.ResponseWriter, err error) {
 	}
 }
 
-// Maintain expires abandoned jobs and removes expired proof and join records.
+// Maintain expires abandoned jobs, removes expired proof and join records in
+// bounded batches, and optionally prunes finished jobs past RetentionHours.
 func (s *Server) Maintain(ctx context.Context) error {
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM runner_broker_proofs WHERE expires<=clock_timestamp()`); err != nil {
-		return err
+	for range 10 {
+		r, err := s.db.ExecContext(ctx, `DELETE FROM runner_broker_proofs WHERE ctid IN (SELECT ctid FROM runner_broker_proofs WHERE expires<=clock_timestamp() LIMIT 10000)`)
+		if err != nil {
+			return err
+		}
+		n, _ := r.RowsAffected()
+		if n < 10000 {
+			break
+		}
 	}
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM runner_broker_tokens WHERE scope=$1 AND expires<=clock_timestamp()`, s.scope); err != nil {
 		return err
@@ -737,8 +903,29 @@ func (s *Server) Maintain(ctx context.Context) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err = s.expire(ctx, tx); err != nil {
+	expired, err := s.expire(ctx, tx)
+	if err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if expired > 0 {
+		s.notifyWorkCluster(ctx)
+	}
+	if s.retentionHours > 0 {
+		for range 10 {
+			r, err := s.db.ExecContext(ctx, `DELETE FROM runner_broker_jobs WHERE id IN (
+				SELECT id FROM runner_broker_jobs WHERE scope=$1 AND finished IS NOT NULL AND finished < clock_timestamp() - make_interval(hours=>$2) LIMIT 500
+			)`, s.scope, s.retentionHours)
+			if err != nil {
+				return err
+			}
+			n, _ := r.RowsAffected()
+			if n < 500 {
+				break
+			}
+		}
+	}
+	return nil
 }

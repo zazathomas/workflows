@@ -1,11 +1,13 @@
 import {NotificationType} from 'argo-ui/src/components/notifications/notifications';
 import {Page} from 'argo-ui/src/components/page/page';
 import * as React from 'react';
-import {useCallback, useContext, useEffect, useMemo, useState} from 'react';
+import {useCallback, useContext, useEffect, useMemo, useRef, useState} from 'react';
 import {RouteComponentProps} from 'react-router';
 import {Link} from 'react-router-dom';
 
 import {uiUrl} from '../shared/base';
+import {AccessibleSlidingPanel} from '../shared/components/accessible-sliding-panel';
+import {InspectorChips, InspectorSection, MetadataCard} from '../shared/components/console-panel';
 import {ErrorNotice} from '../shared/components/error-notice';
 import {Loading} from '../shared/components/loading';
 import {PageHero} from '../shared/components/page-hero';
@@ -14,11 +16,13 @@ import {Context} from '../shared/context';
 import * as nsUtils from '../shared/namespaces';
 import {services} from '../shared/services';
 import {ActiveJob, FleetResponse, PoolSnapshot, WorkerState, WorkerStatus} from '../shared/services/runner-fleet-service';
+import {usePageVisible} from '../shared/use-page-visible';
 import {CredentialPanel} from './credential-panel';
 
 import './runner-fleet.scss';
 
 const POLL_INTERVAL_MS = 10000;
+const WORKER_PAGE_SIZE = 100;
 
 interface WorkerRow {
     namespace: string;
@@ -37,34 +41,19 @@ function workerLabel(worker: WorkerStatus): string {
     return worker.hostname ? `${worker.hostname} (${worker.id})` : worker.id;
 }
 
-function WorkerDetails({worker, namespace, pool}: WorkerRow) {
-    const fields = [
-        ['Runner ID', worker.id],
-        ['Pool', `${namespace}/${pool}`],
-        ['Private IP', worker.privateIP],
-        ['MAC address', worker.macAddress],
-        ['NAT IP (operator-reported)', worker.natIP],
-        ['IP seen by broker', worker.peerIP],
-        ['Labels', worker.labels?.join(', ') || 'None'],
-        ['Runner version', worker.version],
-        ['Executor flavour', worker.flavour],
-        ['Enrolled at', worker.enrolledAt],
-        ['Last heartbeat', worker.lastHeartbeat]
-    ];
+const WorkerTrigger = React.memo(function WorkerTrigger({row, selected, onSelect}: {row: WorkerRow; selected: boolean; onSelect: (row: WorkerRow) => void}) {
     return (
-        <details>
-            <summary>{worker.hostname || worker.id}</summary>
-            <dl>
-                {fields.map(([label, value]) => (
-                    <React.Fragment key={label}>
-                        <dt>{label}</dt>
-                        <dd>{value || 'Not reported'}</dd>
-                    </React.Fragment>
-                ))}
-            </dl>
-        </details>
+        <button
+            type='button'
+            className={`runner-fleet__worker-trigger${selected ? ' runner-fleet__worker-trigger--active' : ''}`}
+            aria-expanded={selected}
+            onClick={() => onSelect(row)}
+        >
+            <span>{row.worker.hostname || row.worker.id}</span>
+            <i className='fa fa-chevron-right runner-fleet__worker-trigger-icon' aria-hidden='true' />
+        </button>
     );
-}
+});
 
 function formatRelativeTime(iso?: string, referenceIso?: string): string {
     if (!iso) {
@@ -114,39 +103,55 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
     const [search, setSearch] = useState('');
     const [autoRefresh, setAutoRefresh] = useState(true);
     const [busyWorker, setBusyWorker] = useState<string | null>(null);
+    const [selectedWorkerKey, setSelectedWorkerKey] = useState<string | null>(null);
+    const [visibleWorkerCount, setVisibleWorkerCount] = useState(WORKER_PAGE_SIZE);
+    const pageVisible = usePageVisible();
+    const inFlightRef = useRef(false);
 
-    const loadFleet = useCallback(async () => {
-        try {
-            const response = await services.runnerFleet.getFleet(namespace || undefined);
-            setFleet(response);
-            setError(null);
-            setForbidden(false);
-        } catch (err: any) {
-            if (isForbiddenError(err)) {
-                setForbidden(true);
-                setError(null);
-            } else {
-                setError(err instanceof Error ? err : new Error(String(err)));
+    const loadFleet = useCallback(
+        async (force = false) => {
+            if (inFlightRef.current && !force) {
+                return;
             }
-        } finally {
-            setLoading(false);
-        }
-    }, [namespace]);
+            inFlightRef.current = true;
+            try {
+                const response = await services.runnerFleet.getFleet(namespace || undefined);
+                setFleet(response);
+                setError(null);
+                setForbidden(false);
+            } catch (err: any) {
+                if (isForbiddenError(err)) {
+                    setForbidden(true);
+                    setError(null);
+                } else {
+                    setError(err instanceof Error ? err : new Error(String(err)));
+                }
+            } finally {
+                inFlightRef.current = false;
+                setLoading(false);
+            }
+        },
+        [namespace]
+    );
 
     useEffect(() => {
         setLoading(true);
-        loadFleet();
+        loadFleet(true);
     }, [loadFleet]);
 
     useEffect(() => {
-        if (!autoRefresh || forbidden) {
+        if (!autoRefresh || forbidden || !pageVisible) {
             return;
         }
         const timer = window.setInterval(() => {
             loadFleet();
         }, POLL_INTERVAL_MS);
         return () => window.clearInterval(timer);
-    }, [autoRefresh, forbidden, loadFleet]);
+    }, [autoRefresh, forbidden, pageVisible, loadFleet]);
+
+    useEffect(() => {
+        setVisibleWorkerCount(WORKER_PAGE_SIZE);
+    }, [namespace, selectedPool, stateFilter, search]);
 
     const pools: PoolSnapshot[] = fleet?.pools || [];
 
@@ -245,6 +250,18 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
             setBusyWorker(null);
         }
     }
+
+    const selectedWorkerRow = useMemo<WorkerRow | null>(() => {
+        if (!selectedWorkerKey) return null;
+        for (const p of pools) {
+            for (const worker of p.workers || []) {
+                if (`${p.namespace}/${p.pool}/${worker.id}` === selectedWorkerKey) {
+                    return {namespace: p.namespace, pool: p.pool, worker};
+                }
+            }
+        }
+        return null;
+    }, [pools, selectedWorkerKey]);
 
     const referenceTime = pools[0]?.serverTime;
 
@@ -419,13 +436,15 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                                                 </tr>
                                             </thead>
                                             <tbody>
-                                                {workerRows.map(row => {
+                                                {workerRows.slice(0, visibleWorkerCount).map(row => {
                                                     const {worker} = row;
+                                                    const rowKey = `${row.namespace}/${row.pool}/${worker.id}`;
                                                     const isBusy = busyWorker === worker.id;
+                                                    const isSelected = selectedWorkerKey === rowKey;
                                                     return (
-                                                        <tr key={`${row.namespace}/${row.pool}/${worker.id}`}>
+                                                        <tr key={rowKey} className={isSelected ? 'runner-fleet__row--selected' : undefined}>
                                                             <th scope='row'>
-                                                                <WorkerDetails {...row} />
+                                                                <WorkerTrigger row={row} selected={isSelected} onSelect={() => setSelectedWorkerKey(rowKey)} />
                                                                 {worker.hostname && <div className='runner-fleet__mono'>{worker.id}</div>}
                                                                 <div className='runner-fleet__meta'>{[worker.flavour, worker.version].filter(Boolean).join(' · ')}</div>
                                                             </th>
@@ -497,6 +516,17 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                                                 })}
                                             </tbody>
                                         </table>
+                                    )}
+                                    {workerRows.length > visibleWorkerCount && (
+                                        <div className='runner-fleet__more'>
+                                            <button
+                                                type='button'
+                                                className='argo-button argo-button--base-o argo-button--sm'
+                                                onClick={() => setVisibleWorkerCount(count => count + WORKER_PAGE_SIZE)}
+                                            >
+                                                Show more workers ({workerRows.length - visibleWorkerCount} remaining)
+                                            </button>
+                                        </div>
                                     )}
                                 </div>
                             </section>
@@ -579,6 +609,133 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                     </>
                 )}
             </div>
+            <AccessibleSlidingPanel
+                isShown={!!selectedWorkerRow}
+                variant='drawer'
+                size='md'
+                eyebrow='Remote runner'
+                title={selectedWorkerRow ? selectedWorkerRow.worker.hostname || selectedWorkerRow.worker.id : 'Remote runner'}
+                subtitle={
+                    selectedWorkerRow && (
+                        <span className='runner-fleet__mono'>
+                            {selectedWorkerRow.worker.id} · {selectedWorkerRow.namespace}/{selectedWorkerRow.pool}
+                        </span>
+                    )
+                }
+                status={
+                    selectedWorkerRow && (
+                        <span className={`runner-fleet__status runner-fleet__status--${selectedWorkerRow.worker.state}`}>{capitalize(selectedWorkerRow.worker.state)}</span>
+                    )
+                }
+                headerActions={
+                    selectedWorkerRow &&
+                    selectedWorkerRow.worker.active && (
+                        <>
+                            <button
+                                type='button'
+                                className='argo-button argo-button--base-o argo-button--sm'
+                                disabled={busyWorker === selectedWorkerRow.worker.id}
+                                onClick={() => handleDrainToggle(selectedWorkerRow)}
+                            >
+                                {selectedWorkerRow.worker.draining ? 'Resume' : 'Drain'}
+                            </button>
+                            <button
+                                type='button'
+                                className='argo-button argo-button--base-o argo-button--sm'
+                                disabled={busyWorker === selectedWorkerRow.worker.id}
+                                onClick={() => handleRevoke(selectedWorkerRow)}
+                            >
+                                Revoke
+                            </button>
+                        </>
+                    )
+                }
+                closeLabel='Close remote runner details'
+                onClose={() => setSelectedWorkerKey(null)}
+            >
+                {selectedWorkerRow && (
+                    <div className='inspector-stack'>
+                        <InspectorSection eyebrow='Overview'>
+                            <MetadataCard
+                                rows={[
+                                    {label: 'Runner ID', value: selectedWorkerRow.worker.id, copyValue: selectedWorkerRow.worker.id, mono: true},
+                                    {label: 'Pool', value: `${selectedWorkerRow.namespace}/${selectedWorkerRow.pool}`, mono: true},
+                                    {label: 'Executor flavour', value: selectedWorkerRow.worker.flavour || undefined},
+                                    {label: 'Runner version', value: selectedWorkerRow.worker.version || undefined, mono: true},
+                                    {label: 'Enrolled at', value: selectedWorkerRow.worker.enrolledAt || undefined, mono: true},
+                                    {
+                                        label: 'Last heartbeat',
+                                        value: selectedWorkerRow.worker.lastHeartbeat
+                                            ? `${formatRelativeTime(selectedWorkerRow.worker.lastHeartbeat, referenceTime)} (${selectedWorkerRow.worker.lastHeartbeat})`
+                                            : undefined,
+                                        mono: true
+                                    }
+                                ]}
+                            />
+                        </InspectorSection>
+                        <InspectorSection eyebrow='Network'>
+                            <MetadataCard
+                                rows={[
+                                    {
+                                        label: 'Private IP',
+                                        value: selectedWorkerRow.worker.privateIP || undefined,
+                                        copyValue: selectedWorkerRow.worker.privateIP || undefined,
+                                        mono: true
+                                    },
+                                    {
+                                        label: 'MAC address',
+                                        value: selectedWorkerRow.worker.macAddress || undefined,
+                                        copyValue: selectedWorkerRow.worker.macAddress || undefined,
+                                        mono: true
+                                    },
+                                    {
+                                        label: 'NAT IP (operator-reported)',
+                                        value: selectedWorkerRow.worker.natIP || undefined,
+                                        copyValue: selectedWorkerRow.worker.natIP || undefined,
+                                        mono: true
+                                    },
+                                    {
+                                        label: 'IP seen by broker',
+                                        value: selectedWorkerRow.worker.peerIP || undefined,
+                                        copyValue: selectedWorkerRow.worker.peerIP || undefined,
+                                        mono: true
+                                    }
+                                ]}
+                            />
+                        </InspectorSection>
+                        <InspectorSection eyebrow='Labels' count={selectedWorkerRow.worker.labels?.length || 0}>
+                            <InspectorChips items={selectedWorkerRow.worker.labels} empty='No labels reported' />
+                        </InspectorSection>
+                        {selectedWorkerRow.worker.activeJob && (
+                            <InspectorSection eyebrow='Active job'>
+                                <MetadataCard
+                                    rows={[
+                                        {
+                                            label: 'Workflow',
+                                            value: (
+                                                <Link
+                                                    className='runner-fleet__link'
+                                                    to={uiUrl(`workflows/${selectedWorkerRow.worker.activeJob.namespace}/${selectedWorkerRow.worker.activeJob.workflowName}`)}
+                                                >
+                                                    {selectedWorkerRow.worker.activeJob.workflowName}
+                                                </Link>
+                                            )
+                                        },
+                                        {
+                                            label: 'Node',
+                                            value: selectedWorkerRow.worker.activeJob.nodeName,
+                                            copyValue: selectedWorkerRow.worker.activeJob.nodeName,
+                                            mono: true
+                                        },
+                                        {label: 'Attempt', value: String(selectedWorkerRow.worker.activeJob.attempt), mono: true},
+                                        {label: 'Lease until', value: selectedWorkerRow.worker.activeJob.leaseUntil || undefined, mono: true}
+                                    ]}
+                                />
+                            </InspectorSection>
+                        )}
+                    </div>
+                )}
+            </AccessibleSlidingPanel>
         </Page>
     );
 }

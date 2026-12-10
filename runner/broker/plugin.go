@@ -11,6 +11,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -31,6 +32,12 @@ type Plugin struct {
 	brokerToken     string
 	argoTokenFile   string
 	namespace, pool string
+
+	tokenMu        sync.RWMutex
+	cachedToken    []byte
+	cachedTokenMod time.Time
+	cachedTokenSz  int64
+	cachedTokenAt  time.Time
 }
 
 func NewPlugin(brokerURL, token, argoTokenFile, namespace, pool string, trustedCA ...string) (*Plugin, error) {
@@ -47,6 +54,10 @@ func NewPlugin(brokerURL, token, argoTokenFile, namespace, pool string, trustedC
 	u.Path = SubmitPath
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
+	transport.ForceAttemptHTTP2 = true
+	transport.MaxIdleConns = 128
+	transport.MaxIdleConnsPerHost = 64
+	transport.IdleConnTimeout = 90 * time.Second
 	if len(trustedCA) > 0 {
 		transport.TLSClientConfig, err = trust.FromPEM(trustedCA[0])
 	} else {
@@ -70,6 +81,51 @@ func NewPluginEndpoint(url, token, tokenFile, ns, pool string, configErr error) 
 	}
 	return &Plugin{argoTokenFile: tokenFile, configError: configErr.Error()}
 }
+
+const argoTokenCacheTTL = 5 * time.Second
+
+// argoBearerToken reads and caches the agent's Bearer token, reloading whenever
+// the file's mtime/size changes or the cache TTL expires (handling projected
+// ServiceAccount token rotations without a disk read on every 5s step poll).
+func (p *Plugin) argoBearerToken() ([]byte, error) {
+	now := time.Now()
+	p.tokenMu.RLock()
+	if len(p.cachedToken) > 0 && now.Sub(p.cachedTokenAt) < argoTokenCacheTTL {
+		tok := p.cachedToken
+		p.tokenMu.RUnlock()
+		return tok, nil
+	}
+	p.tokenMu.RUnlock()
+
+	info, err := os.Stat(p.argoTokenFile)
+	if err != nil {
+		return nil, err
+	}
+	p.tokenMu.Lock()
+	defer p.tokenMu.Unlock()
+	if len(p.cachedToken) > 0 && info.ModTime().Equal(p.cachedTokenMod) && info.Size() == p.cachedTokenSz {
+		p.cachedTokenAt = now
+		return p.cachedToken, nil
+	}
+	raw, err := os.ReadFile(p.argoTokenFile)
+	if err != nil {
+		return nil, err
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		p.cachedToken = nil
+		return nil, nil
+	}
+	bearer := make([]byte, len("Bearer ")+len(trimmed))
+	copy(bearer, "Bearer ")
+	copy(bearer[len("Bearer "):], trimmed)
+	p.cachedToken = bearer
+	p.cachedTokenMod = info.ModTime()
+	p.cachedTokenSz = info.Size()
+	p.cachedTokenAt = now
+	return bearer, nil
+}
+
 func (p *Plugin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != PluginPath {
 		http.NotFound(w, r)
@@ -79,8 +135,8 @@ func (p *Plugin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", 405)
 		return
 	}
-	token, err := os.ReadFile(p.argoTokenFile)
-	if err != nil || len(bytes.TrimSpace(token)) == 0 || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), append([]byte("Bearer "), bytes.TrimSpace(token)...)) != 1 {
+	expected, err := p.argoBearerToken()
+	if err != nil || len(expected) == 0 || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), expected) != 1 {
 		http.Error(w, "forbidden", 403)
 		return
 	}

@@ -39,7 +39,7 @@ export function workflowFromTemplate(namespace: string, selectedTemplate: Select
     };
 }
 
-export function WorkflowCreator({namespace, onCreate, history}: {namespace: string; onCreate: (workflow: Workflow) => void; history: History}) {
+export function WorkflowCreator({namespace, onCreate, onCancel, history}: {namespace: string; onCreate: (workflow: Workflow) => void; onCancel?: () => void; history: History}) {
     const {notifications} = useContext(Context);
     const [workflowTemplates, setWorkflowTemplates] = useState<WorkflowTemplate[]>();
     const [clusterTemplates, setClusterTemplates] = useState<ClusterWorkflowTemplate[]>();
@@ -184,6 +184,21 @@ export function WorkflowCreator({namespace, onCreate, history}: {namespace: stri
                     {selectedTemplate.kind === 'ClusterWorkflowTemplate' && (selectedTemplate.template.spec.arguments?.artifacts || []).length > 0 && (
                         <p role='note'>File uploads are not available for cluster workflow templates. The run will use the template’s configured input artifacts.</p>
                     )}
+                    <div className='workflow-creator__nav'>
+                        <button
+                            type='button'
+                            className='workflow-creator__text-button'
+                            onClick={() => {
+                                setSelectedTemplate(undefined);
+                                setStage('choose-method');
+                            }}
+                        >
+                            <i className='fa fa-arrow-left' aria-hidden='true' /> Choose another job
+                        </button>
+                        <button type='button' className='workflow-creator__text-button' onClick={() => setStage('full-editor')}>
+                            Edit using full workflow options <i className='fa fa-caret-right' aria-hidden='true' />
+                        </button>
+                    </div>
                     <SubmitWorkflowPanel
                         kind={selectedTemplate.kind}
                         namespace={targetNamespace}
@@ -194,29 +209,33 @@ export function WorkflowCreator({namespace, onCreate, history}: {namespace: stri
                         workflowArtifacts={selectedTemplate.kind === 'WorkflowTemplate' ? selectedTemplate.template.spec.arguments?.artifacts || [] : undefined}
                         templateAnnotations={selectedTemplate.template.metadata.annotations}
                         history={history}
+                        onCancel={onCancel}
                     />
-                    <button type='button' className='workflow-creator__text-button' onClick={() => setStage('full-editor')}>
-                        Edit using full workflow options <i className='fa fa-caret-right' aria-hidden='true' />
-                    </button>
                 </>
             )}
             {stage === 'full-editor' && workflow && (
                 <>
-                    <div className='workflow-creator__editor-actions'>
-                        <UploadButton onUpload={setWorkflow} onError={setError} />
-                        <Button
-                            icon='plus'
-                            onClick={async () => {
-                                try {
-                                    const newWorkflow = await services.workflows.create(workflow, nsUtils.getNamespaceWithDefault(workflow.metadata.namespace));
-                                    showReplaceWarning(notifications, newWorkflow);
-                                    onCreate(newWorkflow);
-                                } catch (err) {
-                                    setError(err);
-                                }
-                            }}>
-                            Create
-                        </Button>
+                    <div className='console-creator-bar'>
+                        <button type='button' className='workflow-creator__text-button' onClick={() => setStage(selectedTemplate ? 'submit-workflow' : 'choose-method')}>
+                            <i className='fa fa-arrow-left' aria-hidden='true' /> Back
+                        </button>
+                        <div className='console-creator-bar__actions'>
+                            <UploadButton onUpload={setWorkflow} onError={setError} />
+                            <Button
+                                icon='plus'
+                                onClick={async () => {
+                                    try {
+                                        const newWorkflow = await services.workflows.create(workflow, nsUtils.getNamespaceWithDefault(workflow.metadata.namespace));
+                                        showReplaceWarning(notifications, newWorkflow);
+                                        onCreate(newWorkflow);
+                                    } catch (err) {
+                                        setError(err);
+                                    }
+                                }}
+                            >
+                                Create
+                            </Button>
+                        </div>
                     </div>
                     <ErrorNotice error={error} />
                     <WorkflowEditor workflow={workflow} serialization={serialization} lang={lang} onLangChange={setLang} onChange={setWorkflow} onError={setError} />

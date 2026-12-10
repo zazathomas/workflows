@@ -28,6 +28,7 @@ import {ScopedLocalStorage} from '../../../shared/scoped-local-storage';
 import {services} from '../../../shared/services';
 import {getStartedBy, startedByText} from '../../../shared/started-by';
 import {useCollectEvent} from '../../../shared/use-collect-event';
+import {usePageVisible} from '../../../shared/use-page-visible';
 import useTimestamp, {TIMESTAMP_KEYS} from '../../../shared/use-timestamp';
 import * as Actions from '../../../shared/workflow-operations-map';
 import {WorkflowCreator} from '../workflow-creator';
@@ -130,6 +131,7 @@ export function WorkflowsList({match, location, history}: RouteComponentProps<an
     // '' shows everything; 'waiting' only runs whose steps wait on a
     // synchronization lock (semaphore or mutex).
     const [synchronization, setSynchronization] = useState<'' | 'waiting'>(queryParams.get('synchronization') === 'waiting' ? 'waiting' : '');
+    const pageVisible = usePageVisible();
 
     const batchActionDisabled = useMemo<Actions.OperationDisabled>(() => {
         const nowDisabled: any = {...allBatchActionsEnabled};
@@ -371,6 +373,9 @@ export function WorkflowsList({match, location, history}: RouteComponentProps<an
             clearSelectedWorkflows();
         };
 
+        if (!pageVisible) {
+            return;
+        }
         if (searching) {
             // Refresh the matching page. Merging an unfiltered watch could insert
             // non-matches and displace rows across page boundaries.
@@ -402,14 +407,28 @@ export function WorkflowsList({match, location, history}: RouteComponentProps<an
             () => setError(null),
             newWorkflows => setWorkflows([...newWorkflows]),
             err => setError(err),
-            sortByYouth
+            sortByYouth,
+            {batchMs: 200, maxItems: pagination.limit > 0 ? pagination.limit : undefined}
         );
         listWatch.start();
         return () => {
             clearSelectedWorkflows();
             listWatch.stop();
         };
-    }, [namespace, phases.toString(), labels.toString(), pagination.limit, pagination.offset, nameValue, nameFilter, labelContains, createdAfter, finishedBefore, archiveFilter]); // referential equality, so use values, not refs
+    }, [
+        pageVisible,
+        namespace,
+        phases.toString(),
+        labels.toString(),
+        pagination.limit,
+        pagination.offset,
+        nameValue,
+        nameFilter,
+        labelContains,
+        createdAfter,
+        finishedBefore,
+        archiveFilter
+    ]); // referential equality, so use values, not refs
 
     useCollectEvent('openedWorkflowList');
 
@@ -454,7 +473,8 @@ export function WorkflowsList({match, location, history}: RouteComponentProps<an
                         }))
                     ]
                 }
-            }}>
+            }}
+        >
             <PageHero title='Runs' subtitle='Live executions, phase filters, and step-level status across your Kubernetes workflow runners.' pills={heroPills}>
                 <WorkflowsSummaryContainer
                     workflows={workflows}
@@ -483,7 +503,8 @@ export function WorkflowsList({match, location, history}: RouteComponentProps<an
                             onClick={() => {
                                 setSynchronization(current => (current === 'waiting' ? '' : 'waiting'));
                                 resetFilteredList();
-                            }}>
+                            }}
+                        >
                             <i className='fa fa-hourglass-half' aria-hidden='true' /> Queued only
                         </button>
                     </div>
@@ -582,7 +603,8 @@ export function WorkflowsList({match, location, history}: RouteComponentProps<an
                                             const [column, direction] = event.target.value.split(':');
                                             setSortColumn(column as SortColumn);
                                             setSortDirection(direction as SortDirection);
-                                        }}>
+                                        }}
+                                    >
                                         <option value='started:descending'>Started: newest first</option>
                                         <option value='started:ascending'>Started: oldest first</option>
                                         <option value='finished:descending'>Finished: newest first</option>
@@ -757,11 +779,12 @@ export function WorkflowsList({match, location, history}: RouteComponentProps<an
                     {workflows && <PaginationPanel onChange={setPagination} pagination={pagination} numRecords={visibleWorkflows.length} />}
                 </div>
             </div>
-            <AccessibleSlidingPanel isShown={!!sidePanel} isMiddle closeLabel='Close run job panel' onClose={() => setSidePanel('')}>
+            <AccessibleSlidingPanel isShown={!!sidePanel} variant='modal' size='lg' closeLabel='Close run job panel' onClose={() => setSidePanel('')}>
                 {sidePanel === 'submit-new-workflow' && (
                     <WorkflowCreator
                         namespace={nsUtils.getNamespaceWithDefault(namespace)}
                         history={history}
+                        onCancel={() => setSidePanel('')}
                         onCreate={wf => navigation.goto(uiUrl(`workflows/${wf.metadata.namespace}/${wf.metadata.name}`))}
                     />
                 )}

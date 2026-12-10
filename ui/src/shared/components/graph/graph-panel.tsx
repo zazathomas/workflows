@@ -41,16 +41,33 @@ interface Props {
 }
 
 const defaultNodeSize = 64;
+const AUTO_FAST_NODE_THRESHOLD = 300;
 
-const merge = (a: {[key: string]: boolean}, b: {[key: string]: boolean}) => b && Object.assign(Object.assign({}, b), a);
+function mergeIfMissing(current: INodeSelectionMap, incoming: INodeSelectionMap): INodeSelectionMap {
+    if (!incoming) {
+        return incoming;
+    }
+    if (!current) {
+        return {...incoming};
+    }
+    let changed = false;
+    for (const key of Object.keys(incoming)) {
+        if (!(key in current)) {
+            changed = true;
+            break;
+        }
+    }
+    return changed ? {...incoming, ...current} : current;
+}
 
 export function GraphPanel(props: Props) {
-    const storage = new ScopedLocalStorage('graph/' + props.storageScope);
-    const [nodeSize, setNodeSize] = useState<number>(storage.getItem('nodeSize', props.nodeSize || defaultNodeSize));
-    const [horizontal, setHorizontal] = useState<boolean>(storage.getItem('horizontal', !!props.horizontal));
-    const [fast, setFast] = useState<boolean>(storage.getItem('fast', false));
-    const [nodeGenres, setNodeGenres] = useState<INodeSelectionMap>(storage.getItem('nodeGenres', props.nodeGenres));
-    const [nodeClassNames, setNodeClassNames] = useState<INodeSelectionMap>(storage.getItem('nodeClassNames', props.nodeClassNames));
+    const storage = useMemo(() => new ScopedLocalStorage('graph/' + props.storageScope), [props.storageScope]);
+    const [nodeSize, setNodeSize] = useState<number>(() => storage.getItem('nodeSize', props.nodeSize || defaultNodeSize));
+    const [horizontal, setHorizontal] = useState<boolean>(() => storage.getItem('horizontal', !!props.horizontal));
+    const [fast, setFast] = useState<boolean>(() => storage.getItem('fast', false));
+    const [explicitFast, setExplicitFast] = useState<boolean>(() => localStorage.getItem('graph/' + props.storageScope + '/fast') !== null);
+    const [nodeGenres, setNodeGenres] = useState<INodeSelectionMap>(() => storage.getItem('nodeGenres', props.nodeGenres));
+    const [nodeClassNames, setNodeClassNames] = useState<INodeSelectionMap>(() => storage.getItem('nodeClassNames', props.nodeClassNames));
     const [nodeTags, setNodeTags] = useState<INodeSelectionMap>(props.nodeTags);
     const [checkAll, setCheckAll] = useState<boolean>(true);
     const [nodeSearchKeyword, setNodeSearchKeyword] = useState<string>('');
@@ -60,25 +77,50 @@ export function GraphPanel(props: Props) {
     // between nodes, so a large graph is not hundreds of Tab presses long.
     const [focusNode, setFocusNode] = useState<Node>();
 
-    useEffect(() => storage.setItem('nodeSize', nodeSize, props.nodeSize || defaultNodeSize), [nodeSize]);
-    useEffect(() => storage.setItem('horizontal', horizontal, props.horizontal), [horizontal]);
-    useEffect(() => storage.setItem('fast', fast, false), [fast]);
-    useEffect(() => storage.setItem('nodeGenres', nodeGenres, props.nodeGenres), [nodeGenres, props.nodeGenres]);
-    useEffect(() => storage.setItem('nodeClassNames', nodeClassNames, props.nodeClassNames), [nodeClassNames, props.nodeClassNames]);
+    useEffect(() => storage.setItem('nodeSize', nodeSize, props.nodeSize || defaultNodeSize), [storage, nodeSize]);
+    useEffect(() => storage.setItem('horizontal', horizontal, props.horizontal), [storage, horizontal]);
+    useEffect(() => {
+        if (explicitFast) {
+            storage.setItem('fast', fast, false);
+        }
+    }, [storage, fast, explicitFast]);
+    useEffect(() => storage.setItem('nodeGenres', nodeGenres, props.nodeGenres), [storage, nodeGenres, props.nodeGenres]);
+    useEffect(() => storage.setItem('nodeClassNames', nodeClassNames, props.nodeClassNames), [storage, nodeClassNames, props.nodeClassNames]);
 
     // we must make sure we have all values in the state, this can change between renders
-    // so this code patches them up
-    useEffect(() => setNodeGenres(merge(nodeGenres, props.nodeGenres)), [props.nodeGenres]);
-    useEffect(() => setNodeClassNames(merge(nodeClassNames, props.nodeClassNames)), [props.nodeClassNames]);
-    useEffect(() => setNodeTags(merge(nodeTags, props.nodeTags)), [props.nodeTags]);
+    // so this code patches them up without triggering redundant re-renders
+    useEffect(() => setNodeGenres(prev => mergeIfMissing(prev, props.nodeGenres)), [props.nodeGenres]);
+    useEffect(() => setNodeClassNames(prev => mergeIfMissing(prev, props.nodeClassNames)), [props.nodeClassNames]);
+    useEffect(() => setNodeTags(prev => mergeIfMissing(prev, props.nodeTags)), [props.nodeTags]);
 
     useEffect(() => {
         const allSelected = getIsAllSelected(nodeClassNames, nodeTags, nodeGenres);
         setCheckAll(allSelected);
     }, [nodeGenres, nodeClassNames, nodeTags]);
 
-    function visible(id: Node) {
+    const enabledClassNames = useMemo(() => {
+        if (!nodeClassNames) return null;
+        const set = new Set<string>();
+        for (const [k, checked] of Object.entries(nodeClassNames)) {
+            if (checked) set.add(k);
+        }
+        return set;
+    }, [nodeClassNames]);
+
+    const enabledTags = useMemo(() => {
+        if (!nodeTags) return null;
+        const set = new Set<string>();
+        for (const [k, checked] of Object.entries(nodeTags)) {
+            if (checked) set.add(k);
+        }
+        return set;
+    }, [nodeTags]);
+
+    const hasAnyTags = nodeTags ? Object.keys(nodeTags).length > 0 : false;
+
+    const isNodeVisible = (id: Node): boolean => {
         const label = props.graph.nodes.get(id);
+        if (!label) return false;
         // If the node matches the search string, return without considering filters
         if (nodeSearchKeyword && label.label.includes(nodeSearchKeyword)) {
             return true;
@@ -88,15 +130,29 @@ export function GraphPanel(props: Props) {
             return false;
         }
         // If the node doesn't match enabled node class names, don't display
-        if (nodeClassNames && !Object.entries(nodeClassNames).find(([className, checked]) => checked && (label.classNames || '').split(' ').includes(className))) {
-            return false;
+        if (enabledClassNames) {
+            const parts = (label.classNames || '').split(' ');
+            if (!parts.some(c => enabledClassNames.has(c))) {
+                return false;
+            }
         }
         // If the node doesn't match enabled node tags, don't display
-        if (nodeTags && !Object.entries(nodeTags).find(([tag, checked]) => !label.tags || (checked && label.tags.has(tag)))) {
-            return false;
+        if (enabledTags) {
+            if (!label.tags) {
+                if (!hasAnyTags) return false;
+            } else {
+                let matched = false;
+                for (const tag of label.tags) {
+                    if (enabledTags.has(tag)) {
+                        matched = true;
+                        break;
+                    }
+                }
+                if (!matched) return false;
+            }
         }
         return true;
-    }
+    };
 
     function checkBoxHandler(callback: React.Dispatch<React.SetStateAction<INodeSelectionMap>>, label: string, checked: boolean) {
         callback(v => {
@@ -149,22 +205,25 @@ export function GraphPanel(props: Props) {
     const hiddenNodes = useMemo(
         () =>
             Array.from(props.graph.nodes.keys())
-                .filter(id => !visible(id))
+                .filter(id => !isNodeVisible(id))
                 .sort(),
-        [props.graph, nodeGenres, nodeClassNames, nodeTags, nodeSearchKeyword]
+        [props.graph, nodeGenres, enabledClassNames, enabledTags, hasAnyTags, nodeSearchKeyword]
     );
+    const hiddenNodeSet = useMemo(() => new Set(hiddenNodes), [hiddenNodes]);
+    // Automatically use the fast layout for huge workflows unless the user explicitly toggled it.
+    const effectiveFast = explicitFast ? fast : fast || props.graph.nodes.size > AUTO_FAST_NODE_THRESHOLD;
     const topologySignature = useMemo(() => graphTopologySignature(props.graph), [props.graph]);
-    const graphSignature = [topologySignature, hiddenNodes.join('\u0000'), nodeSize, horizontal, fast].join('\u0001');
+    const graphSignature = [topologySignature, hiddenNodes.join('\u0000'), nodeSize, horizontal, effectiveFast].join('\u0001');
     if (previousLayout.current?.signature === graphSignature) {
         copyLayout(previousLayout.current.graph, props.graph);
     } else {
-        layout(props.graph, nodeSize, horizontal, id => !visible(id), fast);
+        layout(props.graph, nodeSize, horizontal, id => hiddenNodeSet.has(id), effectiveFast);
     }
     previousLayout.current = {signature: graphSignature, graph: props.graph};
     const width = props.graph.width;
     const height = props.graph.height;
 
-    const visibleNodes = Array.from(props.graph.nodes).filter(([n, label]) => label.x !== null && visible(n));
+    const visibleNodes = Array.from(props.graph.nodes).filter(([n, label]) => label.x !== null && !hiddenNodeSet.has(n));
     const isVisibleNode = (id: Node | undefined) => id !== undefined && visibleNodes.some(([n]) => n === id);
     const tabStop = isVisibleNode(focusNode) ? focusNode : isVisibleNode(props.selectedNode) ? props.selectedNode : visibleNodes[0]?.[0];
 
@@ -237,11 +296,14 @@ export function GraphPanel(props: Props) {
                     </button>
                     <button
                         type='button'
-                        onClick={() => setFast(s => !s)}
+                        onClick={() => {
+                            setExplicitFast(true);
+                            setFast(!effectiveFast);
+                        }}
                         title='Use faster, simplified renderer'
                         aria-label='Toggle faster, simplified renderer'
-                        aria-pressed={fast}
-                        className={fast ? 'active' : ''}>
+                        aria-pressed={effectiveFast}
+                        className={effectiveFast ? 'active' : ''}>
                         <i className='fa fa-bolt fa-fw' aria-hidden='true' />
                     </button>
                     {props.options}

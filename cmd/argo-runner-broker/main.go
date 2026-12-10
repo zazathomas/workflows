@@ -130,8 +130,15 @@ func run() error {
 		return errors.New("invalid broker database configuration")
 	}
 	defer func() { _ = db.Close() }()
-	db.SetMaxOpenConns(16)
-	db.SetMaxIdleConns(8)
+	maxOpenConns := 32
+	if value := os.Getenv("BROKER_DB_MAX_OPEN_CONNS"); value != "" {
+		maxOpenConns, err = strconv.Atoi(value)
+		if err != nil || maxOpenConns < 1 || maxOpenConns > 512 {
+			return errors.New("invalid BROKER_DB_MAX_OPEN_CONNS: must be between 1 and 512")
+		}
+	}
+	db.SetMaxOpenConns(maxOpenConns)
+	db.SetMaxIdleConns(max(maxOpenConns/2, 8))
 	db.SetConnMaxLifetime(30 * time.Minute)
 	startup, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
@@ -160,13 +167,46 @@ func run() error {
 			return errors.New("invalid BROKER_INTEREST_SECONDS: must be a positive number of seconds")
 		}
 	}
+	maxQueued := 0
+	if value := os.Getenv("BROKER_MAX_QUEUED"); value != "" {
+		maxQueued, err = strconv.Atoi(value)
+		if err != nil || maxQueued <= 0 {
+			return errors.New("invalid BROKER_MAX_QUEUED: must be a positive integer")
+		}
+	}
+	maxClaimWaiters := 0
+	if value := os.Getenv("BROKER_MAX_CLAIM_WAITERS"); value != "" {
+		maxClaimWaiters, err = strconv.Atoi(value)
+		if err != nil || maxClaimWaiters <= 0 {
+			return errors.New("invalid BROKER_MAX_CLAIM_WAITERS: must be a positive integer")
+		}
+	}
+	retentionHours := 0
+	if value := os.Getenv("BROKER_RETENTION_HOURS"); value != "" {
+		retentionHours, err = strconv.Atoi(value)
+		if err != nil || retentionHours < 0 {
+			return errors.New("invalid BROKER_RETENTION_HOURS: must be a non-negative integer")
+		}
+	}
 	var admin *broker.AdminAuthorizer
 	if mode == "serve" {
 		if admin, err = broker.NewAdminAuthorizer(broker.AdminConfig{TokensFile: os.Getenv("BROKER_ADMIN_TOKENS_FILE"), Token: adminToken}); err != nil {
 			return err
 		}
 	}
-	b, err := broker.NewServer(db, broker.Config{Namespace: namespace, Pool: pool, PluginToken: token, Admin: admin, Concurrency: limit, InterestSeconds: interest, CredentialKeys: keys, CredentialKMS: kms})
+	b, err := broker.NewServer(db, broker.Config{
+		Namespace:       namespace,
+		Pool:            pool,
+		PluginToken:     token,
+		Admin:           admin,
+		Concurrency:     limit,
+		InterestSeconds: interest,
+		MaxQueued:       maxQueued,
+		MaxClaimWaiters: maxClaimWaiters,
+		RetentionHours:  retentionHours,
+		CredentialKeys:  keys,
+		CredentialKMS:   kms,
+	})
 	if err != nil {
 		return err
 	}
@@ -177,6 +217,7 @@ func run() error {
 	if err := b.Maintain(startup); err != nil {
 		return errors.New("broker schema is not usable; run migrate first")
 	}
+	b.StartNotifier(ctx, dsn)
 	// SIGHUP re-reads the admin tokens file and the keyring file, so tokens
 	// and keys rotate without a restart; the handler also keeps the default
 	// action (termination) from applying to a stray signal.

@@ -76,11 +76,27 @@ type gatekeeper struct {
 	cache        *cache.ResourceCache
 	// successful client-mode token reviews, keyed by a digest of the authorization header
 	tokenReviewCache cache.Interface
+	// cached per-authorization Kubernetes clientsets so requests reuse HTTP/2 transports
+	clientsCache cache.Interface
+	// cached SelfSubjectAccessReview decisions scoped by caller authorization digest
+	canICache cache.Interface
 }
 
 // tokenReviewCacheSize bounds the number of distinct client-mode tokens whose successful
 // SelfSubjectReview is remembered.
 const tokenReviewCacheSize = 1000
+
+const (
+	clientsCacheSize = 1000
+	clientsCacheTTL  = 5 * time.Minute
+	canICacheSize    = 4096
+	maxCanICacheTTL  = 30 * time.Second
+)
+
+type cachedClients struct {
+	restConfig *rest.Config
+	clients    *servertypes.Clients
+}
 
 // DefaultTokenReviewCacheTTL is how long a successful client-token review is remembered when no TTL is configured.
 const DefaultTokenReviewCacheTTL = time.Minute
@@ -88,6 +104,11 @@ const DefaultTokenReviewCacheTTL = time.Minute
 func NewGatekeeper(modes Modes, clients *servertypes.Clients, restConfig *rest.Config, ssoIf sso.Interface, clientForAuthorization ClientForAuthorization, namespace string, ssoNamespace string, namespaced bool, resourceCache *cache.ResourceCache, tokenReviewCacheTTL time.Duration) (Gatekeeper, error) {
 	if len(modes) == 0 {
 		return nil, fmt.Errorf("must specify at least one auth mode")
+	}
+	canITTL := min(tokenReviewCacheTTL, maxCanICacheTTL)
+	var canICache cache.Interface
+	if canITTL > 0 {
+		canICache = cache.NewLRUTtlCache(canITTL, canICacheSize)
 	}
 	return &gatekeeper{
 		modes,
@@ -100,7 +121,28 @@ func NewGatekeeper(modes Modes, clients *servertypes.Clients, restConfig *rest.C
 		namespaced,
 		resourceCache,
 		cache.NewLRUTtlCache(tokenReviewCacheTTL, tokenReviewCacheSize),
+		cache.NewLRUTtlCache(clientsCacheTTL, clientsCacheSize),
+		canICache,
 	}, nil
+}
+
+func authDigest(authorization string) string {
+	digest := sha256.Sum256([]byte(authorization))
+	return hex.EncodeToString(digest[:])
+}
+
+func (s *gatekeeper) getOrBuildClients(authorization string) (*rest.Config, *servertypes.Clients, error) {
+	key := authDigest(authorization)
+	if v, ok := s.clientsCache.Get(key); ok {
+		entry := v.(cachedClients)
+		return entry.restConfig, entry.clients, nil
+	}
+	restConfig, clients, err := s.clientForAuthorization(authorization, s.restConfig)
+	if err != nil {
+		return nil, nil, err
+	}
+	s.clientsCache.Add(key, cachedClients{restConfig: restConfig, clients: clients})
+	return restConfig, clients, nil
 }
 
 // reviewToken validates the caller's credentials with the API server via a SelfSubjectReview.
@@ -139,6 +181,8 @@ func (s *gatekeeper) StreamServerInterceptor() grpc.StreamServerInterceptor {
 
 type parameterSourceAccessKey struct{}
 type authenticationModeKey struct{}
+type canICacheContextKey struct{}
+type canISubjectContextKey struct{}
 
 // AuthenticatedWithSSO distinguishes verified OIDC claims from JWT display hints.
 func AuthenticatedWithSSO(ctx context.Context) bool {
@@ -160,7 +204,7 @@ func WithCallerScopedCredentials(ctx context.Context) context.Context {
 }
 
 func (s *gatekeeper) ContextWithRequest(ctx context.Context, req any) (context.Context, error) {
-	clients, claims, err := s.getClients(ctx, req)
+	clients, claims, subjectKey, err := s.getClients(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -170,6 +214,10 @@ func (s *gatekeeper) ContextWithRequest(ctx context.Context, req any) (context.C
 	ctx = context.WithValue(ctx, EventsKey, clients.Events)
 	ctx = context.WithValue(ctx, KubeKey, clients.Kubernetes)
 	ctx = context.WithValue(ctx, ClaimsKey, claims)
+	if s.canICache != nil && subjectKey != "" {
+		ctx = context.WithValue(ctx, canICacheContextKey{}, s.canICache)
+		ctx = context.WithValue(ctx, canISubjectContextKey{}, subjectKey)
+	}
 	md, _ := metadata.FromIncomingContext(ctx)
 	for _, token := range append(getAuthHeaders(md), "") {
 		mode, valid := s.Modes.GetMode(token)
@@ -231,7 +279,7 @@ func getAuthHeaders(md metadata.MD) []string {
 	return authorizations
 }
 
-func (s *gatekeeper) getClients(ctx context.Context, req any) (*servertypes.Clients, *authTypes.Claims, error) {
+func (s *gatekeeper) getClients(ctx context.Context, req any) (*servertypes.Clients, *authTypes.Claims, string, error) {
 	md, _ := metadata.FromIncomingContext(ctx)
 	authorizations := getAuthHeaders(md)
 	// Required for GetMode() with Server auth when no auth header specified
@@ -251,39 +299,39 @@ func (s *gatekeeper) getClients(ctx context.Context, req any) (*servertypes.Clie
 		}
 	}
 	if !valid {
-		return nil, nil, status.Error(codes.Unauthenticated, "token not valid. see https://argo-workflows.readthedocs.io/en/latest/faq/")
+		return nil, nil, "", status.Error(codes.Unauthenticated, "token not valid. see https://argo-workflows.readthedocs.io/en/latest/faq/")
 	}
 	switch mode {
 	case Client:
-		restConfig, clients, err := s.clientForAuthorization(authorization, s.restConfig)
+		restConfig, clients, err := s.getOrBuildClients(authorization)
 		if err != nil {
-			return nil, nil, status.Error(codes.Unauthenticated, err.Error())
+			return nil, nil, "", status.Error(codes.Unauthenticated, err.Error())
 		}
 		if err := s.reviewToken(ctx, authorization, clients.Kubernetes); err != nil {
-			return nil, nil, status.Errorf(codes.Unauthenticated, "token not valid: %v", err)
+			return nil, nil, "", status.Errorf(codes.Unauthenticated, "token not valid: %v", err)
 		}
 		claims, _ := serviceaccount.ClaimSetFor(restConfig)
-		return clients, claims, nil
+		return clients, claims, "client:" + authDigest(authorization), nil
 	case Server:
 		claims, _ := serviceaccount.ClaimSetFor(s.restConfig)
-		return s.clients, claims, nil
+		return s.clients, claims, "server", nil
 	case SSO:
 		logger := logging.RequireLoggerFromContext(ctx)
 		claims, err := s.ssoIf.Authorize(authorization)
 		if err != nil {
-			return nil, nil, status.Error(codes.Unauthenticated, err.Error())
+			return nil, nil, "", status.Error(codes.Unauthenticated, err.Error())
 		}
 		if s.ssoIf.IsRBACEnabled() {
-			clients, err := s.rbacAuthorization(ctx, claims, req)
+			clients, saDigest, err := s.rbacAuthorization(ctx, claims, req)
 			if err != nil {
 				logger.WithError(err).Error(ctx, "failed to perform RBAC authorization")
-				return nil, nil, status.Error(codes.PermissionDenied, "not allowed")
+				return nil, nil, "", status.Error(codes.PermissionDenied, "not allowed")
 			}
-			return clients, claims, nil
+			return clients, claims, "sa:" + saDigest, nil
 		}
 		// important! write an audit entry (i.e. log entry) so we know which user performed an operation
 		logger.WithFields(addClaimsLogFields(claims, nil)).Info(ctx, "using the default service account for user")
-		return s.clients, claims, nil
+		return s.clients, claims, "server", nil
 	default:
 		panic("this should never happen")
 	}
@@ -319,12 +367,15 @@ func (s *gatekeeper) getServiceAccount(claims *authTypes.Claims, namespace strin
 		serviceAccounts = append(serviceAccounts, serviceAccount)
 	}
 	sort.Slice(serviceAccounts, func(i, j int) bool { return precedence(serviceAccounts[i]) > precedence(serviceAccounts[j]) })
+	if len(serviceAccounts) == 0 {
+		return nil, fmt.Errorf("no service account rule matches")
+	}
+	v, err := jsonutil.Jsonify(claims)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshall claims: %w", err)
+	}
 	for _, serviceAccount := range serviceAccounts {
 		rule := serviceAccount.Annotations[common.AnnotationKeyRBACRule]
-		v, err := jsonutil.Jsonify(claims)
-		if err != nil {
-			return nil, fmt.Errorf("failed to marshall claims: %w", err)
-		}
 		allow, err := argoexpr.EvalBool(rule, v)
 		if err != nil {
 			return nil, fmt.Errorf("failed to evaluate rule: %w", err)
@@ -345,26 +396,26 @@ func (s *gatekeeper) canDelegateRBACToRequestNamespace(req any) bool {
 	return len(namespace) != 0 && s.ssoNamespace != namespace
 }
 
-func (s *gatekeeper) getClientsForServiceAccount(ctx context.Context, claims *authTypes.Claims, serviceAccount *corev1.ServiceAccount) (*servertypes.Clients, error) {
+func (s *gatekeeper) getClientsForServiceAccount(ctx context.Context, claims *authTypes.Claims, serviceAccount *corev1.ServiceAccount) (*servertypes.Clients, string, error) {
 	authorization, err := s.authorizationForServiceAccount(ctx, serviceAccount)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	_, clients, err := s.clientForAuthorization(authorization, s.restConfig)
+	_, clients, err := s.getOrBuildClients(authorization)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	claims.ServiceAccountName = serviceAccount.Name
 	claims.ServiceAccountNamespace = serviceAccount.Namespace
-	return clients, nil
+	return clients, authDigest(authorization), nil
 }
 
-func (s *gatekeeper) rbacAuthorization(ctx context.Context, claims *authTypes.Claims, req any) (*servertypes.Clients, error) {
+func (s *gatekeeper) rbacAuthorization(ctx context.Context, claims *authTypes.Claims, req any) (*servertypes.Clients, string, error) {
 	logger := logging.RequireLoggerFromContext(ctx)
 	ssoDelegationAllowed, ssoDelegated := false, false
 	loginAccount, err := s.getServiceAccount(claims, s.ssoNamespace)
 	if err != nil && !strings.Contains(err.Error(), "no service account rule matches") {
-		return nil, err
+		return nil, "", err
 	}
 	delegatedAccount := loginAccount
 	if s.canDelegateRBACToRequestNamespace(req) {
@@ -378,7 +429,7 @@ func (s *gatekeeper) rbacAuthorization(ctx context.Context, claims *authTypes.Cl
 		}
 	}
 	if delegatedAccount == nil {
-		return nil, fmt.Errorf("no service account rule matches")
+		return nil, "", fmt.Errorf("no service account rule matches")
 	}
 	// important! write an audit entry (i.e. log entry) so we know which user performed an operation
 	fields := logging.Fields{

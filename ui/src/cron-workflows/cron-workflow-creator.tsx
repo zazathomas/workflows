@@ -17,20 +17,24 @@ export function CronWorkflowCreator({onCreate, namespace}: {namespace: string; o
     const [error, setError] = useState<Error>();
     return (
         <>
-            <div>
-                <UploadButton onUpload={setCronWorkflow} onError={setError} />
-                <Button
-                    icon='plus'
-                    onClick={async () => {
-                        try {
-                            const newCronWorkflow = await services.cronWorkflows.create(cronWorkflow, nsUtils.getNamespaceWithDefault(cronWorkflow.metadata.namespace));
-                            onCreate(newCronWorkflow);
-                        } catch (err) {
-                            setError(err);
-                        }
-                    }}>
-                    Create
-                </Button>
+            <div className='console-creator-bar'>
+                <span className='console-form__pill console-form__pill--mono'>ns/{nsUtils.getNamespaceWithDefault(cronWorkflow.metadata.namespace)}</span>
+                <div className='console-creator-bar__actions'>
+                    <UploadButton onUpload={setCronWorkflow} onError={setError} />
+                    <Button
+                        icon='plus'
+                        onClick={async () => {
+                            try {
+                                const newCronWorkflow = await services.cronWorkflows.create(cronWorkflow, nsUtils.getNamespaceWithDefault(cronWorkflow.metadata.namespace));
+                                onCreate(newCronWorkflow);
+                            } catch (err) {
+                                setError(err);
+                            }
+                        }}
+                    >
+                        Create
+                    </Button>
+                </div>
             </div>
             <ErrorNotice error={error} />
             <CronWorkflowEditor cronWorkflow={cronWorkflow} serialization={serialization} lang={lang} onLangChange={setLang} onChange={setCronWorkflow} onError={setError} />

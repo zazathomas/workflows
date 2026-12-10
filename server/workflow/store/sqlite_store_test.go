@@ -20,46 +20,53 @@ import (
 	"github.com/argoproj/argo-workflows/v4/util/instanceid"
 )
 
-func TestInitDB(t *testing.T) {
-	conn, err := initDB()
+func execTestQuery(t *testing.T, s *SQLiteStore, query string, opts *sqlitex.ExecOptions) {
+	t.Helper()
+	conn, err := s.pool.Take(t.Context())
 	require.NoError(t, err)
-	defer conn.Close()
+	defer s.pool.Put(conn)
+	require.NoError(t, sqlitex.Execute(conn, query, opts))
+}
+
+func TestInitDB(t *testing.T) {
+	s, err := NewSQLiteStore(instanceid.NewService("test"))
+	require.NoError(t, err)
+	defer func() { _ = s.Close() }()
 	t.Run("TestTablesCreated", func(t *testing.T) {
-		err = sqlitex.Execute(conn, `select name from sqlite_master where type='table'`, &sqlitex.ExecOptions{
+		execTestQuery(t, s, `select name from sqlite_master where type='table'`, &sqlitex.ExecOptions{
 			ResultFunc: func(stmt *sqlite.Stmt) error {
 				name := stmt.ColumnText(0)
 				assert.Contains(t, []string{workflowTableName, workflowLabelsTableName}, name)
 				return nil
 			},
 		})
-		require.NoError(t, err)
 	})
 	t.Run("TestForeignKeysEnabled", func(t *testing.T) {
-		err = sqlitex.Execute(conn, `pragma foreign_keys`, &sqlitex.ExecOptions{
+		execTestQuery(t, s, `pragma foreign_keys`, &sqlitex.ExecOptions{
 			ResultFunc: func(stmt *sqlite.Stmt) error {
 				assert.Equal(t, "1", stmt.ColumnText(0))
 				return nil
 			},
 		})
-		require.NoError(t, err)
 	})
 	t.Run("TestIndexesCreated", func(t *testing.T) {
 		var indexes []string
-		err = sqlitex.Execute(conn, `select name from sqlite_master where type='index'`, &sqlitex.ExecOptions{
+		execTestQuery(t, s, `select name from sqlite_master where type='index'`, &sqlitex.ExecOptions{
 			ResultFunc: func(stmt *sqlite.Stmt) error {
 				name := stmt.ColumnText(0)
 				indexes = append(indexes, name)
 				return nil
 			},
 		})
-		require.NoError(t, err)
 		assert.Contains(t, indexes, "idx_instanceid")
+		assert.Contains(t, indexes, "idx_instanceid_ns_started")
+		assert.Contains(t, indexes, "idx_instanceid_started")
 		assert.Contains(t, indexes, "idx_name_value")
 		assert.Contains(t, indexes, "idx_name_lower")
 		assert.Contains(t, indexes, "idx_title_lower")
 	})
 	t.Run("TestForeignKeysAdded", func(t *testing.T) {
-		err = sqlitex.Execute(conn, `pragma foreign_key_list('argo_workflows_labels')`, &sqlitex.ExecOptions{
+		execTestQuery(t, s, `pragma foreign_key_list('argo_workflows_labels')`, &sqlitex.ExecOptions{
 			ResultFunc: func(stmt *sqlite.Stmt) error {
 				assert.Equal(t, "argo_workflows", stmt.ColumnText(2))
 				assert.Equal(t, "uid", stmt.ColumnText(3))
@@ -68,18 +75,14 @@ func TestInitDB(t *testing.T) {
 				return nil
 			},
 		})
-		require.NoError(t, err)
 	})
 }
 
 func TestStoreOperation(t *testing.T) {
 	instanceIDSvc := instanceid.NewService("my-instanceid")
-	conn, err := initDB()
+	store, err := NewSQLiteStore(instanceIDSvc)
 	require.NoError(t, err)
-	store := SQLiteStore{
-		conn:            conn,
-		instanceService: instanceIDSvc,
-	}
+	defer func() { _ = store.Close() }()
 	// Use a fixed reference time to avoid flaky boundary comparisons between
 	// workflow timestamps and filter parameters.
 	now := time.Now().UTC()
@@ -92,12 +95,12 @@ func TestStoreOperation(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, int64(10), num)
 		// Labels are also added
-		require.NoError(t, sqlitex.Execute(conn, `select count(*) from argo_workflows_labels`, &sqlitex.ExecOptions{
+		execTestQuery(t, store, `select count(*) from argo_workflows_labels`, &sqlitex.ExecOptions{
 			ResultFunc: func(stmt *sqlite.Stmt) error {
 				assert.Equal(t, 10*4, stmt.ColumnInt(0))
 				return nil
 			},
-		}))
+		})
 	})
 	t.Run("TestUpdateWorkflow", func(t *testing.T) {
 		wf := generateWorkflow(now, 0)
@@ -105,40 +108,40 @@ func TestStoreOperation(t *testing.T) {
 		wf.Annotations = map[string]string{annotationKeyTitle: "Updated title"}
 		require.NoError(t, store.Update(wf))
 		// workflow is updated
-		require.NoError(t, sqlitex.Execute(conn, `select workflow from argo_workflows where uid = 'uid-0'`, &sqlitex.ExecOptions{
+		execTestQuery(t, store, `select workflow from argo_workflows where uid = 'uid-0'`, &sqlitex.ExecOptions{
 			ResultFunc: func(stmt *sqlite.Stmt) error {
 				w := stmt.ColumnText(0)
 				require.NoError(t, json.Unmarshal([]byte(w), &wf))
 				assert.Len(t, wf.Labels, 5)
 				return nil
 			},
-		}))
+		})
 		// the title column follows the annotation
-		assertTitle(t, conn, "uid-0", "Updated title")
-		require.NoError(t, sqlitex.Execute(conn, `select count(*) from argo_workflows_labels where name = 'test-label-2' and value = 'value-2'`, &sqlitex.ExecOptions{
+		assertTitle(t, store, "uid-0", "Updated title")
+		execTestQuery(t, store, `select count(*) from argo_workflows_labels where name = 'test-label-2' and value = 'value-2'`, &sqlitex.ExecOptions{
 			ResultFunc: func(stmt *sqlite.Stmt) error {
 				assert.Equal(t, 1, stmt.ColumnInt(0))
 				return nil
 			},
-		}))
+		})
 	})
 	t.Run("TestDeleteWorkflow", func(t *testing.T) {
 		wf := generateWorkflow(now, 0)
 		require.NoError(t, store.Delete(wf))
 		// workflow is deleted
-		require.NoError(t, sqlitex.Execute(conn, `select count(*) from argo_workflows where uid = 'uid-0'`, &sqlitex.ExecOptions{
+		execTestQuery(t, store, `select count(*) from argo_workflows where uid = 'uid-0'`, &sqlitex.ExecOptions{
 			ResultFunc: func(stmt *sqlite.Stmt) error {
 				assert.Equal(t, 0, stmt.ColumnInt(0))
 				return nil
 			},
-		}))
+		})
 		// labels are also deleted
-		require.NoError(t, sqlitex.Execute(conn, `select count(*) from argo_workflows_labels where uid = 'uid-0'`, &sqlitex.ExecOptions{
+		execTestQuery(t, store, `select count(*) from argo_workflows_labels where uid = 'uid-0'`, &sqlitex.ExecOptions{
 			ResultFunc: func(stmt *sqlite.Stmt) error {
 				assert.Equal(t, 0, stmt.ColumnInt(0))
 				return nil
 			},
-		}))
+		})
 	})
 	t.Run("TestListWorkflows", func(t *testing.T) {
 		ctx := logging.TestContext(t.Context())
@@ -241,10 +244,10 @@ func TestStoreOperation(t *testing.T) {
 }
 
 // assertTitle checks the title column of the stored workflow with the given uid.
-func assertTitle(t *testing.T, conn *sqlite.Conn, uid, expected string) {
+func assertTitle(t *testing.T, s *SQLiteStore, uid, expected string) {
 	t.Helper()
 	found := false
-	err := sqlitex.Execute(conn, `select title from argo_workflows where uid = ?`, &sqlitex.ExecOptions{
+	execTestQuery(t, s, `select title from argo_workflows where uid = ?`, &sqlitex.ExecOptions{
 		Args: []any{uid},
 		ResultFunc: func(stmt *sqlite.Stmt) error {
 			found = true
@@ -252,17 +255,15 @@ func assertTitle(t *testing.T, conn *sqlite.Conn, uid, expected string) {
 			return nil
 		},
 	})
-	require.NoError(t, err)
 	require.True(t, found, "workflow %s not stored", uid)
 }
 
 func TestTitleColumn(t *testing.T) {
-	conn, err := initDB()
+	store, err := NewSQLiteStore(instanceid.NewService("my-instanceid"))
 	require.NoError(t, err)
 	t.Cleanup(func() {
-		require.NoError(t, conn.Close())
+		require.NoError(t, store.Close())
 	})
-	store := SQLiteStore{conn: conn, instanceService: instanceid.NewService("my-instanceid")}
 	ctx := logging.TestContext(t.Context())
 	now := time.Now().UTC()
 
@@ -273,27 +274,27 @@ func TestTitleColumn(t *testing.T) {
 	require.NoError(t, store.Add(untitled))
 
 	t.Run("TestTitleStored", func(t *testing.T) {
-		assertTitle(t, conn, "uid-0", "Nightly 100%_! report")
+		assertTitle(t, store, "uid-0", "Nightly 100%_! report")
 		// no annotation, no title
-		assertTitle(t, conn, "uid-1", "")
+		assertTitle(t, store, "uid-1", "")
 	})
 	t.Run("TestTitleUpdated", func(t *testing.T) {
 		untitled.Annotations = map[string]string{annotationKeyTitle: "Re-run"}
 		require.NoError(t, store.Update(untitled))
-		assertTitle(t, conn, "uid-1", "Re-run")
+		assertTitle(t, store, "uid-1", "Re-run")
 		// removing the annotation empties the column rather than leaving the old title behind
 		untitled.Annotations = nil
 		require.NoError(t, store.Update(untitled))
-		assertTitle(t, conn, "uid-1", "")
+		assertTitle(t, store, "uid-1", "")
 	})
 	t.Run("TestTitleReplaced", func(t *testing.T) {
 		untitled.Annotations = map[string]string{annotationKeyTitle: "Replaced"}
 		require.NoError(t, store.Replace([]any{titled, untitled}, "1"))
-		assertTitle(t, conn, "uid-0", "Nightly 100%_! report")
-		assertTitle(t, conn, "uid-1", "Replaced")
+		assertTitle(t, store, "uid-0", "Nightly 100%_! report")
+		assertTitle(t, store, "uid-1", "Replaced")
 		untitled.Annotations = nil
 		require.NoError(t, store.Replace([]any{titled, untitled}, "2"))
-		assertTitle(t, conn, "uid-1", "")
+		assertTitle(t, store, "uid-1", "")
 	})
 	t.Run("TestNameTitleContains", func(t *testing.T) {
 		// Searching by title matches case-insensitively, treats LIKE metacharacters as literal text

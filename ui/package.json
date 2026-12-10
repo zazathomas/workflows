@@ -6,7 +6,7 @@
         "src"
     ],
     "scripts": {
-        "build": "rm -Rf dist && NODE_ENV=production webpack --mode production",
+        "build": "rm -Rf dist && NODE_ENV=production webpack --mode production && node scripts/compress-dist.mjs",
         "start": "webpack-dev-server",
         "lint": "eslint --fix ./src ./e2e && tsc --noEmit && yarn e2e:typecheck",
         "test": "jest",

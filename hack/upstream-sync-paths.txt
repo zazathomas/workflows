@@ -1,0 +1,47 @@
+# Upstream paths tracked by the filtered upstream-sync branch.
+#
+# Rules are evaluated in order (last match wins):
+#   <path>   include this file or directory prefix from the upstream release tag
+#   !<path>  exclude a subpath that this fork intentionally strips or owns
+#   +<path>  re-include a specific subpath inside an excluded directory
+#
+# Fork-only directories (runner/, server/runnerfleet/, hack/, deploy/, docs/)
+# and custom UI components (ui/src/ outside ui/src/shared/models/) are never
+# included here, so 3-way merges never conflict on deleted or fork-owned files.
+
+api/openapi-spec
+cmd/argo
+config
+errors
+go.mod
+go.sum
+persist
+pkg
+server
+ui/src/shared/models
+util
+version.go
+workflow
+
+# Excluded controller/executor/unused packages stripped from this fork
+!util/archive
+!util/deprecation
+!util/diff
+!util/kube
+!util/resource
+!util/runtime
+!util/strftime
+!util/telemetry/builder
+!util/unstructured/workflow
+!workflow/controller
+!workflow/cron
+!workflow/data
+!workflow/executor
+!workflow/gccontroller
+!workflow/progress
+!workflow/signal
+!workflow/sync
+!workflow/util/retry
+
+# Re-include the one shared controller informer package used by argo-server
++workflow/controller/informer

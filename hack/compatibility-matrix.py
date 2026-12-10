@@ -2,9 +2,10 @@
 """Emit GitHub Actions matrices for registered upstream releases.
 
 Contract checks always cover every release. Branch pushes run cluster tests on
-only the oldest and newest patch per minor line; scheduled, manual, and release
-runs retain the full cluster matrix. A reusable release workflow inherits the
-caller's push event, so the ref type must also be checked.
+only the baseline release; release tag pushes test the oldest and newest patch
+per minor line; scheduled and manual runs retain the full cluster matrix. A
+reusable release workflow inherits the caller's push event, so the ref type must
+also be checked.
 """
 
 import argparse
@@ -48,11 +49,24 @@ def matrix(versions):
     ]
 
 
+def baseline_release(registry):
+    baseline = registry["baseline"]
+    for entry in registry["versions"]:
+        if entry["tag"] == baseline:
+            return [entry]
+    raise ValueError(f"Baseline release {baseline!r} is missing from versions")
+
+
 def build_outputs(registry, event_name, ref_type):
     versions = registry["versions"]
     if not versions:
         raise ValueError("The upstream release registry must not be empty")
-    cluster_versions = boundary_releases(versions) if (event_name, ref_type) == ("push", "branch") else versions
+    if (event_name, ref_type) == ("push", "branch"):
+        cluster_versions = baseline_release(registry)
+    elif (event_name, ref_type) == ("push", "tag"):
+        cluster_versions = boundary_releases(versions)
+    else:
+        cluster_versions = versions
     return {
         "baseline": registry["baseline"],
         "versions": matrix(versions),

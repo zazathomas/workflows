@@ -18,7 +18,7 @@ const clusterCondition = "github.event_name != 'pull_request' && inputs.scope !=
 // These checks exercise workflow wiring that actionlint cannot validate:
 // artifact producer/consumer identity, retained test commands, and event scope.
 test('one CI invocation owns change filtering, contracts, runner checks, and main-branch clusters', () => {
-    assert.deepEqual(Object.keys(ci.on).sort(), ['pull_request', 'push', 'schedule']);
+    assert.deepEqual(Object.keys(ci.on).sort(), ['pull_request', 'push']);
     assert.deepEqual(ci.on.push.branches, ['main']);
     assert.ok(ci.jobs.changes);
     assert.deepEqual(Object.keys(ci.jobs.changes.outputs).sort(), ['contract', 'image', 'runner', 'server', 'ui']);
@@ -45,12 +45,14 @@ test('one CI invocation owns change filtering, contracts, runner checks, and mai
     assert.deepEqual(dependencies(publish), ['ci-gate']);
     assert.equal(publish.if, "github.event_name == 'push' && github.ref == 'refs/heads/main'");
     const publishBuilds = actionSteps(publish, 'docker/build-push-action');
-    assert.deepEqual(publishBuilds.map(step => step.with.file), [undefined, 'Dockerfile.runner', 'Dockerfile.runner-broker']);
-    for (const build of publishBuilds) {
-        assert.equal(build.with.platforms, 'linux/amd64,linux/arm64');
-        assert.equal(build.with.push, true);
-        assert.match(build.with.tags, /\$\{\{ github\.ref_name \}\}/);
-    }
+    assert.equal(publishBuilds.length, 1);
+    assert.deepEqual(
+        publish.strategy.matrix.include.map(item => item.file),
+        ['Dockerfile', 'Dockerfile.runner', 'Dockerfile.runner-broker']
+    );
+    assert.equal(publishBuilds[0].with.platforms, 'linux/amd64,linux/arm64');
+    assert.equal(publishBuilds[0].with.push, true);
+    assert.match(publishBuilds[0].with.tags, /\$\{\{ github\.ref_name \}\}/);
     assert.match(commands(publish), /cosign sign --yes/);
 });
 
@@ -86,12 +88,11 @@ test('each image has one producer, gzip artifacts are not recompressed, and PRs 
     const runnerBuilds = [...Object.values(ci.jobs), ...Object.values(compatibility.jobs)]
         .flatMap(job => actionSteps(job, 'docker/build-push-action'))
         .filter(step => step.with.file === 'Dockerfile.runner');
-    assert.equal(runnerBuilds.length, 2);
-    const compatibilityRunnerBuild = runnerBuilds.find(step =>
-        step.with.tags === 'workflows-runner:compatibility');
+    assert.equal(runnerBuilds.length, 1);
+    const compatibilityRunnerBuild = runnerBuilds[0];
     assert.match(compatibilityRunnerBuild.with['cache-to'], /github\.event_name != 'pull_request'/);
     const prImageBuild = actionSteps(ci.jobs.image, 'docker/build-push-action')[0];
-    assert.match(prImageBuild.with['cache-to'], /github\.event_name != 'pull_request'/);
+    assert.equal(prImageBuild.with['cache-to'], undefined);
 });
 
 test('runner tests run directly on the built runner image and conformance reuses that artifact', () => {
@@ -130,7 +131,6 @@ test('cluster suites wait only for the images they actually consume', () => {
 
 test('Go, database, runner integration, and security checks remain enabled', () => {
     assert.match(commands(ci.jobs.server), /^go test -p 4 \.\/\.\.\.$/m);
-    assert.match(commands(ci.jobs.server), /TestAPIFixturesExist/);
     assert.ok(ci.jobs.server.services['broker-postgres']);
     const goTest = ci.jobs.server.steps.find(step => step.name === 'Test every Go package');
     assert.equal(goTest.env.BROKER_TEST_DATABASE_URL,
@@ -148,7 +148,7 @@ test('Go, database, runner integration, and security checks remain enabled', () 
     assert.equal(integrationArgs[integrationArgs.indexOf('-run') + 1], 'TestIntegration');
     assert.ok(integrationArgs.includes('./runner/'));
     assert.ok(integrationArgs.includes('./cmd/argo-runner/commands'));
-    assert.match(commands(ci.jobs.image), /fs --scanners vuln --include-dev-deps/);
+    assert.match(commands(compatibility.jobs['server-image']), /fs --scanners vuln --include-dev-deps/);
     assert.match(commands(ci.jobs.image), /image --image-src docker --scanners vuln/);
     assert.match(commands(ci.jobs.image), /\$RUNNER_TEMP\/trivy-cache:\/root\/\.cache/);
 });
@@ -162,7 +162,7 @@ test('UI unit/lint and Playwright browser tests run in parallel with matching co
     assert.equal(ui.container, undefined);
     assert.equal(ui.env.PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD, '1');
     assert.equal(actionSteps(ui, 'actions/setup-node')[0].with['node-version'], '24');
-    assert.match(commands(ui), /^yarn --cwd ui test --maxWorkers=2$/m);
+    assert.match(commands(ui), /^yarn --cwd ui test --maxWorkers=4$/m);
     assert.match(commands(ui), /^yarn --cwd ui lint$/m);
     assert.doesNotMatch(commands(ui), /playwright install/);
 

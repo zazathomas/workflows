@@ -4,14 +4,16 @@ import {defineConfig, devices} from '@playwright/test';
 export default defineConfig({
     testDir: './e2e/mock',
     timeout: 30000,
-    // Start the dev server unless the caller pointed the suite at one (the
+    fullyParallel: true,
+    workers: process.env.CI ? 4 : undefined,
+    // Start a local UI server unless the caller pointed the suite at one (the
     // container flow in ui/AGENTS.md runs it as a separate container and sets
-    // ARGO_UI_BASE_URL). Locally an already-running server is reused, so
-    // `make test-ui-e2e` works either way.
+    // ARGO_UI_BASE_URL). CI serves the production bundle (~6s build) for speed
+    // and production parity; locally an already-running dev server is reused.
     webServer: process.env.ARGO_UI_BASE_URL
         ? undefined
         : {
-              command: 'yarn start',
+              command: process.env.CI ? 'yarn build && node scripts/serve-dist.mjs' : 'yarn start',
               url: 'http://localhost:8080',
               reuseExistingServer: !process.env.CI,
               timeout: 240_000

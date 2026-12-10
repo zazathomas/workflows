@@ -1,0 +1,76 @@
+name: upstream sync
+
+# Checks weekly (and on manual dispatch) for a newer argoproj/argo-workflows
+# release. When one exists, builds the filtered Go/API snapshot on
+# upstream-sync, performs a 3-way merge onto sync/upstream-<tag>, and opens
+# a draft PR summarizing Go changes, any conflicts, and upstream UI commits.
+on:
+  schedule:
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Specific upstream tag (e.g. v4.1.7); blank for latest'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Fetch existing upstream-sync branch if present
+        run: >-
+          git fetch origin
+          refs/heads/upstream-sync:refs/heads/upstream-sync || true
+      - name: Check for newer upstream release
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          args=(--check-latest)
+          if [[ -n "$INPUT_TAG" ]]; then
+            args+=(--tag "$INPUT_TAG")
+          fi
+          python3 hack/sync-upstream.py "${args[@]}" >> "$GITHUB_OUTPUT"
+      - name: Run filtered 3-way sync and open draft PR
+        if: steps.check.outputs.up_to_date != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LATEST_TAG: ${{ steps.check.outputs.latest_tag }}
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+          branch="sync/upstream-$LATEST_TAG"
+          python3 hack/sync-upstream.py \
+            --sync "$LATEST_TAG" \
+            --pr-branch "$branch" \
+            --summary-file "$RUNNER_TEMP/sync-summary.md" \
+            --commit-conflicts
+          git push --force-with-lease origin "HEAD:refs/heads/$branch"
+          existing=$(gh pr list --head "$branch" --state open \
+            --json number --jq '.[0].number // ""')
+          if [[ -n "$existing" ]]; then
+            gh pr edit "$existing" \
+              --body-file "$RUNNER_TEMP/sync-summary.md"
+          else
+            gh pr create \
+              --draft \
+              --base main \
+              --head "$branch" \
+              --title "chore(upstream): sync $LATEST_TAG" \
+              --body-file "$RUNNER_TEMP/sync-summary.md"
+          fi

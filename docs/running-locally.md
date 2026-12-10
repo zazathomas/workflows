@@ -52,7 +52,6 @@ For a UI-only mock backend, use [`hack/mock-argo-server.py`](../hack/README.md) 
 | `make upstream-versions` | Fetches every registered upstream tag (once) | python3, git |
 | `make upstream-contract` | API contract for every registered release | python3, fetched tags |
 | `make compatibility` | Contract check plus server, CLI, and runner Go tests | python3, Go, UI bundle |
-| `make test-api` | Live upstream API e2e suite | Go, disposable installation |
 
 `make test-ui-e2e` reuses a dev server already running on `:8080` and otherwise starts one; set `ARGO_UI_BASE_URL` to point it elsewhere, for example the container flow in `ui/AGENTS.md`.
 The suite intercepts API requests and creates no cluster resources; see [`ui/e2e/README.md`](../ui/e2e/README.md).
@@ -66,7 +65,7 @@ docker run --rm -v "$PWD":/src -v workflows-ui-nm:/src/ui/node_modules -w /src n
   node --test hack/tests/ci-workflows.test.js
 ```
 
-The conformance and API suite scripts (`hack/conformance*.sh`, `make test-api`) create and delete real resources and need an explicitly prepared, disposable installation of a [supported release](compatibility.md).
+The conformance scripts (`hack/conformance*.sh`) create and delete real resources and need an explicitly prepared, disposable installation of a [supported release](compatibility.md).
 They never target a cluster you did not create, and must not run against a shared or production cluster.
 To make one yourself, run `bash hack/conformance-version.sh v4.1.3 workflows:local` after building the image; it manages its own kind cluster.
 

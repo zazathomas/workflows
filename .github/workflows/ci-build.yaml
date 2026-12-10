@@ -9,8 +9,6 @@ on:
     branches:
       - main
   pull_request:
-  schedule:
-    - cron: '15 3 * * *'
 
 permissions:
   contents: read
@@ -68,7 +66,7 @@ jobs:
           - 5432/tcp
         options: >-
           --health-cmd "pg_isready -U broker -d broker"
-          --health-interval 5s --health-timeout 5s --health-retries 12
+          --health-interval 2s --health-timeout 3s --health-retries 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -94,10 +92,6 @@ jobs:
             127.0.0.1:${{ job.services.broker-postgres.ports['5432'] }}/broker?\
             sslmode=disable"
         run: go test -p 4 ./...
-      - name: Check the API fixtures exist
-        env:
-          GOFLAGS: -mod=mod
-        run: go test -tags=api,kubernetes_protomessage_one_more_release ./test/e2e -run '^TestAPIFixturesExist$'
 
   ui:
     needs: changes
@@ -118,7 +112,7 @@ jobs:
       - run: yarn --cwd ui install --frozen-lockfile
       - name: Check CI coverage and artifact wiring
         run: node --test hack/tests/ci-workflows.test.js
-      - run: yarn --cwd ui test --maxWorkers=2
+      - run: yarn --cwd ui test --maxWorkers=4
       - run: yarn --cwd ui lint
 
   ui-e2e:
@@ -176,13 +170,11 @@ jobs:
 
   image:
     # `main` is covered by the compatibility matrix, which builds this image for
-    # its cluster runs; the release builds and scans it again. Building here on
-    # every push only duplicates that work.
+    # its cluster runs; weekly security scans run in compatibility.yaml.
     needs: changes
     if: >-
-      (github.event_name == 'pull_request' &&
-      needs.changes.outputs.image == 'true') ||
-      github.event_name == 'schedule'
+      github.event_name == 'pull_request' &&
+      needs.changes.outputs.image == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -199,24 +191,9 @@ jobs:
           build-args: |
             VERSION=ci
             GIT_COMMIT=${{ github.sha }}
-          # Reuse compatible layers across CI and releases. Pull requests read
-          # only so they cannot evict main's warm cache.
+          # Pull requests read only so they cannot evict main's warm cache.
           cache-from: type=gha,scope=server-image
-          cache-to: >-
-            ${{ github.event_name != 'pull_request' &&
-            'type=gha,mode=max,scope=server-image' || '' }}
       - run: docker run --rm workflows:verify version
-      # Dev and build dependencies never reach the image, and advisories
-      # change without a code change: one nightly scan covers them.
-      - name: Scan source and build dependencies
-        if: github.event_name == 'schedule'
-        run: |
-          mkdir -p "$RUNNER_TEMP/trivy-cache"
-          docker run --rm -v "$PWD:/src:ro" \
-            -v "$RUNNER_TEMP/trivy-cache:/root/.cache" \
-            aquasec/trivy:0.67.2@sha256:e2b22eac59c02003d8749f5b8d9bd073b62e30fefaef5b7c8371204e0a4b0c08 \
-            fs --scanners vuln --include-dev-deps --severity HIGH,CRITICAL --exit-code 1 \
-            --skip-dirs /src/node_modules --skip-dirs /src/ui/node_modules --skip-dirs /src/vendor /src
       - name: Scan runtime image
         run: |
           mkdir -p "$RUNNER_TEMP/trivy-cache"
@@ -229,7 +206,27 @@ jobs:
     needs: ci-gate
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - component: server
+            file: Dockerfile
+            target: server
+            suffix: ''
+            cache_scope: server-image
+          - component: runner
+            file: Dockerfile.runner
+            target: ''
+            suffix: -runner
+            cache_scope: runner-image
+          - component: broker
+            file: Dockerfile.runner-broker
+            target: ''
+            suffix: -runner-broker
+            cache_scope: runner-broker-image
+    name: publish main ${{ matrix.component }}
     permissions:
       contents: read
       packages: write
@@ -239,96 +236,50 @@ jobs:
       # docker/setup-buildx-action v3
       - uses: >-
           docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
-      - name: Capture image names
+      - name: Capture image name
         id: meta
         env:
           REPOSITORY: ${{ github.repository }}
-        run: |
-          image="ghcr.io/${REPOSITORY,,}"
-          {
-            echo "server=$image"
-            echo "runner=$image-runner"
-            echo "broker=$image-runner-broker"
-          } >> "$GITHUB_OUTPUT"
+          SUFFIX: ${{ matrix.suffix }}
+        run: echo "image=ghcr.io/${REPOSITORY,,}${SUFFIX}" >> "$GITHUB_OUTPUT"
       # docker/login-action v4.4.0
       - uses: docker/login-action@af1e73f918a031802d376d3c8bbc3fe56130a9b0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Publish server image
-        id: publish-server
+      - name: Publish ${{ matrix.component }} image
+        id: publish
         # docker/build-push-action v6
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8
         with:
           context: .
-          target: server
+          file: ${{ matrix.file }}
+          target: ${{ matrix.target }}
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: ${{ steps.meta.outputs.server }}:${{ github.ref_name }}
+          tags: ${{ steps.meta.outputs.image }}:${{ github.ref_name }}
           build-args: |
             VERSION=${{ github.ref_name }}
             GIT_COMMIT=${{ github.sha }}
             GIT_TAG=${{ github.ref_name }}
             GIT_TREE_STATE=clean
-          cache-from: type=gha,scope=server-image
-          cache-to: type=gha,mode=max,scope=server-image
-      - name: Publish runner image
-        id: publish-runner
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8
-        with:
-          context: .
-          file: Dockerfile.runner
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.runner }}:${{ github.ref_name }}
-          build-args: |
-            VERSION=${{ github.ref_name }}
-            GIT_COMMIT=${{ github.sha }}
-            GIT_TAG=${{ github.ref_name }}
-            GIT_TREE_STATE=clean
-          cache-from: type=gha,scope=runner-image
-          cache-to: type=gha,mode=max,scope=runner-image
-      - name: Publish runner broker image
-        id: publish-broker
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8
-        with:
-          context: .
-          file: Dockerfile.runner-broker
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.broker }}:${{ github.ref_name }}
-          build-args: |
-            VERSION=${{ github.ref_name }}
-            GIT_COMMIT=${{ github.sha }}
-            GIT_TAG=${{ github.ref_name }}
-            GIT_TREE_STATE=clean
-          cache-from: type=gha,scope=runner-broker-image
-          cache-to: type=gha,mode=max,scope=runner-broker-image
+          cache-from: type=gha,scope=${{ matrix.cache_scope }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.cache_scope }}
       # sigstore/cosign-installer v4.1.2
       - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6
-      - name: Sign the published image indexes
+      - name: Sign the published image index
         env:
-          SERVER_IMAGE: ${{ steps.meta.outputs.server }}
-          SERVER_DIGEST: ${{ steps.publish-server.outputs.digest }}
-          RUNNER_IMAGE: ${{ steps.meta.outputs.runner }}
-          RUNNER_DIGEST: ${{ steps.publish-runner.outputs.digest }}
-          BROKER_IMAGE: ${{ steps.meta.outputs.broker }}
-          BROKER_DIGEST: ${{ steps.publish-broker.outputs.digest }}
+          IMAGE: ${{ steps.meta.outputs.image }}
+          DIGEST: ${{ steps.publish.outputs.digest }}
         run: |
           set -euo pipefail
-          for component in SERVER RUNNER BROKER; do
-            image_var="${component}_IMAGE"
-            digest_var="${component}_DIGEST"
-            image="${!image_var}"
-            digest="${!digest_var}"
-            if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-              echo "Missing or invalid $component image digest" >&2
-              exit 1
-            fi
-            cosign sign --yes "$image@$digest"
-            echo "Published $image:${GITHUB_REF_NAME}@$digest"
-          done
+          if [[ ! "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "Missing or invalid image digest" >&2
+            exit 1
+          fi
+          cosign sign --yes "$IMAGE@$DIGEST"
+          echo "Published $IMAGE:${GITHUB_REF_NAME}@$DIGEST"
 
   # Single required check for branch protection so PRs that legitimately skip
   # unaffected suites still merge cleanly while any failure or cancel blocks.

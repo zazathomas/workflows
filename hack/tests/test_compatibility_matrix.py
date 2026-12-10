@@ -64,17 +64,17 @@ class MatrixOutputsTest(unittest.TestCase):
             "versions": [release(tag) for tag in ["v4.1.0", "v4.1.3", "v4.1.6"]],
         }
 
-    def test_branch_push_reduces_only_the_cluster_matrix(self):
+    def test_branch_push_runs_baseline_only_in_cluster_matrix(self):
         outputs = compatibility_matrix.build_outputs(self.registry, "push", "branch")
         self.assertEqual(outputs["baseline"], "v4.1.6")
         self.assertEqual([entry["tag"] for entry in outputs["versions"]], ["v4.1.0", "v4.1.3", "v4.1.6"])
-        self.assertEqual([entry["tag"] for entry in outputs["cluster_versions"]], ["v4.1.0", "v4.1.6"])
+        self.assertEqual([entry["tag"] for entry in outputs["cluster_versions"]], ["v4.1.6"])
 
-    def test_release_tag_push_retains_every_release(self):
+    def test_release_tag_push_tests_boundary_releases(self):
         # A workflow_call from release.yaml still has the caller's push event.
         outputs = compatibility_matrix.build_outputs(self.registry, "push", "tag")
-        self.assertEqual(outputs["cluster_versions"], outputs["versions"])
-        self.assertEqual(len(outputs["cluster_versions"]), 3)
+        self.assertEqual([entry["tag"] for entry in outputs["cluster_versions"]], ["v4.1.0", "v4.1.6"])
+        self.assertEqual(len(outputs["versions"]), 3)
 
     def test_other_events_retain_every_release(self):
         for event in ["pull_request", "schedule", "workflow_dispatch", "workflow_call"]:
@@ -91,7 +91,7 @@ class MatrixOutputsTest(unittest.TestCase):
         outputs = compatibility_matrix.build_outputs(self.registry, "push", "branch")
         self.assertEqual(
             outputs["cluster_versions"][0],
-            {"tag": "v4.1.0", "commit": "a" * 40, "sha256": "b" * 64, "chart": "2.0.14"},
+            {"tag": "v4.1.6", "commit": "a" * 40, "sha256": "b" * 64, "chart": "2.0.14"},
         )
 
     def test_does_not_mutate_the_registry(self):

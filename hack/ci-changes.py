@@ -111,9 +111,6 @@ def classify_file(path: str) -> set[str]:
     if path.startswith(("pkg/", "persist/", "server/", "workflow/")):
         return {"server", "image"}
 
-    if path.startswith("test/"):
-        return {"server"}
-
     # Fail safe for any unrecognized file or new top-level directory.
     return set(ALL_FLAGS)
 

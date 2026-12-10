@@ -31,10 +31,9 @@ Pull requests classify changed paths through [`hack/ci-changes.py`](../hack/ci-c
 One contract job fetches missing tags in a single Git fetch and checks every pinned commit with `make upstream-versions` and `make upstream-contract`.
 Pull requests and nightly CI skip cluster suites, and UI unit/lint checks run in parallel with the Playwright browser suite.
 
-Pushes to `main` run both cluster suites against the oldest and newest supported patch in each minor line, selected numerically from the registry by [`hack/compatibility-matrix.py`](../hack/compatibility-matrix.py).
-For the current registry, that means v4.1.0 and v4.1.6: four cluster jobs instead of fourteen.
-A minor line with only one registered release runs that release once per suite.
-Weekly runs (Sunday at 03:45 UTC), manual `scope: full` runs, and release runs retain every registered release, including intermediate patches whose controller behavior may differ despite matching schemas.
+Pushes to `main` run both cluster suites against the baseline release (`v4.1.6` — two cluster jobs).
+Release tag runs test the oldest and newest supported patch in each minor line, selected numerically from the registry by [`hack/compatibility-matrix.py`](../hack/compatibility-matrix.py) (e.g. `v4.1.0` and `v4.1.6` — four cluster jobs instead of fourteen).
+Weekly runs (Sunday at 03:45 UTC, which also run the Trivy dependency and runtime vulnerability scans) and manual `scope: full` runs retain every registered release.
 A manual `scope: contract` run skips image builds and cluster jobs.
 
 Server, runner, and broker images build in separate jobs without waiting for `registry`, and each cluster suite waits only for its own images.
@@ -100,6 +99,19 @@ No new image tag is needed: the same image serves a listed release once its entr
    ```
 
 5. Run the compatibility workflow (Actions → **workflows compatibility matrix** → **Run workflow**, scope `full`), then update the table above and merge.
+
+## Syncing upstream server and API improvements
+
+Because this fork carries only the server, CLI, remote runner, and redesigned UI—and has no shared Git ancestry with upstream `argoproj/argo-workflows`—code syncs use a filtered `upstream-sync` branch managed by [`hack/sync-upstream.py`](../hack/sync-upstream.py) and [`hack/upstream-sync-paths.txt`](../hack/upstream-sync-paths.txt):
+
+- **Auto-tracked (3-way merged):** retained Go packages (`server/`, `pkg/`, `workflow/` minus stripped controller/executor packages, `persist/`, `util/`, `cmd/argo/`, `errors/`, `config/`, `go.mod`, `go.sum`, `version.go`), `api/openapi-spec/`, and generated TypeScript models (`ui/src/shared/models/`).
+- **Excluded (never conflicts):** stripped controller/executor packages, fork-only packages (`runner/`, `server/runnerfleet/`, `hack/`, `deploy/`, `docs/`), and custom UI components under `ui/src/`.
+- **Automated PRs:** [`.github/workflows/upstream-sync.yaml`](../.github/workflows/upstream-sync.yaml) checks weekly (Monday 04:00 UTC) and on manual dispatch; when a newer upstream release exists, it opens a draft PR with the 3-way Go/API merge and lists upstream `ui/src/` commits for selective cherry-picking.
+- **Manual sync:**
+
+  ```bash
+  python3 hack/sync-upstream.py --sync v4.1.7
+  ```
 
 ## Remove a release
 

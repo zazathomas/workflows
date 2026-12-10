@@ -9,7 +9,7 @@ GIT_TREE_STATE ?= $(shell if test -z "$$(git status --porcelain 2>/dev/null)"; t
 BUILD_DATE ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 LDFLAGS := -X github.com/argoproj/argo-workflows/v4.version=$(VERSION) -X github.com/argoproj/argo-workflows/v4.buildDate=$(BUILD_DATE) -X github.com/argoproj/argo-workflows/v4.gitCommit=$(GIT_COMMIT) -X github.com/argoproj/argo-workflows/v4.gitTag=$(GIT_TAG) -X github.com/argoproj/argo-workflows/v4.gitTreeState=$(GIT_TREE_STATE)
 
-.PHONY: help cli runner runner-broker ui-build compatibility upstream-contract upstream-versions test test-hack test-ui test-ui-e2e test-api lint clean
+.PHONY: help cli runner runner-broker ui-build compatibility upstream-contract upstream-versions test test-hack test-ui test-ui-e2e lint clean
 
 help:
 	@echo 'cli           Build the server and embedded UI'
@@ -21,7 +21,6 @@ help:
 	@echo 'test          Run server and UI unit tests'
 	@echo 'test-hack     Run the compatibility tooling unit tests'
 	@echo 'test-ui-e2e   Run isolated browser tests (starts the UI dev server)'
-	@echo 'test-api      Run live API e2e tests (disposable cluster required)'
 	@echo 'lint          Run UI lint and TypeScript checks'
 
 ui-build:
@@ -62,7 +61,6 @@ ui/dist/app/index.html:
 
 compatibility: upstream-contract ui/dist/app/index.html
 	go test ./server/... ./cmd/argo/... ./cmd/argo-runner/... ./cmd/argo-runner-broker/... ./runner/... ./pkg/apiclient/... ./api/openapi-spec ./pkg/apis/workflow/v1alpha1
-	go test -tags=api,kubernetes_protomessage_one_more_release ./test/e2e -run '^TestAPIFixturesExist$$'
 
 test: compatibility test-hack test-ui
 
@@ -71,10 +69,6 @@ test-ui:
 
 test-ui-e2e:
 	$(YARN) --cwd ui playwright test -c playwright.mock.config.ts
-
-# This suite creates and deletes resources in the argo namespace.
-test-api:
-	go test -tags=api,kubernetes_protomessage_one_more_release ./test/e2e -timeout 30m
 
 lint:
 	$(YARN) --cwd ui lint

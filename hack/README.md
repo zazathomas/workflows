@@ -4,7 +4,8 @@
 - `upstream-versions.json` lists the upstream releases this image is tested against, with the commit, install-manifest checksum, and Helm chart version for each.
 - `verify-upstream-contract.py` compares the retained API contract with every registered release (`--all`) or one release (`--tag`), and fails when a release would need a path, field, type, enum value, or protobuf tag the fork does not have.
 - `fetch-upstream-versions.py` fetches the registered release tags so the contract check can read them.
-- `compatibility-matrix.py` emits the CI matrices: contract checks cover every release; cluster tests on branch pushes cover the oldest and newest patch per minor line, while weekly, manual-full, and release runs cover every release.
+- `compatibility-matrix.py` emits the CI matrices: contract checks cover every release; cluster tests on branch pushes cover the baseline release, release tag pushes cover the oldest and newest patch per minor line, and weekly/manual runs cover every release.
+- `sync-upstream.py` and `upstream-sync-paths.txt` maintain the filtered `upstream-sync` branch (Go/API packages + `ui/src/shared/models`, excluding stripped controller/executor code and custom UI) for clean 3-way release merges; `.github/workflows/upstream-sync.yaml` runs it weekly and on manual dispatch to open a draft PR when a newer upstream release lands.
 - `upstream-install.py` prints the pinned `install.yaml` URL and checksum for a registered release, and can download and verify it (`--download`) for offline builds.
 - `deploy/manifests/` renders the upstream release asset from GitHub with the fork's server patch; no Argo YAML is stored in the repository.
 - `tests/` holds Python unit tests for the contract tooling and matrix selection; run `make test-hack`.

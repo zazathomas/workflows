@@ -9,8 +9,7 @@ One image covers all of them, so a release tag names the newest upstream release
 Merge and verify the CI checks on the default branch first: Go tests, the per-release API contract, UI unit, lint, and browser tests, and the production image build with its runtime vulnerability scan.
 Dev and build dependencies are scanned by the nightly run, which also rescans the image.
 The release workflow first validates the tag format, repository name, and commit's presence on the default branch before starting the full compatibility matrix.
-It then builds images with release-tag metadata, scans them, and publishes, signs, and attests the result.
-Server builds import both their architecture-specific cache and the shared CI cache; they still scan and attest the exact release digests for both architectures.
+It then builds each image with release-tag metadata, verifies every platform digest, and publishes, signs, and attests each release index.
 
 ## Release tags
 
@@ -18,16 +17,41 @@ Tag with the upstream version it targets, such as `4.1.6`.
 The guard rejects anything that is not `x.y.z` or `x.y.z.fix`, so a branch name or scratch tag cannot publish by accident.
 The tag becomes the image tag and the reported version: `ghcr.io/zazathomas/workflows:4.1.6` reports `argo: 4.1.6`.
 For a fork-only fix on an already released upstream version, publish a fourth component such as `4.1.6.1`.
-The image is a multi-platform index for `linux/amd64` and `linux/arm64` (cluster conformance runs on `linux/amd64` only), and the workflow fails if either platform is missing.
+Each image is a two-platform index for `linux/amd64` and `linux/arm64` (cluster conformance runs on `linux/amd64` only).
 State the tested upstream range in the release notes and pin the digest when deploying: the tag only records which release produced the image.
 
-The same release also builds, scans, publishes, signs, and attests the runner image from `Dockerfile.runner` as `ghcr.io/zazathomas/workflows-runner:<tag>` ([runners](runners.md)).
+One release procedure builds all three images and requires approval of the `production` GitHub Actions environment for each.
+
+| Component | Dockerfile | Image |
+| --- | --- | --- |
+| Server | `Dockerfile` | `ghcr.io/zazathomas/workflows:<tag>` |
+| Runner | `Dockerfile.runner` | `ghcr.io/zazathomas/workflows-runner:<tag>` ([runners](runners.md)) |
+| Broker | `Dockerfile.runner-broker` | `ghcr.io/zazathomas/workflows-runner-broker:<tag>` ([broker](runner-broker.md)) |
+
+## How a release is verified
+
+Each component follows the same steps, and a failure in any one of them leaves that component's tag unpublished.
+
+1. Build each architecture once and push it by digest, without a tag.
+   The cache scopes stay per component and architecture, so a release reuses the branch CI cache.
+2. For each platform digest, `hack/verify-release-image.sh` pulls the exact digest, confirms the pulled image reports that platform and digest, and scans it for `HIGH` or `CRITICAL` vulnerabilities.
+3. The script generates the digest's CycloneDX SBOM, signs the digest, and attaches the SBOM as an attestation.
+4. It then verifies the signature and the attestation against the expected identity, the workflow file for this release tag, and the GitHub OIDC issuer, and checks that each verified payload names the same digest as its subject.
+   At least one attested predicate must equal the SBOM that was just generated, so an older or foreign SBOM stored beside the digest does not count.
+   A rerun leaves the previous attestation for the same digest in place; it does not block promotion, while an attestation for another digest does.
+5. Only after all of these pass does it write the platform's evidence record: digest, platform, scanner, SBOM checksum, identity, issuer, and verified subjects.
+   The run keeps the evidence records and SBOMs of every platform as the `release-evidence-<component>` artifact.
+6. `hack/promote-release-index.sh` reads the two evidence records, rejects a missing or incomplete record, a record verified for another signing identity, and an SBOM that no longer matches its checksum, and requires a dry run of the index to hold exactly those two digests with their platforms.
+   It creates the release tag only from those digests, confirms the published tag still resolves to an index holding exactly them, and prints the index digest.
+7. The workflow signs that index digest and verifies the signature against the same identity and issuer.
+
+Staging digests are never tagged on their own, and a re-run stages new digests rather than reusing unverified ones.
 
 ## Verify a release
 
-Verify the signed index using its `INDEX_DIGEST`.
-Use `docker buildx imagetools inspect --raw IMAGE@INDEX_DIGEST` to locate the manifest digest for your target platform.
-Verify that platform's CycloneDX attestation with `PLATFORM_DIGEST`; the server release scans and attests each platform digest before promoting the index.
+Verify the signed index of each image with its `INDEX_DIGEST`.
+Use `docker buildx imagetools inspect --raw IMAGE@INDEX_DIGEST` to find the manifest digest for your platform.
+Verify that platform's CycloneDX attestation with `PLATFORM_DIGEST`; every platform digest carries its own attestation before its index is tagged.
 
 ```bash
 cosign verify \
@@ -40,6 +64,29 @@ cosign verify-attestation --type cyclonedx \
   ghcr.io/zazathomas/workflows@sha256:PLATFORM_DIGEST
 ```
 
+Run the same commands with `workflows-runner` and `workflows-runner-broker` in place of `workflows`.
+The attestation payload names the platform digest as its subject, so an attestation for another digest does not verify as this one.
+
+## Rehearse a failed gate
+
+The release gates fail closed, and you can show each refusal locally without a registry.
+`hack/tests/release-gates.test.js` replaces `docker` and `cosign` with stubs and runs the real scripts against them.
+It covers a failed scan, a digest pulled as the wrong platform, a signature or attestation for another subject, missing or altered evidence, and an index that holds a foreign, missing, or swapped digest, and checks that none of them reaches the step that tags or signs an index.
+Run it in the Node container:
+
+The test also runs the workflow's own scan and promotion steps against the stubs, so it needs the UI dependencies.
+
+```bash
+docker run --rm -v "$PWD":/src -v workflows-ui-nm:/src/ui/node_modules -w /src node:24-alpine \
+  sh -ec 'apk add --no-cache bash jq; test -d ui/node_modules/yaml || yarn --cwd ui install --frozen-lockfile; \
+    node --test hack/tests/release-gates.test.js'
+```
+
+For a failed staging on a real tag, push the release tag to a branch commit that is on the default branch and let the `release <component> image` job fail, for example after a scanner finding.
+The job log names the failing check and the digest, the evidence artifact is absent, and the tag stays unpublished for that component.
+Fix the cause and re-run the failed job, which stages new digests and verifies them.
+Staged digests without a tag remain in the registry as untagged manifests and are not deployable by tag.
+
 ## Practicalities
 
 Protect release tags and require approval for the `production` GitHub Actions environment before creating one.
@@ -48,4 +95,16 @@ Restrict access to the repository and the package, and review scan results befor
 
 To move the upstream baseline: sync the release's filtered Go and generated API snapshot via [the upstream sync guide](upstream-sync.md), register the release and new baseline in `hack/upstream-versions.json`, run `make upstream-contract`, and let the compatibility matrix pass for it.
 Review auth, archive, artifact, and workflow semantics against the release, and do not claim a new baseline before the cluster-backed matrix passes with it.
-Rollback restores the previous signed digest, keeping the controller, executor, and CRDs on a release the restored image lists.
+
+## Rollback
+
+Roll back by deploying the previous signed digest, keeping the controller, executor, and CRDs on a release the restored image lists.
+Each image's tag records only which release produced the image, so deploy `IMAGE@sha256:INDEX_DIGEST` rather than a tag.
+
+1. Find the previous release tag and confirm its index digest with `docker buildx imagetools inspect IMAGE:TAG`.
+2. Verify that digest with the `cosign verify` command above before deploying it.
+3. Roll the server, runner, and broker back together, so all three images come from one release.
+4. Drain the broker before you return to a previous server image, as [the broker guide](runner-broker.md) describes.
+
+A tag whose verification fails in the release workflow is not published, so it is not a rollback target.
+Never roll back to an image without a verified signature and attestation.

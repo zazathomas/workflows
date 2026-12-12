@@ -174,30 +174,75 @@ test('UI unit/lint and Playwright browser tests run in parallel with matching co
     assert.match(commands(uiE2e), /assert\.equal\(pkg\.version, image\.driverVersion/);
 });
 
-test('release validates its tag before compatibility and keeps architecture caches', () => {
+test('release validates its tag before compatibility and stages every component the same way', () => {
     assert.deepEqual(dependencies(release.jobs.compatibility), ['guard']);
     assert.equal(release.jobs.compatibility.with.scope, 'full');
-    assert.deepEqual(dependencies(release.jobs.release), ['compatibility', 'guard']);
-    assert.deepEqual(dependencies(release.jobs['runner-image']), ['compatibility', 'guard']);
-    const broker = release.jobs['runner-broker-image'];
-    assert.deepEqual(dependencies(broker), ['compatibility', 'guard']);
-    const brokerBuild = broker.steps.find(step => step.id === 'publish-broker');
-    assert.equal(brokerBuild.with.file, 'Dockerfile.runner-broker');
-    assert.equal(brokerBuild.with.platforms, 'linux/amd64,linux/arm64');
-    assert.equal(brokerBuild.with.push, true);
-    assert.match(brokerBuild.with.tags, /\$\{\{ steps\.meta\.outputs\.image \}\}:\$\{\{ github\.ref_name \}\}/);
-    assert.match(commands(broker), /cosign sign --yes/);
-    for (const arch of ['amd64', 'arm64']) {
-        const build = release.jobs.release.steps.find(step => step.id === arch);
-        assert.equal(build.with['cache-from'].trim(),
-            `type=gha,scope=server-image-${arch}\ntype=gha,scope=server-image`);
-        assert.equal(build.with['cache-to'], `type=gha,mode=max,scope=server-image-${arch}`);
-        assert.match(build.with['build-args'], /VERSION=\$\{\{ github.ref_name \}\}/);
+    // One matrix job replaces the three divergent release jobs.
+    assert.deepEqual(Object.keys(release.jobs).sort(), ['compatibility', 'guard', 'image']);
+    const job = release.jobs.image;
+    assert.deepEqual(dependencies(job), ['compatibility', 'guard']);
+    assert.equal(job.environment, 'production');
+    assert.equal(job.strategy['fail-fast'], false);
+    assert.deepEqual(job.strategy.matrix.include.map(item => [item.component, item.file, item.target, item.suffix, item.cache_scope]), [
+        ['server', 'Dockerfile', 'server', '', 'server-image'],
+        ['runner', 'Dockerfile.runner', '', '-runner', 'runner-image'],
+        ['broker', 'Dockerfile.runner-broker', '', '-runner-broker', 'runner-broker-image']
+    ]);
+    const builds = actionSteps(job, 'docker/build-push-action');
+    assert.equal(builds.length, 2);
+    assert.deepEqual(job.steps.filter(step => step.id === 'amd64' || step.id === 'arm64').map(step => step.id), ['amd64', 'arm64']);
+    for (const build of builds) {
+        assert.equal(build.with.file, '${{ matrix.file }}');
+        assert.equal(build.with.platforms, `linux/${build.id}`);
+        // Untagged staging digests only; no attestation manifests join the index.
+        assert.equal(build.with.provenance, false);
+        assert.equal(build.with.sbom, false);
+        assert.match(build.with.outputs, /push-by-digest=true,name-canonical=true,push=true/);
+        assert.match(build.with['build-args'], /VERSION=\$\{\{ github\.ref_name \}\}/);
+        assert.match(build.with['build-args'], /GIT_TREE_STATE=clean/);
+        assert.match(build.with['build-args'], /BUILD_DATE=\$\{\{ steps\.meta\.outputs\.date \}\}/);
+        const scope = build.id === 'amd64' ? '${{ matrix.cache_scope }}-amd64' : '${{ matrix.cache_scope }}-arm64';
+        assert.equal(build.with['cache-from'].trim(), `type=gha,scope=${scope}\ntype=gha,scope=\${{ matrix.cache_scope }}`);
+        assert.equal(build.with['cache-to'], `type=gha,mode=max,scope=${scope}`);
     }
-    assert.match(commands(release.jobs.release), /for arch in amd64 arm64/);
-    assert.match(commands(release.jobs.release), /--severity HIGH,CRITICAL --exit-code 1/);
-    assert.match(commands(release.jobs.release), /\$RUNNER_TEMP\/trivy-cache:\/root\/\.cache/);
-    assert.match(commands(release.jobs.release), /cosign attest/);
-    assert.match(commands(release.jobs['runner-image']), /\$RUNNER_TEMP\/trivy-cache:\/root\/\.cache/);
-    assert.match(commands(release.jobs['runner-image']), /cosign attest/);
+    const run = commands(job);
+    assert.match(run, /image=ghcr\.io\/\$\{REPOSITORY,,\}\$\{SUFFIX\}/);
+    // Each architecture is verified before the index is created or signed.
+    assert.match(run, /for arch in amd64 arm64/);
+    // Each architecture maps to its own build output; no indirect expansion.
+    assert.match(run, /amd64\) digest=\$AMD64 ;;\n\s+arm64\) digest=\$ARM64 ;;/);
+    assert.doesNotMatch(run, /\$\{!/);
+    assert.match(run, /hack\/verify-release-image\.sh --image "\$IMAGE" \\[\s\S]*--digest "\$digest"/);
+    assert.match(run, /--scanner-cache "\$RUNNER_TEMP\/trivy-cache"/);
+    assert.match(run, /cosign sign --yes "\$IMAGE\@\$digest"/);
+    const uploads = actionSteps(job, 'actions/upload-artifact');
+    assert.equal(uploads.length, 1);
+    assert.equal(uploads[0].with.name, 'release-evidence-${{ matrix.component }}');
+    assert.equal(uploads[0].with['if-no-files-found'], 'error');
+    const promote = job.steps.find(step => step.name === 'Promote and sign the verified index');
+    const order = [
+        job.steps.indexOf(job.steps.find(step => step.name === 'Scan, sign and attest the exact platform digests')),
+        job.steps.indexOf(uploads[0]),
+        job.steps.indexOf(promote)
+    ];
+    assert.deepEqual(order, [...order].sort());
+    assert.match(promote.run, /hack\/promote-release-index\.sh --image "\$IMAGE"/);
+    assert.match(promote.run, /--component "\$COMPONENT" --evidence-dir artifacts/);
+    assert.match(promote.run, /--identity "\$identity"/);
+    assert.doesNotMatch(promote.run, /steps\.(amd64|arm64)\.outputs/);
+    assert.match(promote.run, /cosign verify --certificate-identity "\$identity"/);
+    // The scan and signing gates live in one script for every component.
+    const gate = fs.readFileSync(path.join(root, 'hack/verify-release-image.sh'), 'utf8');
+    assert.match(gate, /aquasec\/trivy:0\.67\.2@sha256:\\\ne2b22eac[0-9a-f]{56}/);
+    assert.match(gate, /--severity HIGH,CRITICAL --exit-code 1 "\$target"/);
+    assert.match(gate, /--format cyclonedx/);
+    assert.match(gate, /cosign verify -o json \\[\s\S]*--certificate-identity "\$identity" --certificate-oidc-issuer "\$issuer"/);
+    assert.match(gate, /cosign verify-attestation -o json --type cyclonedx/);
+    const promotion = fs.readFileSync(path.join(root, 'hack/promote-release-index.sh'), 'utf8');
+    assert.doesNotMatch(promotion, /--digest/);
+    assert.match(promotion, /\.scan\.result == "passed"/);
+    assert.match(promotion, /\.signature\.subject == \.digest and \.attestation\.subject == \.digest/);
+    assert.match(promotion, /create --dry-run/);
+    assert.match(promotion, /\.manifests \| length == 2/);
+    assert.match(run, /docker run --rm --entrypoint argo-runner "\$IMAGE\@\$AMD64" version/);
 });

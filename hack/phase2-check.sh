@@ -9,7 +9,10 @@
 #   ui             Run the UI unit tests and lint in a throwaway copy, so
 #                  eslint --fix cannot change your tracked sources.
 #   e2e            Run the mock-backed Playwright suite against a UI dev server
-#                  on a private Docker network.
+#                  on a private Docker network, over HTTPS so browser APIs that
+#                  need a secure context work. The sources are copied into a
+#                  writable directory, because Docker cannot create the
+#                  node_modules mountpoint inside the read-only checkout.
 #   all            Run every mode in that order (the default).
 #
 # Nothing is installed on the host and no tracked file is changed. The Go
@@ -19,7 +22,8 @@
 # version in ui/yarn.lock. Override only for a deliberate upgrade:
 #   PHASE2_PLAYWRIGHT_IMAGE=mcr.microsoft.com/playwright:vX.Y.Z
 # Containers and the E2E network are removed on exit; PHASE2_KEEP=1 keeps the
-# E2E dev-server container and network for inspection.
+# E2E dev-server container and network for inspection (the kept dev server
+# serves the source copy it took at start, not later edits).
 
 set -eu
 
@@ -195,25 +199,36 @@ run_e2e() {
 	# The dev server and the browser run in the Playwright image, so both see
 	# the same libc and browser build. This volume is separate from the Alpine
 	# UI volume because native modules are not portable between them.
+	#
+	# Docker cannot create a mountpoint inside the read-only checkout, so each
+	# container copies the sources to /work and mounts the node_modules volume
+	# there. That also keeps the dev server and the tests from writing to the
+	# checkout, as the UI unit-test mode does.
 	echo '[1/3] installing UI dependencies in the pinned Playwright image'
 	docker run --rm --name "${e2e_dev}-install" \
 		--mount "type=bind,src=$repo,dst=/src,readonly" \
-		--mount "type=volume,src=$e2e_modules,dst=/src/ui/node_modules" \
+		--mount "type=volume,src=$e2e_modules,dst=/work/ui/node_modules" \
 		--mount "type=volume,src=$yarn_cache,dst=/root/.cache/yarn" \
-		-w /src/ui "$playwright_image" \
-		sh -ec 'if ! command -v git >/dev/null 2>&1; then apt-get update >/dev/null && apt-get install -y --no-install-recommends git ca-certificates >/dev/null; fi
+		-w /work/ui "$playwright_image" \
+		sh -ec 'mkdir -p /work && (cd /src && tar -cf - --exclude=./ui/node_modules --exclude=./ui/dist --exclude=./.git .) | (cd /work && tar -xf -)
+			if ! command -v git >/dev/null 2>&1; then apt-get update >/dev/null && apt-get install -y --no-install-recommends git ca-certificates >/dev/null; fi
 			npm install --global yarn@1.22.22 >/dev/null && yarn install --frozen-lockfile'
 
 	echo '[2/3] starting the mock UI server on the private network'
+	# The dev server serves HTTPS with a generated certificate, so the browser
+	# sees a secure context: clipboard access and other restricted APIs are
+	# unavailable on a plain-HTTP origin that is not localhost. Playwright
+	# ignores the certificate error because the mock suite intercepts the API.
 	docker run -d --rm --name "$e2e_dev" --network "$e2e_network" \
 		--mount "type=bind,src=$repo,dst=/src,readonly" \
-		--mount "type=volume,src=$e2e_modules,dst=/src/ui/node_modules" \
+		--mount "type=volume,src=$e2e_modules,dst=/work/ui/node_modules" \
 		--mount "type=volume,src=$yarn_cache,dst=/root/.cache/yarn" \
-		-w /src/ui "$playwright_image" \
-		sh -ec 'exec node_modules/.bin/webpack-dev-server --host 0.0.0.0 --allowed-hosts all' >/dev/null
+		-w /work/ui -e ARGO_UI_SECURE=true "$playwright_image" \
+		sh -ec 'mkdir -p /work && (cd /src && tar -cf - --exclude=./ui/node_modules --exclude=./ui/dist --exclude=./.git .) | (cd /work && tar -xf -)
+			exec node_modules/.bin/webpack-dev-server --host 0.0.0.0 --allowed-hosts all' >/dev/null
 
 	i=0
-	until docker exec "$e2e_dev" node -e 'fetch("http://127.0.0.1:8080/").then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))' >/dev/null 2>&1; do
+	until docker exec -e NODE_TLS_REJECT_UNAUTHORIZED=0 "$e2e_dev" node -e 'fetch("https://127.0.0.1:8080/").then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))' >/dev/null 2>&1; do
 		i=$((i + 1))
 		if [ "$(docker inspect -f '{{.State.Running}}' "$e2e_dev" 2>/dev/null || echo false)" != true ]; then
 			echo 'the UI dev server exited before it was ready; last output:' >&2
@@ -231,13 +246,14 @@ run_e2e() {
 	echo '[3/3] running the mock-backed Playwright suite'
 	docker run --rm --name "${e2e_dev}-playwright" --network "$e2e_network" --init --ipc=host --shm-size=1g \
 		--mount "type=bind,src=$repo,dst=/src,readonly" \
-		--mount "type=volume,src=$e2e_modules,dst=/src/ui/node_modules" \
+		--mount "type=volume,src=$e2e_modules,dst=/work/ui/node_modules" \
 		--mount "type=volume,src=$yarn_cache,dst=/root/.cache/yarn" \
-		-w /src/ui \
+		-w /work/ui \
 		-e CI=true -e PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \
-		-e ARGO_UI_BASE_URL="http://$e2e_dev:8080" \
+		-e ARGO_UI_BASE_URL="https://$e2e_dev:8080" \
 		"$playwright_image" sh -ec '
 			set -eu
+			mkdir -p /work && (cd /src && tar -cf - --exclude=./ui/node_modules --exclude=./ui/dist --exclude=./.git .) | (cd /work && tar -xf -)
 			node <<-'"'"'JS'"'"'
 			const assert = require("node:assert/strict");
 			const fs = require("node:fs");

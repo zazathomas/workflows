@@ -141,13 +141,18 @@ type Database struct {
 	Settings    map[string]string `json:"settings"`
 }
 
-// key returns the fields two comparable results must share.
-func (e Environment) key() [7]string {
-	key := [7]string{e.GoVersion, e.Platform, e.CPULimit, strconv.FormatInt(e.MemoryBytes, 10), strconv.Itoa(e.GoMaxProcs)}
-	if e.Database != nil {
-		key[5], key[6] = e.Database.Version, e.Database.Image
+// key returns the fields two comparable results must share. Only the broker
+// runs against a database, so its identity is compared apart, by databaseKey.
+func (e Environment) key() [5]string {
+	return [5]string{e.GoVersion, e.Platform, e.CPULimit, strconv.FormatInt(e.MemoryBytes, 10), strconv.Itoa(e.GoMaxProcs)}
+}
+
+// databaseKey names the database a component ran against, or none.
+func (e Environment) databaseKey() string {
+	if e.Database == nil {
+		return "none"
 	}
-	return key
+	return e.Database.Version + " " + e.Database.Image
 }
 
 // Workload is one measured workload and everything the result records of it.

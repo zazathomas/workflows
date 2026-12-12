@@ -52,6 +52,7 @@ run_limit=$PHASE1_BASELINE_RUN_LIMIT
 # one removed at exit.
 results=${2:-}
 if [ -n "$results" ]; then
+	mkdir -p "$(dirname -- "$results")"
 	parent=$(cd -- "$(dirname -- "$results")" && pwd)
 	out_dir="$parent/$(basename -- "$results")"
 	mkdir -p "$out_dir"

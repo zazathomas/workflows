@@ -30,6 +30,8 @@ type baselineStore struct {
 	*SQLiteStore
 	fixture *harness.Fixture
 	scopes  map[string][]*wfv1.Workflow
+	// conn is the one pooled connection the test reads the store with.
+	conn *sqlite.Conn
 }
 
 func newBaselineStore(t *testing.T, fixture *harness.Fixture) *baselineStore {
@@ -67,6 +69,7 @@ func TestPhase1Baseline(t *testing.T) {
 		b := newBaselineStore(t, fixture)
 		t.Cleanup(func() { _ = b.Close() })
 		b.measure(t, s, ctx, time.Since(started).Seconds())
+		t.Logf("measured the store on %d workflows", size)
 	}
 	require.NoError(t, s.Finish(out))
 }
@@ -251,11 +254,15 @@ func (b *baselineStore) planFact(t *testing.T, w *harness.Workload, namespace st
 	w.Fact("first_page_query_plan", strings.Join(plan, "; "), "EXPLAIN QUERY PLAN")
 }
 
-// connection borrows a pooled connection until the test ends.
+// connection borrows one pooled connection for the store's lifetime: the pool
+// holds eight, and a borrowed one is returned only when the test ends.
 func (b *baselineStore) connection(t *testing.T) *sqlite.Conn {
 	t.Helper()
-	conn, err := b.pool.Take(context.Background())
-	require.NoError(t, err)
-	t.Cleanup(func() { b.pool.Put(conn) })
-	return conn
+	if b.conn == nil {
+		conn, err := b.pool.Take(context.Background())
+		require.NoError(t, err)
+		t.Cleanup(func() { b.pool.Put(conn) })
+		b.conn = conn
+	}
+	return b.conn
 }

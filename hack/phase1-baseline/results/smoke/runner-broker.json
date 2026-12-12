@@ -1,0 +1,2266 @@
+{
+  "format": 1,
+  "harness": "phase1-baseline",
+  "profile": "smoke",
+  "component": "runner-broker",
+  "seed": 20261212,
+  "revision": {
+    "tested": "2279db4084978b50e5570c13d179e316686e00c1",
+    "tree": "dirty",
+    "subject": "server/workflow runner/broker persist/sqldb workflow/hydrator workflow/packer",
+    "subject_digest": "sha256:9731319ac3148b6f759679623c3c7d6c3e4180656b2298a8ccd55ef28af5ad7f",
+    "recorded": "2026-12-12T20:34:55Z"
+  },
+  "environment": {
+    "go_version": "go1.27.3",
+    "platform": "linux/arm64",
+    "image": "golang:1.27.3-alpine3.23@sha256:8a5046497cda39860b832ffdbe8dd66018a0f05bb01352f533a36e7e2ced66a0",
+    "num_cpu": 16,
+    "gomaxprocs": 4,
+    "cpu_limit": "4",
+    "memory_limit_bytes": 4294967296,
+    "database": {
+      "system": "PostgreSQL",
+      "version": "17.4 on aarch64-unknown-linux-musl",
+      "image": "postgres:17.4-alpine@sha256:7062a2109c4b51f3c792c7ea01e83ed12ef9a980886e3b3d380a7d2e5f6ce3f5",
+      "cpu_limit": "2",
+      "memory_limit_bytes": 1073741824,
+      "settings": {
+        "fsync": "on",
+        "max_connections": "100",
+        "shared_buffers": "128MB",
+        "synchronous_commit": "on"
+      }
+    }
+  },
+  "workloads": [
+    {
+      "name": "broker_claim",
+      "description": "claims the oldest queued job and completes it, through two broker replicas that share the pool lock and as many workers claiming at once; a share of the pool's jobs is leased by other workers",
+      "traffic": "disposable-postgresql",
+      "dimensions": {
+        "active_ratio": "0",
+        "brokers": "2",
+        "jobs": "100",
+        "pool_concurrency": "1",
+        "workers": "1"
+      },
+      "concurrency": 1,
+      "repetitions": 2,
+      "operations": 20,
+      "warmup": 0,
+      "setup": {
+        "seconds": 0.008293042,
+        "digest": "jobs=100 active=0 workers=1",
+        "facts": [
+          {
+            "name": "queued_jobs_at_start",
+            "value": "50",
+            "unit": "count"
+          },
+          {
+            "name": "leased_jobs_at_start",
+            "value": "0",
+            "unit": "count"
+          },
+          {
+            "name": "finished_jobs",
+            "value": "50",
+            "unit": "count"
+          },
+          {
+            "name": "max_advisory_lock_waiters_sampled",
+            "value": "0",
+            "unit": "count"
+          },
+          {
+            "name": "max_workers_with_two_live_leases_sampled",
+            "value": "0",
+            "unit": "count"
+          }
+        ]
+      },
+      "checks": [
+        {
+          "name": "every_claim_completed",
+          "passed": true,
+          "detail": "40 claims completed of 40 (\u003cnil\u003e)"
+        },
+        {
+          "name": "no_job_claimed_twice",
+          "passed": true,
+          "detail": "40 distinct jobs claimed of 40"
+        },
+        {
+          "name": "no_worker_held_two_live_leases",
+          "passed": true,
+          "detail": "a worker held 0 live leases at once (sampled every 20ms)"
+        },
+        {
+          "name": "a_claim_used_one_attempt",
+          "passed": true,
+          "detail": "0 jobs were claimed more than once"
+        },
+        {
+          "name": "lock_waits_were_sampled",
+          "passed": true,
+          "detail": "0 samples failed"
+        }
+      ],
+      "metrics": [
+        {
+          "name": "latency",
+          "kind": "latency",
+          "unit": "ms",
+          "collection": "time.Since around the operation, per operation, wall clock",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 20,
+              "seconds": 0.121151375,
+              "value": 6.057120899999999,
+              "mean": 6.057120899999999,
+              "p50": 4.584125,
+              "p95": 14.371167,
+              "p99": 20.425958,
+              "max": 20.425958
+            },
+            {
+              "index": 1,
+              "operations": 20,
+              "seconds": 0.042317291,
+              "value": 2.11565425,
+              "mean": 2.11565425,
+              "p50": 2.008584,
+              "p95": 2.898875,
+              "p99": 3.017625,
+              "max": 3.017625
+            }
+          ],
+          "all": {
+            "samples": 40,
+            "mean": 4.086387575,
+            "stdev": 3.808534546740563,
+            "cv": 0.9320052189960378,
+            "min": 1.653083,
+            "p50": 2.588208,
+            "p95": 11.741084,
+            "p99": 20.425958,
+            "max": 20.425958
+          }
+        },
+        {
+          "name": "allocs",
+          "kind": "allocation",
+          "unit": "allocs/op",
+          "collection": "runtime.MemStats.Mallocs before and after each repetition, divided by its operations; includes the After hook",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 20,
+              "seconds": 0.121151375,
+              "value": 481.6,
+              "mean": 6.057120899999999,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 20,
+              "seconds": 0.042317291,
+              "value": 459.8,
+              "mean": 2.11565425,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 470.70000000000005,
+            "stdev": 10.900000000000006,
+            "cv": 0.02315700021244955,
+            "min": 459.8,
+            "p50": 459.8,
+            "p95": 481.6,
+            "p99": 481.6,
+            "max": 481.6
+          }
+        },
+        {
+          "name": "bytes_allocated",
+          "kind": "allocation",
+          "unit": "bytes/op",
+          "collection": "runtime.MemStats.TotalAlloc before and after each repetition, divided by its operations; includes the After hook",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 20,
+              "seconds": 0.121151375,
+              "value": 25466.4,
+              "mean": 6.057120899999999,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 20,
+              "seconds": 0.042317291,
+              "value": 22515.6,
+              "mean": 2.11565425,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 23991,
+            "stdev": 1475.4000000000015,
+            "cv": 0.061498061773165,
+            "min": 22515.6,
+            "p50": 22515.6,
+            "p95": 25466.4,
+            "p99": 25466.4,
+            "max": 25466.4
+          }
+        },
+        {
+          "name": "throughput",
+          "kind": "throughput",
+          "unit": "ops/s",
+          "collection": "operations divided by the wall-clock seconds of each repetition",
+          "advisory": true,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 20,
+              "seconds": 0.121151375,
+              "value": 165.08273224303068,
+              "mean": 6.057120899999999,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 20,
+              "seconds": 0.042317291,
+              "value": 472.6200455506474,
+              "mean": 2.11565425,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 318.851388896839,
+            "stdev": 153.76865665380834,
+            "cv": 0.48225807385006736,
+            "min": 165.08273224303068,
+            "p50": 165.08273224303068,
+            "p95": 472.6200455506474,
+            "p99": 472.6200455506474,
+            "max": 472.6200455506474
+          }
+        },
+        {
+          "name": "sql_statements",
+          "kind": "counter",
+          "unit": "count/op",
+          "collection": "SQL statements the broker ran through database/sql, counted by a driver connector that wraps pq; BEGIN, COMMIT and ROLLBACK each count",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 20,
+              "seconds": 0.121151375,
+              "value": 16,
+              "mean": 6.057120899999999,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 20,
+              "seconds": 0.042317291,
+              "value": 16,
+              "mean": 2.11565425,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 16,
+            "stdev": 0,
+            "cv": 0,
+            "min": 16,
+            "p50": 16,
+            "p95": 16,
+            "p99": 16,
+            "max": 16
+          }
+        },
+        {
+          "name": "lock_acquisitions",
+          "kind": "counter",
+          "unit": "count/op",
+          "collection": "statements that take the pool's advisory transaction lock (pg_advisory_xact_lock)",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 20,
+              "seconds": 0.121151375,
+              "value": 1,
+              "mean": 6.057120899999999,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 20,
+              "seconds": 0.042317291,
+              "value": 1,
+              "mean": 2.11565425,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 1,
+            "stdev": 0,
+            "cv": 0,
+            "min": 1,
+            "p50": 1,
+            "p95": 1,
+            "p99": 1,
+            "max": 1
+          }
+        },
+        {
+          "name": "advisory_lock_ms",
+          "kind": "counter",
+          "unit": "ms/op",
+          "collection": "time inside the advisory lock statements: the wait for the lock plus one round trip",
+          "advisory": true,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 20,
+              "seconds": 0.121151375,
+              "value": 0.20750615,
+              "mean": 6.057120899999999,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 20,
+              "seconds": 0.042317291,
+              "value": 0.09037070000000003,
+              "mean": 2.11565425,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 0.148938425,
+            "stdev": 0.05856772499999999,
+            "cv": 0.393234485996478,
+            "min": 0.09037070000000003,
+            "p50": 0.09037070000000003,
+            "p95": 0.20750615,
+            "p99": 0.20750615,
+            "max": 0.20750615
+          }
+        },
+        {
+          "name": "driver_bytes_sent",
+          "kind": "counter",
+          "unit": "bytes/op",
+          "collection": "bytes of statement parameters handed to the pq driver: strings and bytes by length, other values as 8 bytes",
+          "advisory": true,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 20,
+              "seconds": 0.121151375,
+              "value": 1158,
+              "mean": 6.057120899999999,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 20,
+              "seconds": 0.042317291,
+              "value": 1158,
+              "mean": 2.11565425,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 1158,
+            "stdev": 0,
+            "cv": 0,
+            "min": 1158,
+            "p50": 1158,
+            "p95": 1158,
+            "p99": 1158,
+            "max": 1158
+          }
+        },
+        {
+          "name": "driver_bytes_received",
+          "kind": "counter",
+          "unit": "bytes/op",
+          "collection": "bytes of result rows read from the pq driver, weighed like the parameters",
+          "advisory": true,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 20,
+              "seconds": 0.121151375,
+              "value": 846,
+              "mean": 6.057120899999999,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 20,
+              "seconds": 0.042317291,
+              "value": 846,
+              "mean": 2.11565425,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 846,
+            "stdev": 0,
+            "cv": 0,
+            "min": 846,
+            "p50": 846,
+            "p95": 846,
+            "p99": 846,
+            "max": 846
+          }
+        },
+        {
+          "name": "jobs_completed",
+          "kind": "counter",
+          "unit": "count/op",
+          "collection": "claims whose result the broker accepted",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 20,
+              "seconds": 0.121151375,
+              "value": 1,
+              "mean": 6.057120899999999,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 20,
+              "seconds": 0.042317291,
+              "value": 1,
+              "mean": 2.11565425,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 1,
+            "stdev": 0,
+            "cv": 0,
+            "min": 1,
+            "p50": 1,
+            "p95": 1,
+            "p99": 1,
+            "max": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "broker_claim",
+      "description": "claims the oldest queued job and completes it, through two broker replicas that share the pool lock and as many workers claiming at once; a share of the pool's jobs is leased by other workers",
+      "traffic": "disposable-postgresql",
+      "dimensions": {
+        "active_ratio": "0",
+        "brokers": "2",
+        "jobs": "100",
+        "pool_concurrency": "4",
+        "workers": "4"
+      },
+      "concurrency": 4,
+      "repetitions": 2,
+      "operations": 20,
+      "warmup": 0,
+      "setup": {
+        "seconds": 0.006691167,
+        "digest": "jobs=100 active=0 workers=4",
+        "facts": [
+          {
+            "name": "queued_jobs_at_start",
+            "value": "50",
+            "unit": "count"
+          },
+          {
+            "name": "leased_jobs_at_start",
+            "value": "0",
+            "unit": "count"
+          },
+          {
+            "name": "finished_jobs",
+            "value": "50",
+            "unit": "count"
+          },
+          {
+            "name": "max_advisory_lock_waiters_sampled",
+            "value": "3",
+            "unit": "count"
+          },
+          {
+            "name": "max_workers_with_two_live_leases_sampled",
+            "value": "0",
+            "unit": "count"
+          }
+        ]
+      },
+      "checks": [
+        {
+          "name": "every_claim_completed",
+          "passed": true,
+          "detail": "40 claims completed of 40 (\u003cnil\u003e)"
+        },
+        {
+          "name": "no_job_claimed_twice",
+          "passed": true,
+          "detail": "40 distinct jobs claimed of 40"
+        },
+        {
+          "name": "no_worker_held_two_live_leases",
+          "passed": true,
+          "detail": "a worker held 0 live leases at once (sampled every 20ms)"
+        },
+        {
+          "name": "a_claim_used_one_attempt",
+          "passed": true,
+          "detail": "0 jobs were claimed more than once"
+        },
+        {
+          "name": "lock_waits_were_sampled",
+          "passed": true,
+          "detail": "0 samples failed"
+        }
+      ],
+      "metrics": [
+        {
+          "name": "latency",
+          "kind": "latency",
+          "unit": "ms",
+          "collection": "time.Since around the operation, per operation, wall clock",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 20,
+              "seconds": 0.068700541,
+              "value": 12.82166675,
+              "mean": 12.82166675,
+              "p50": 6.521625,
+              "p95": 66.237042,
+              "p99": 68.69225,
+              "max": 68.69225
+            },
+            {
+              "index": 1,
+              "operations": 20,
+              "seconds": 0.074459958,
+              "value": 13.982316549999998,
+              "mean": 13.982316549999998,
+              "p50": 7.724125,
+              "p95": 65.898417,
+              "p99": 66.59175,
+              "max": 66.59175
+            }
+          ],
+          "all": {
+            "samples": 40,
+            "mean": 13.401991650000003,
+            "stdev": 18.117167241562186,
+            "cv": 1.351826483309455,
+            "min": 3.101667,
+            "p50": 6.819833,
+            "p95": 66.237042,
+            "p99": 68.69225,
+            "max": 68.69225
+          }
+        },
+        {
+          "name": "allocs",
+          "kind": "allocation",
+          "unit": "allocs/op",
+          "collection": "runtime.MemStats.Mallocs before and after each repetition, divided by its operations; includes the After hook",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 20,
+              "seconds": 0.068700541,
+              "value": 958.25,
+              "mean": 12.82166675,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 20,
+              "seconds": 0.074459958,
+              "value": 971,
+              "mean": 13.982316549999998,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 964.625,
+            "stdev": 6.375,
+            "cv": 0.006608785797589737,
+            "min": 958.25,
+            "p50": 958.25,
+            "p95": 971,
+            "p99": 971,
+            "max": 971
+          }
+        },
+        {
+          "name": "bytes_allocated",
+          "kind": "allocation",
+          "unit": "bytes/op",
+          "collection": "runtime.MemStats.TotalAlloc before and after each repetition, divided by its operations; includes the After hook",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 20,
+              "seconds": 0.068700541,
+              "value": 47088.4,
+              "mean": 12.82166675,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 20,
+              "seconds": 0.074459958,
+              "value": 47016.4,
+              "mean": 13.982316549999998,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 47052.4,
+            "stdev": 36,
+            "cv": 0.0007651044367556171,
+            "min": 47016.4,
+            "p50": 47016.4,
+            "p95": 47088.4,
+            "p99": 47088.4,
+            "max": 47088.4
+          }
+        },
+        {
+          "name": "throughput",
+          "kind": "throughput",
+          "unit": "ops/s",
+          "collection": "operations divided by the wall-clock seconds of each repetition",
+          "advisory": true,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 20,
+              "seconds": 0.068700541,
+              "value": 291.1185226328858,
+              "mean": 12.82166675,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 20,
+              "seconds": 0.074459958,
+              "value": 268.6007424285681,
+              "mean": 13.982316549999998,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 279.8596325307269,
+            "stdev": 11.258890102158858,
+            "cv": 0.040230489836445775,
+            "min": 268.6007424285681,
+            "p50": 268.6007424285681,
+            "p95": 291.1185226328858,
+            "p99": 291.1185226328858,
+            "max": 291.1185226328858
+          }
+        },
+        {
+          "name": "sql_statements",
+          "kind": "counter",
+          "unit": "count/op",
+          "collection": "SQL statements the broker ran through database/sql, counted by a driver connector that wraps pq; BEGIN, COMMIT and ROLLBACK each count",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 20,
+              "seconds": 0.068700541,
+              "value": 32.8,
+              "mean": 12.82166675,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 20,
+              "seconds": 0.074459958,
+              "value": 33.5,
+              "mean": 13.982316549999998,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 33.15,
+            "stdev": 0.3500000000000014,
+            "cv": 0.010558069381598837,
+            "min": 32.8,
+            "p50": 32.8,
+            "p95": 33.5,
+            "p99": 33.5,
+            "max": 33.5
+          }
+        },
+        {
+          "name": "lock_acquisitions",
+          "kind": "counter",
+          "unit": "count/op",
+          "collection": "statements that take the pool's advisory transaction lock (pg_advisory_xact_lock)",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 20,
+              "seconds": 0.068700541,
+              "value": 3.4,
+              "mean": 12.82166675,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 20,
+              "seconds": 0.074459958,
+              "value": 3.5,
+              "mean": 13.982316549999998,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 3.45,
+            "stdev": 0.050000000000000044,
+            "cv": 0.014492753623188418,
+            "min": 3.4,
+            "p50": 3.4,
+            "p95": 3.5,
+            "p99": 3.5,
+            "max": 3.5
+          }
+        },
+        {
+          "name": "advisory_lock_ms",
+          "kind": "counter",
+          "unit": "ms/op",
+          "collection": "time inside the advisory lock statements: the wait for the lock plus one round trip",
+          "advisory": true,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 20,
+              "seconds": 0.068700541,
+              "value": 6.003172999999999,
+              "mean": 12.82166675,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 20,
+              "seconds": 0.074459958,
+              "value": 7.3036145,
+              "mean": 13.982316549999998,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 6.653393749999999,
+            "stdev": 0.6502207500000003,
+            "cv": 0.09772768220729465,
+            "min": 6.003172999999999,
+            "p50": 6.003172999999999,
+            "p95": 7.3036145,
+            "p99": 7.3036145,
+            "max": 7.3036145
+          }
+        },
+        {
+          "name": "driver_bytes_sent",
+          "kind": "counter",
+          "unit": "bytes/op",
+          "collection": "bytes of statement parameters handed to the pq driver: strings and bytes by length, other values as 8 bytes",
+          "advisory": true,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 20,
+              "seconds": 0.068700541,
+              "value": 1947.6,
+              "mean": 12.82166675,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 20,
+              "seconds": 0.074459958,
+              "value": 1980.5,
+              "mean": 13.982316549999998,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 1964.05,
+            "stdev": 16.450000000000045,
+            "cv": 0.008375550520607952,
+            "min": 1947.6,
+            "p50": 1947.6,
+            "p95": 1980.5,
+            "p99": 1980.5,
+            "max": 1980.5
+          }
+        },
+        {
+          "name": "driver_bytes_received",
+          "kind": "counter",
+          "unit": "bytes/op",
+          "collection": "bytes of result rows read from the pq driver, weighed like the parameters",
+          "advisory": true,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 20,
+              "seconds": 0.068700541,
+              "value": 1100.4,
+              "mean": 12.82166675,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 20,
+              "seconds": 0.074459958,
+              "value": 1111,
+              "mean": 13.982316549999998,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 1105.7,
+            "stdev": 5.2999999999999545,
+            "cv": 0.004793343583250388,
+            "min": 1100.4,
+            "p50": 1100.4,
+            "p95": 1111,
+            "p99": 1111,
+            "max": 1111
+          }
+        },
+        {
+          "name": "jobs_completed",
+          "kind": "counter",
+          "unit": "count/op",
+          "collection": "claims whose result the broker accepted",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 20,
+              "seconds": 0.068700541,
+              "value": 1,
+              "mean": 12.82166675,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 20,
+              "seconds": 0.074459958,
+              "value": 1,
+              "mean": 13.982316549999998,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 1,
+            "stdev": 0,
+            "cv": 0,
+            "min": 1,
+            "p50": 1,
+            "p95": 1,
+            "p99": 1,
+            "max": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "broker_claim",
+      "description": "claims the oldest queued job and completes it, through two broker replicas that share the pool lock and as many workers claiming at once; a share of the pool's jobs is leased by other workers",
+      "traffic": "disposable-postgresql",
+      "dimensions": {
+        "active_ratio": "0.05",
+        "brokers": "2",
+        "jobs": "100",
+        "pool_concurrency": "6",
+        "workers": "1"
+      },
+      "concurrency": 1,
+      "repetitions": 2,
+      "operations": 20,
+      "warmup": 0,
+      "setup": {
+        "seconds": 0.005290958,
+        "digest": "jobs=100 active=0.05 workers=1",
+        "facts": [
+          {
+            "name": "queued_jobs_at_start",
+            "value": "48",
+            "unit": "count"
+          },
+          {
+            "name": "leased_jobs_at_start",
+            "value": "5",
+            "unit": "count"
+          },
+          {
+            "name": "finished_jobs",
+            "value": "47",
+            "unit": "count"
+          },
+          {
+            "name": "max_advisory_lock_waiters_sampled",
+            "value": "0",
+            "unit": "count"
+          },
+          {
+            "name": "max_workers_with_two_live_leases_sampled",
+            "value": "0",
+            "unit": "count"
+          }
+        ]
+      },
+      "checks": [
+        {
+          "name": "every_claim_completed",
+          "passed": true,
+          "detail": "40 claims completed of 40 (\u003cnil\u003e)"
+        },
+        {
+          "name": "no_job_claimed_twice",
+          "passed": true,
+          "detail": "40 distinct jobs claimed of 40"
+        },
+        {
+          "name": "no_worker_held_two_live_leases",
+          "passed": true,
+          "detail": "a worker held 0 live leases at once (sampled every 20ms)"
+        },
+        {
+          "name": "a_claim_used_one_attempt",
+          "passed": true,
+          "detail": "0 jobs were claimed more than once"
+        },
+        {
+          "name": "lock_waits_were_sampled",
+          "passed": true,
+          "detail": "0 samples failed"
+        }
+      ],
+      "metrics": [
+        {
+          "name": "latency",
+          "kind": "latency",
+          "unit": "ms",
+          "collection": "time.Since around the operation, per operation, wall clock",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 20,
+              "seconds": 0.049584959,
+              "value": 2.4790519499999997,
+              "mean": 2.4790519499999997,
+              "p50": 2.539,
+              "p95": 3.087875,
+              "p99": 3.306541,
+              "max": 3.306541
+            },
+            {
+              "index": 1,
+              "operations": 20,
+              "seconds": 0.052393417,
+              "value": 2.6194938999999997,
+              "mean": 2.6194938999999997,
+              "p50": 2.588125,
+              "p95": 3.64125,
+              "p99": 3.692125,
+              "max": 3.692125
+            }
+          ],
+          "all": {
+            "samples": 40,
+            "mean": 2.549272925,
+            "stdev": 0.5024465508827971,
+            "cv": 0.19709406001822935,
+            "min": 1.64875,
+            "p50": 2.556875,
+            "p95": 3.509209,
+            "p99": 3.692125,
+            "max": 3.692125
+          }
+        },
+        {
+          "name": "allocs",
+          "kind": "allocation",
+          "unit": "allocs/op",
+          "collection": "runtime.MemStats.Mallocs before and after each repetition, divided by its operations; includes the After hook",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 20,
+              "seconds": 0.049584959,
+              "value": 459.85,
+              "mean": 2.4790519499999997,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 20,
+              "seconds": 0.052393417,
+              "value": 461.2,
+              "mean": 2.6194938999999997,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 460.525,
+            "stdev": 0.674999999999983,
+            "cv": 0.0014657184734813158,
+            "min": 459.85,
+            "p50": 459.85,
+            "p95": 461.2,
+            "p99": 461.2,
+            "max": 461.2
+          }
+        },
+        {
+          "name": "bytes_allocated",
+          "kind": "allocation",
+          "unit": "bytes/op",
+          "collection": "runtime.MemStats.TotalAlloc before and after each repetition, divided by its operations; includes the After hook",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 20,
+              "seconds": 0.049584959,
+              "value": 22142.8,
+              "mean": 2.4790519499999997,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 20,
+              "seconds": 0.052393417,
+              "value": 22240.8,
+              "mean": 2.6194938999999997,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 22191.8,
+            "stdev": 49,
+            "cv": 0.0022080227831901876,
+            "min": 22142.8,
+            "p50": 22142.8,
+            "p95": 22240.8,
+            "p99": 22240.8,
+            "max": 22240.8
+          }
+        },
+        {
+          "name": "throughput",
+          "kind": "throughput",
+          "unit": "ops/s",
+          "collection": "operations divided by the wall-clock seconds of each repetition",
+          "advisory": true,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 20,
+              "seconds": 0.049584959,
+              "value": 403.3481201426425,
+              "mean": 2.4790519499999997,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 20,
+              "seconds": 0.052393417,
+              "value": 381.7273456319904,
+              "mean": 2.6194938999999997,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 392.53773288731645,
+            "stdev": 10.810387255326049,
+            "cv": 0.027539740385746112,
+            "min": 381.7273456319904,
+            "p50": 381.7273456319904,
+            "p95": 403.3481201426425,
+            "p99": 403.3481201426425,
+            "max": 403.3481201426425
+          }
+        },
+        {
+          "name": "sql_statements",
+          "kind": "counter",
+          "unit": "count/op",
+          "collection": "SQL statements the broker ran through database/sql, counted by a driver connector that wraps pq; BEGIN, COMMIT and ROLLBACK each count",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 20,
+              "seconds": 0.049584959,
+              "value": 16,
+              "mean": 2.4790519499999997,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 20,
+              "seconds": 0.052393417,
+              "value": 16,
+              "mean": 2.6194938999999997,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 16,
+            "stdev": 0,
+            "cv": 0,
+            "min": 16,
+            "p50": 16,
+            "p95": 16,
+            "p99": 16,
+            "max": 16
+          }
+        },
+        {
+          "name": "lock_acquisitions",
+          "kind": "counter",
+          "unit": "count/op",
+          "collection": "statements that take the pool's advisory transaction lock (pg_advisory_xact_lock)",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 20,
+              "seconds": 0.049584959,
+              "value": 1,
+              "mean": 2.4790519499999997,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 20,
+              "seconds": 0.052393417,
+              "value": 1,
+              "mean": 2.6194938999999997,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 1,
+            "stdev": 0,
+            "cv": 0,
+            "min": 1,
+            "p50": 1,
+            "p95": 1,
+            "p99": 1,
+            "max": 1
+          }
+        },
+        {
+          "name": "advisory_lock_ms",
+          "kind": "counter",
+          "unit": "ms/op",
+          "collection": "time inside the advisory lock statements: the wait for the lock plus one round trip",
+          "advisory": true,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 20,
+              "seconds": 0.049584959,
+              "value": 0.10134384999999782,
+              "mean": 2.4790519499999997,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 20,
+              "seconds": 0.052393417,
+              "value": 0.11601665000000025,
+              "mean": 2.6194938999999997,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 0.10868024999999903,
+            "stdev": 0.007336400000001214,
+            "cv": 0.0675044453799221,
+            "min": 0.10134384999999782,
+            "p50": 0.10134384999999782,
+            "p95": 0.11601665000000025,
+            "p99": 0.11601665000000025,
+            "max": 0.11601665000000025
+          }
+        },
+        {
+          "name": "driver_bytes_sent",
+          "kind": "counter",
+          "unit": "bytes/op",
+          "collection": "bytes of statement parameters handed to the pq driver: strings and bytes by length, other values as 8 bytes",
+          "advisory": true,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 20,
+              "seconds": 0.049584959,
+              "value": 1158,
+              "mean": 2.4790519499999997,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 20,
+              "seconds": 0.052393417,
+              "value": 1158,
+              "mean": 2.6194938999999997,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 1158,
+            "stdev": 0,
+            "cv": 0,
+            "min": 1158,
+            "p50": 1158,
+            "p95": 1158,
+            "p99": 1158,
+            "max": 1158
+          }
+        },
+        {
+          "name": "driver_bytes_received",
+          "kind": "counter",
+          "unit": "bytes/op",
+          "collection": "bytes of result rows read from the pq driver, weighed like the parameters",
+          "advisory": true,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 20,
+              "seconds": 0.049584959,
+              "value": 846,
+              "mean": 2.4790519499999997,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 20,
+              "seconds": 0.052393417,
+              "value": 846,
+              "mean": 2.6194938999999997,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 846,
+            "stdev": 0,
+            "cv": 0,
+            "min": 846,
+            "p50": 846,
+            "p95": 846,
+            "p99": 846,
+            "max": 846
+          }
+        },
+        {
+          "name": "jobs_completed",
+          "kind": "counter",
+          "unit": "count/op",
+          "collection": "claims whose result the broker accepted",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 20,
+              "seconds": 0.049584959,
+              "value": 1,
+              "mean": 2.4790519499999997,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 20,
+              "seconds": 0.052393417,
+              "value": 1,
+              "mean": 2.6194938999999997,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 1,
+            "stdev": 0,
+            "cv": 0,
+            "min": 1,
+            "p50": 1,
+            "p95": 1,
+            "p99": 1,
+            "max": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "broker_claim",
+      "description": "claims the oldest queued job and completes it, through two broker replicas that share the pool lock and as many workers claiming at once; a share of the pool's jobs is leased by other workers",
+      "traffic": "disposable-postgresql",
+      "dimensions": {
+        "active_ratio": "0.05",
+        "brokers": "2",
+        "jobs": "100",
+        "pool_concurrency": "9",
+        "workers": "4"
+      },
+      "concurrency": 4,
+      "repetitions": 2,
+      "operations": 20,
+      "warmup": 0,
+      "setup": {
+        "seconds": 0.006136459,
+        "digest": "jobs=100 active=0.05 workers=4",
+        "facts": [
+          {
+            "name": "queued_jobs_at_start",
+            "value": "48",
+            "unit": "count"
+          },
+          {
+            "name": "leased_jobs_at_start",
+            "value": "5",
+            "unit": "count"
+          },
+          {
+            "name": "finished_jobs",
+            "value": "47",
+            "unit": "count"
+          },
+          {
+            "name": "max_advisory_lock_waiters_sampled",
+            "value": "2",
+            "unit": "count"
+          },
+          {
+            "name": "max_workers_with_two_live_leases_sampled",
+            "value": "0",
+            "unit": "count"
+          }
+        ]
+      },
+      "checks": [
+        {
+          "name": "every_claim_completed",
+          "passed": true,
+          "detail": "40 claims completed of 40 (\u003cnil\u003e)"
+        },
+        {
+          "name": "no_job_claimed_twice",
+          "passed": true,
+          "detail": "40 distinct jobs claimed of 40"
+        },
+        {
+          "name": "no_worker_held_two_live_leases",
+          "passed": true,
+          "detail": "a worker held 0 live leases at once (sampled every 20ms)"
+        },
+        {
+          "name": "a_claim_used_one_attempt",
+          "passed": true,
+          "detail": "0 jobs were claimed more than once"
+        },
+        {
+          "name": "lock_waits_were_sampled",
+          "passed": true,
+          "detail": "0 samples failed"
+        }
+      ],
+      "metrics": [
+        {
+          "name": "latency",
+          "kind": "latency",
+          "unit": "ms",
+          "collection": "time.Since around the operation, per operation, wall clock",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 20,
+              "seconds": 0.061728167,
+              "value": 11.655835399999999,
+              "mean": 11.655835399999999,
+              "p50": 6.248333,
+              "p95": 59.422833,
+              "p99": 61.697667,
+              "max": 61.697667
+            },
+            {
+              "index": 1,
+              "operations": 20,
+              "seconds": 0.084872125,
+              "value": 16.3918061,
+              "mean": 16.3918061,
+              "p50": 6.649917,
+              "p95": 76.684125,
+              "p99": 79.602291,
+              "max": 79.602291
+            }
+          ],
+          "all": {
+            "samples": 40,
+            "mean": 14.023820750000002,
+            "stdev": 19.25629611535091,
+            "cv": 1.3731133946040281,
+            "min": 3.372375,
+            "p50": 6.487958,
+            "p95": 61.697667,
+            "p99": 79.602291,
+            "max": 79.602291
+          }
+        },
+        {
+          "name": "allocs",
+          "kind": "allocation",
+          "unit": "allocs/op",
+          "collection": "runtime.MemStats.Mallocs before and after each repetition, divided by its operations; includes the After hook",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 20,
+              "seconds": 0.061728167,
+              "value": 968.2,
+              "mean": 11.655835399999999,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 20,
+              "seconds": 0.084872125,
+              "value": 970.8,
+              "mean": 16.3918061,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 969.5,
+            "stdev": 1.2999999999999545,
+            "cv": 0.0013408973697781894,
+            "min": 968.2,
+            "p50": 968.2,
+            "p95": 970.8,
+            "p99": 970.8,
+            "max": 970.8
+          }
+        },
+        {
+          "name": "bytes_allocated",
+          "kind": "allocation",
+          "unit": "bytes/op",
+          "collection": "runtime.MemStats.TotalAlloc before and after each repetition, divided by its operations; includes the After hook",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 20,
+              "seconds": 0.061728167,
+              "value": 46539.2,
+              "mean": 11.655835399999999,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 20,
+              "seconds": 0.084872125,
+              "value": 46642.8,
+              "mean": 16.3918061,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 46591,
+            "stdev": 51.80000000000291,
+            "cv": 0.001111802708677704,
+            "min": 46539.2,
+            "p50": 46539.2,
+            "p95": 46642.8,
+            "p99": 46642.8,
+            "max": 46642.8
+          }
+        },
+        {
+          "name": "throughput",
+          "kind": "throughput",
+          "unit": "ops/s",
+          "collection": "operations divided by the wall-clock seconds of each repetition",
+          "advisory": true,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 20,
+              "seconds": 0.061728167,
+              "value": 324.0011970548226,
+              "mean": 11.655835399999999,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 20,
+              "seconds": 0.084872125,
+              "value": 235.64863021869664,
+              "mean": 16.3918061,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 279.8249136367596,
+            "stdev": 44.176283418062994,
+            "cv": 0.1578711589469413,
+            "min": 235.64863021869664,
+            "p50": 235.64863021869664,
+            "p95": 324.0011970548226,
+            "p99": 324.0011970548226,
+            "max": 324.0011970548226
+          }
+        },
+        {
+          "name": "sql_statements",
+          "kind": "counter",
+          "unit": "count/op",
+          "collection": "SQL statements the broker ran through database/sql, counted by a driver connector that wraps pq; BEGIN, COMMIT and ROLLBACK each count",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 20,
+              "seconds": 0.061728167,
+              "value": 33.5,
+              "mean": 11.655835399999999,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 20,
+              "seconds": 0.084872125,
+              "value": 33.5,
+              "mean": 16.3918061,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 33.5,
+            "stdev": 0,
+            "cv": 0,
+            "min": 33.5,
+            "p50": 33.5,
+            "p95": 33.5,
+            "p99": 33.5,
+            "max": 33.5
+          }
+        },
+        {
+          "name": "lock_acquisitions",
+          "kind": "counter",
+          "unit": "count/op",
+          "collection": "statements that take the pool's advisory transaction lock (pg_advisory_xact_lock)",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 20,
+              "seconds": 0.061728167,
+              "value": 3.5,
+              "mean": 11.655835399999999,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 20,
+              "seconds": 0.084872125,
+              "value": 3.5,
+              "mean": 16.3918061,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 3.5,
+            "stdev": 0,
+            "cv": 0,
+            "min": 3.5,
+            "p50": 3.5,
+            "p95": 3.5,
+            "p99": 3.5,
+            "max": 3.5
+          }
+        },
+        {
+          "name": "advisory_lock_ms",
+          "kind": "counter",
+          "unit": "ms/op",
+          "collection": "time inside the advisory lock statements: the wait for the lock plus one round trip",
+          "advisory": true,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 20,
+              "seconds": 0.061728167,
+              "value": 5.887452100000002,
+              "mean": 11.655835399999999,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 20,
+              "seconds": 0.084872125,
+              "value": 8.598918949999998,
+              "mean": 16.3918061,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 7.2431855249999995,
+            "stdev": 1.3557334249999982,
+            "cv": 0.1871736434640059,
+            "min": 5.887452100000002,
+            "p50": 5.887452100000002,
+            "p95": 8.598918949999998,
+            "p99": 8.598918949999998,
+            "max": 8.598918949999998
+          }
+        },
+        {
+          "name": "driver_bytes_sent",
+          "kind": "counter",
+          "unit": "bytes/op",
+          "collection": "bytes of statement parameters handed to the pq driver: strings and bytes by length, other values as 8 bytes",
+          "advisory": true,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 20,
+              "seconds": 0.061728167,
+              "value": 1980.5,
+              "mean": 11.655835399999999,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 20,
+              "seconds": 0.084872125,
+              "value": 1980.5,
+              "mean": 16.3918061,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 1980.5,
+            "stdev": 0,
+            "cv": 0,
+            "min": 1980.5,
+            "p50": 1980.5,
+            "p95": 1980.5,
+            "p99": 1980.5,
+            "max": 1980.5
+          }
+        },
+        {
+          "name": "driver_bytes_received",
+          "kind": "counter",
+          "unit": "bytes/op",
+          "collection": "bytes of result rows read from the pq driver, weighed like the parameters",
+          "advisory": true,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 20,
+              "seconds": 0.061728167,
+              "value": 1111,
+              "mean": 11.655835399999999,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 20,
+              "seconds": 0.084872125,
+              "value": 1111,
+              "mean": 16.3918061,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 1111,
+            "stdev": 0,
+            "cv": 0,
+            "min": 1111,
+            "p50": 1111,
+            "p95": 1111,
+            "p99": 1111,
+            "max": 1111
+          }
+        },
+        {
+          "name": "jobs_completed",
+          "kind": "counter",
+          "unit": "count/op",
+          "collection": "claims whose result the broker accepted",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 20,
+              "seconds": 0.061728167,
+              "value": 1,
+              "mean": 11.655835399999999,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 20,
+              "seconds": 0.084872125,
+              "value": 1,
+              "mean": 16.3918061,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 1,
+            "stdev": 0,
+            "cv": 0,
+            "min": 1,
+            "p50": 1,
+            "p95": 1,
+            "p99": 1,
+            "max": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "broker_submit",
+      "description": "queues a new job while the pool holds its jobs, the path the executor plugin takes for each remote step it starts",
+      "traffic": "disposable-postgresql",
+      "dimensions": {
+        "brokers": "1",
+        "jobs": "100",
+        "workers": "1"
+      },
+      "concurrency": 1,
+      "repetitions": 2,
+      "operations": 10,
+      "warmup": 0,
+      "setup": {
+        "seconds": 0.004885834,
+        "digest": "jobs=100 submit",
+        "facts": [
+          {
+            "name": "queued_jobs_at_start",
+            "value": "50",
+            "unit": "count"
+          }
+        ]
+      },
+      "checks": [
+        {
+          "name": "every_submission_is_queued",
+          "passed": true,
+          "detail": "70 jobs queued, want 70 (\u003cnil\u003e)"
+        }
+      ],
+      "metrics": [
+        {
+          "name": "latency",
+          "kind": "latency",
+          "unit": "ms",
+          "collection": "time.Since around the operation, per operation, wall clock",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 10,
+              "seconds": 0.006895834,
+              "value": 0.6894498,
+              "mean": 0.6894498,
+              "p50": 0.654,
+              "p95": 0.903583,
+              "p99": 0.903583,
+              "max": 0.903583
+            },
+            {
+              "index": 1,
+              "operations": 10,
+              "seconds": 0.007496958,
+              "value": 0.7495501999999999,
+              "mean": 0.7495501999999999,
+              "p50": 0.69825,
+              "p95": 1.029958,
+              "p99": 1.029958,
+              "max": 1.029958
+            }
+          ],
+          "all": {
+            "samples": 20,
+            "mean": 0.7195000000000001,
+            "stdev": 0.1354190397695243,
+            "cv": 0.18821270294582942,
+            "min": 0.559791,
+            "p50": 0.671208,
+            "p95": 0.993459,
+            "p99": 1.029958,
+            "max": 1.029958
+          }
+        },
+        {
+          "name": "allocs",
+          "kind": "allocation",
+          "unit": "allocs/op",
+          "collection": "runtime.MemStats.Mallocs before and after each repetition, divided by its operations; includes the After hook",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 10,
+              "seconds": 0.006895834,
+              "value": 235.4,
+              "mean": 0.6894498,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 10,
+              "seconds": 0.007496958,
+              "value": 233.1,
+              "mean": 0.7495501999999999,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 234.25,
+            "stdev": 1.1500000000000057,
+            "cv": 0.004909284951974411,
+            "min": 233.1,
+            "p50": 233.1,
+            "p95": 235.4,
+            "p99": 235.4,
+            "max": 235.4
+          }
+        },
+        {
+          "name": "bytes_allocated",
+          "kind": "allocation",
+          "unit": "bytes/op",
+          "collection": "runtime.MemStats.TotalAlloc before and after each repetition, divided by its operations; includes the After hook",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 10,
+              "seconds": 0.006895834,
+              "value": 11432,
+              "mean": 0.6894498,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 10,
+              "seconds": 0.007496958,
+              "value": 11192.8,
+              "mean": 0.7495501999999999,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 11312.4,
+            "stdev": 119.60000000000036,
+            "cv": 0.010572469148898585,
+            "min": 11192.8,
+            "p50": 11192.8,
+            "p95": 11432,
+            "p99": 11432,
+            "max": 11432
+          }
+        },
+        {
+          "name": "throughput",
+          "kind": "throughput",
+          "unit": "ops/s",
+          "collection": "operations divided by the wall-clock seconds of each repetition",
+          "advisory": true,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 10,
+              "seconds": 0.006895834,
+              "value": 1450.1509172059536,
+              "mean": 0.6894498,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 10,
+              "seconds": 0.007496958,
+              "value": 1333.8743527708173,
+              "mean": 0.7495501999999999,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 1392.0126349883853,
+            "stdev": 58.13828221756819,
+            "cv": 0.041765628239468736,
+            "min": 1333.8743527708173,
+            "p50": 1333.8743527708173,
+            "p95": 1450.1509172059536,
+            "p99": 1450.1509172059536,
+            "max": 1450.1509172059536
+          }
+        },
+        {
+          "name": "sql_statements",
+          "kind": "counter",
+          "unit": "count/op",
+          "collection": "SQL statements the broker ran through database/sql, counted by a driver connector that wraps pq; BEGIN, COMMIT and ROLLBACK each count",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 10,
+              "seconds": 0.006895834,
+              "value": 8,
+              "mean": 0.6894498,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 10,
+              "seconds": 0.007496958,
+              "value": 8,
+              "mean": 0.7495501999999999,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 8,
+            "stdev": 0,
+            "cv": 0,
+            "min": 8,
+            "p50": 8,
+            "p95": 8,
+            "p99": 8,
+            "max": 8
+          }
+        }
+      ]
+    }
+  ]
+}

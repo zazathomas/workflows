@@ -103,8 +103,8 @@ func Compare(baselineDir, candidateDir string) (*Comparison, error) {
 	if c.Baseline.Seed != c.Candidate.Seed {
 		c.Reasons = append(c.Reasons, fmt.Sprintf("seeds differ: %d and %d", c.Baseline.Seed, c.Candidate.Seed))
 	}
-	if e, f := c.Baseline.Environment.key(), c.Candidate.Environment.key(); e != f {
-		c.Reasons = append(c.Reasons, fmt.Sprintf("environments differ: %s and %s", describe(e), describe(f)))
+	if e, f := c.Baseline.Environment.key(), c.Candidate.Environment.key(); e != f || c.Baseline.Environment.databaseKey() != c.Candidate.Environment.databaseKey() {
+		c.Reasons = append(c.Reasons, fmt.Sprintf("environments differ: %s and %s", describe(e, c.Baseline.Environment.databaseKey()), describe(f, c.Candidate.Environment.databaseKey())))
 	}
 	c.Comparable = len(c.Reasons) == 0
 	for _, component := range Components {
@@ -113,9 +113,9 @@ func Compare(baselineDir, candidateDir string) (*Comparison, error) {
 	return c, nil
 }
 
-func describe(key [7]string) string {
-	return fmt.Sprintf("Go %s on %s with %s CPU and %s memory bytes, GOMAXPROCS %s, database %s %s",
-		key[0], key[1], key[2], key[3], key[4], key[5], key[6])
+func describe(key [5]string, database string) string {
+	return fmt.Sprintf("Go %s on %s with %s CPU and %s memory bytes, GOMAXPROCS %s, database %s",
+		key[0], key[1], key[2], key[3], key[4], database)
 }
 
 func (c *Comparison) compare(component string, baseline, candidate *Report) {

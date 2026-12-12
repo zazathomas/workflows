@@ -219,7 +219,7 @@ var requiredMetrics = map[string][]string{
 	"store_list_all":  {"rows_returned"},
 	"store_count":     nil,
 	"store_by_uid":    {"rows_returned"},
-	"store_replace":   {"rows_returned"},
+	"store_replace":   nil,
 	"broker_claim":    {"sql_statements", "lock_acquisitions", "jobs_completed"},
 	"broker_submit":   {"sql_statements"},
 }

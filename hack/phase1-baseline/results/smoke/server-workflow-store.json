@@ -1,0 +1,2839 @@
+{
+  "format": 1,
+  "harness": "phase1-baseline",
+  "profile": "smoke",
+  "component": "server-workflow-store",
+  "seed": 20261212,
+  "revision": {
+    "tested": "2279db4084978b50e5570c13d179e316686e00c1",
+    "tree": "dirty",
+    "subject": "server/workflow runner/broker persist/sqldb workflow/hydrator workflow/packer",
+    "subject_digest": "sha256:9731319ac3148b6f759679623c3c7d6c3e4180656b2298a8ccd55ef28af5ad7f",
+    "recorded": "2026-12-12T20:34:53Z"
+  },
+  "environment": {
+    "go_version": "go1.27.3",
+    "platform": "linux/arm64",
+    "image": "golang:1.27.3-alpine3.23@sha256:8a5046497cda39860b832ffdbe8dd66018a0f05bb01352f533a36e7e2ced66a0",
+    "num_cpu": 16,
+    "gomaxprocs": 4,
+    "cpu_limit": "4",
+    "memory_limit_bytes": 4294967296
+  },
+  "workloads": [
+    {
+      "name": "store_list_page",
+      "description": "counts the matches and reads one page, as a list request served through the watch hub does",
+      "traffic": "in-process",
+      "dimensions": {
+        "page": "first",
+        "page_size": "10",
+        "scope": "namespace",
+        "workflows": "100"
+      },
+      "concurrency": 1,
+      "repetitions": 2,
+      "operations": 3,
+      "warmup": 1,
+      "setup": {
+        "seconds": 0.012614666,
+        "digest": "ca535ccdd4503687",
+        "facts": [
+          {
+            "name": "workflows",
+            "value": "100",
+            "unit": "count"
+          },
+          {
+            "name": "active_workflows",
+            "value": "20",
+            "unit": "count"
+          },
+          {
+            "name": "offloaded_workflows",
+            "value": "20",
+            "unit": "count"
+          },
+          {
+            "name": "namespaces",
+            "value": "5",
+            "unit": "count"
+          },
+          {
+            "name": "workflow_json_bytes",
+            "value": "388826",
+            "unit": "bytes"
+          },
+          {
+            "name": "workflow_json_bytes_mean",
+            "value": "3888",
+            "unit": "bytes"
+          },
+          {
+            "name": "offload_json_bytes",
+            "value": "85664",
+            "unit": "bytes"
+          },
+          {
+            "name": "sqlite_stored_json_bytes_all",
+            "value": "388826",
+            "unit": "bytes"
+          },
+          {
+            "name": "sqlite_stored_json_bytes_first_namespace",
+            "value": "77645",
+            "unit": "bytes"
+          },
+          {
+            "name": "first_page_query_plan",
+            "value": "SEARCH argo_workflows USING INDEX idx_instanceid_ns_started (instanceid=? AND namespace=?)",
+            "unit": "EXPLAIN QUERY PLAN"
+          }
+        ]
+      },
+      "checks": [
+        {
+          "name": "page_holds_the_newest_matches_in_order",
+          "passed": true,
+          "detail": "\u003cnil\u003e"
+        }
+      ],
+      "metrics": [
+        {
+          "name": "latency",
+          "kind": "latency",
+          "unit": "ms",
+          "collection": "time.Since around the operation, per operation, wall clock",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 3,
+              "seconds": 0.001361583,
+              "value": 0.45363899999999996,
+              "mean": 0.45363899999999996,
+              "p50": 0.417458,
+              "p95": 0.534459,
+              "p99": 0.534459,
+              "max": 0.534459
+            },
+            {
+              "index": 1,
+              "operations": 3,
+              "seconds": 0.001379917,
+              "value": 0.4598056666666667,
+              "mean": 0.4598056666666667,
+              "p50": 0.429792,
+              "p95": 0.5455,
+              "p99": 0.5455,
+              "max": 0.5455
+            }
+          ],
+          "all": {
+            "samples": 6,
+            "mean": 0.4567223333333334,
+            "stdev": 0.059491308526727016,
+            "cv": 0.13025706032927448,
+            "min": 0.404125,
+            "p50": 0.417458,
+            "p95": 0.5455,
+            "p99": 0.5455,
+            "max": 0.5455
+          }
+        },
+        {
+          "name": "allocs",
+          "kind": "allocation",
+          "unit": "allocs/op",
+          "collection": "runtime.MemStats.Mallocs before and after each repetition, divided by its operations; includes the After hook",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 3,
+              "seconds": 0.001361583,
+              "value": 2077,
+              "mean": 0.45363899999999996,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 3,
+              "seconds": 0.001379917,
+              "value": 2072.6666666666665,
+              "mean": 0.4598056666666667,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 2074.833333333333,
+            "stdev": 2.1666666666667425,
+            "cv": 0.0010442605831794086,
+            "min": 2072.6666666666665,
+            "p50": 2072.6666666666665,
+            "p95": 2077,
+            "p99": 2077,
+            "max": 2077
+          }
+        },
+        {
+          "name": "bytes_allocated",
+          "kind": "allocation",
+          "unit": "bytes/op",
+          "collection": "runtime.MemStats.TotalAlloc before and after each repetition, divided by its operations; includes the After hook",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 3,
+              "seconds": 0.001361583,
+              "value": 279386.6666666667,
+              "mean": 0.45363899999999996,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 3,
+              "seconds": 0.001379917,
+              "value": 278693.3333333333,
+              "mean": 0.4598056666666667,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 279040,
+            "stdev": 346.66666666668607,
+            "cv": 0.0012423547400612317,
+            "min": 278693.3333333333,
+            "p50": 278693.3333333333,
+            "p95": 279386.6666666667,
+            "p99": 279386.6666666667,
+            "max": 279386.6666666667
+          }
+        },
+        {
+          "name": "throughput",
+          "kind": "throughput",
+          "unit": "ops/s",
+          "collection": "operations divided by the wall-clock seconds of each repetition",
+          "advisory": true,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 3,
+              "seconds": 0.001361583,
+              "value": 2203.3177558767993,
+              "mean": 0.45363899999999996,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 3,
+              "seconds": 0.001379917,
+              "value": 2174.043801185144,
+              "mean": 0.4598056666666667,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 2188.6807785309716,
+            "stdev": 14.636977345827745,
+            "cv": 0.006687579792084614,
+            "min": 2174.043801185144,
+            "p50": 2174.043801185144,
+            "p95": 2203.3177558767993,
+            "p99": 2203.3177558767993,
+            "max": 2203.3177558767993
+          }
+        },
+        {
+          "name": "rows_returned",
+          "kind": "counter",
+          "unit": "count/op",
+          "collection": "workflows the query returned, counted from the returned list",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 3,
+              "seconds": 0.001361583,
+              "value": 10,
+              "mean": 0.45363899999999996,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 3,
+              "seconds": 0.001379917,
+              "value": 10,
+              "mean": 0.4598056666666667,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 10,
+            "stdev": 0,
+            "cv": 0,
+            "min": 10,
+            "p50": 10,
+            "p95": 10,
+            "p99": 10,
+            "max": 10
+          }
+        }
+      ]
+    },
+    {
+      "name": "store_list_page",
+      "description": "counts the matches and reads one page, as a list request served through the watch hub does",
+      "traffic": "in-process",
+      "dimensions": {
+        "page": "deep",
+        "page_size": "10",
+        "scope": "namespace",
+        "workflows": "100"
+      },
+      "concurrency": 1,
+      "repetitions": 2,
+      "operations": 3,
+      "warmup": 1,
+      "setup": {
+        "seconds": 0.012614666,
+        "digest": "ca535ccdd4503687",
+        "facts": [
+          {
+            "name": "workflows",
+            "value": "100",
+            "unit": "count"
+          },
+          {
+            "name": "active_workflows",
+            "value": "20",
+            "unit": "count"
+          },
+          {
+            "name": "offloaded_workflows",
+            "value": "20",
+            "unit": "count"
+          },
+          {
+            "name": "namespaces",
+            "value": "5",
+            "unit": "count"
+          },
+          {
+            "name": "workflow_json_bytes",
+            "value": "388826",
+            "unit": "bytes"
+          },
+          {
+            "name": "workflow_json_bytes_mean",
+            "value": "3888",
+            "unit": "bytes"
+          },
+          {
+            "name": "offload_json_bytes",
+            "value": "85664",
+            "unit": "bytes"
+          },
+          {
+            "name": "sqlite_stored_json_bytes_all",
+            "value": "388826",
+            "unit": "bytes"
+          },
+          {
+            "name": "sqlite_stored_json_bytes_first_namespace",
+            "value": "77645",
+            "unit": "bytes"
+          },
+          {
+            "name": "first_page_query_plan",
+            "value": "SEARCH argo_workflows USING INDEX idx_instanceid_ns_started (instanceid=? AND namespace=?)",
+            "unit": "EXPLAIN QUERY PLAN"
+          }
+        ]
+      },
+      "checks": [
+        {
+          "name": "page_holds_the_newest_matches_in_order",
+          "passed": true,
+          "detail": "\u003cnil\u003e"
+        }
+      ],
+      "metrics": [
+        {
+          "name": "latency",
+          "kind": "latency",
+          "unit": "ms",
+          "collection": "time.Since around the operation, per operation, wall clock",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 3,
+              "seconds": 0.001835958,
+              "value": 0.611722,
+              "mean": 0.611722,
+              "p50": 0.573166,
+              "p95": 0.758541,
+              "p99": 0.758541,
+              "max": 0.758541
+            },
+            {
+              "index": 1,
+              "operations": 3,
+              "seconds": 0.00386875,
+              "value": 1.2890973333333333,
+              "mean": 1.2890973333333333,
+              "p50": 1.24325,
+              "p95": 1.548708,
+              "p99": 1.548708,
+              "max": 1.548708
+            }
+          ],
+          "all": {
+            "samples": 6,
+            "mean": 0.9504096666666667,
+            "stdev": 0.37376768927533344,
+            "cv": 0.39327008382209927,
+            "min": 0.503459,
+            "p50": 0.758541,
+            "p95": 1.548708,
+            "p99": 1.548708,
+            "max": 1.548708
+          }
+        },
+        {
+          "name": "allocs",
+          "kind": "allocation",
+          "unit": "allocs/op",
+          "collection": "runtime.MemStats.Mallocs before and after each repetition, divided by its operations; includes the After hook",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 3,
+              "seconds": 0.001835958,
+              "value": 2219,
+              "mean": 0.611722,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 3,
+              "seconds": 0.00386875,
+              "value": 2220.6666666666665,
+              "mean": 1.2890973333333333,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 2219.833333333333,
+            "stdev": 0.8333333333332575,
+            "cv": 0.00037540355882570355,
+            "min": 2219,
+            "p50": 2219,
+            "p95": 2220.6666666666665,
+            "p99": 2220.6666666666665,
+            "max": 2220.6666666666665
+          }
+        },
+        {
+          "name": "bytes_allocated",
+          "kind": "allocation",
+          "unit": "bytes/op",
+          "collection": "runtime.MemStats.TotalAlloc before and after each repetition, divided by its operations; includes the After hook",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 3,
+              "seconds": 0.001835958,
+              "value": 299504,
+              "mean": 0.611722,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 3,
+              "seconds": 0.00386875,
+              "value": 300152,
+              "mean": 1.2890973333333333,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 299828,
+            "stdev": 324,
+            "cv": 0.0010806195552116548,
+            "min": 299504,
+            "p50": 299504,
+            "p95": 300152,
+            "p99": 300152,
+            "max": 300152
+          }
+        },
+        {
+          "name": "throughput",
+          "kind": "throughput",
+          "unit": "ops/s",
+          "collection": "operations divided by the wall-clock seconds of each repetition",
+          "advisory": true,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 3,
+              "seconds": 0.001835958,
+              "value": 1634.024307745602,
+              "mean": 0.611722,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 3,
+              "seconds": 0.00386875,
+              "value": 775.4442649434573,
+              "mean": 1.2890973333333333,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 1204.7342863445297,
+            "stdev": 429.2900214010724,
+            "cv": 0.3563358545257706,
+            "min": 775.4442649434573,
+            "p50": 775.4442649434573,
+            "p95": 1634.024307745602,
+            "p99": 1634.024307745602,
+            "max": 1634.024307745602
+          }
+        },
+        {
+          "name": "rows_returned",
+          "kind": "counter",
+          "unit": "count/op",
+          "collection": "workflows the query returned, counted from the returned list",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 3,
+              "seconds": 0.001835958,
+              "value": 10,
+              "mean": 0.611722,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 3,
+              "seconds": 0.00386875,
+              "value": 10,
+              "mean": 1.2890973333333333,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 10,
+            "stdev": 0,
+            "cv": 0,
+            "min": 10,
+            "p50": 10,
+            "p95": 10,
+            "p99": 10,
+            "max": 10
+          }
+        }
+      ]
+    },
+    {
+      "name": "store_list_all",
+      "description": "reads every match, as a watch from the present does for each new subscriber",
+      "traffic": "in-process",
+      "dimensions": {
+        "scope": "namespace",
+        "workflows": "100"
+      },
+      "concurrency": 1,
+      "repetitions": 2,
+      "operations": 3,
+      "warmup": 1,
+      "setup": {
+        "seconds": 0.012614666,
+        "digest": "ca535ccdd4503687",
+        "facts": [
+          {
+            "name": "workflows",
+            "value": "100",
+            "unit": "count"
+          },
+          {
+            "name": "active_workflows",
+            "value": "20",
+            "unit": "count"
+          },
+          {
+            "name": "offloaded_workflows",
+            "value": "20",
+            "unit": "count"
+          },
+          {
+            "name": "namespaces",
+            "value": "5",
+            "unit": "count"
+          },
+          {
+            "name": "workflow_json_bytes",
+            "value": "388826",
+            "unit": "bytes"
+          },
+          {
+            "name": "workflow_json_bytes_mean",
+            "value": "3888",
+            "unit": "bytes"
+          },
+          {
+            "name": "offload_json_bytes",
+            "value": "85664",
+            "unit": "bytes"
+          },
+          {
+            "name": "sqlite_stored_json_bytes_all",
+            "value": "388826",
+            "unit": "bytes"
+          },
+          {
+            "name": "sqlite_stored_json_bytes_first_namespace",
+            "value": "77645",
+            "unit": "bytes"
+          }
+        ]
+      },
+      "checks": [
+        {
+          "name": "every_match_is_read_newest_first",
+          "passed": true,
+          "detail": "\u003cnil\u003e"
+        }
+      ],
+      "metrics": [
+        {
+          "name": "latency",
+          "kind": "latency",
+          "unit": "ms",
+          "collection": "time.Since around the operation, per operation, wall clock",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 3,
+              "seconds": 0.004502208,
+              "value": 1.5003753333333334,
+              "mean": 1.5003753333333334,
+              "p50": 1.301584,
+              "p95": 2.014584,
+              "p99": 2.014584,
+              "max": 2.014584
+            },
+            {
+              "index": 1,
+              "operations": 3,
+              "seconds": 0.002614125,
+              "value": 0.8711806666666666,
+              "mean": 0.8711806666666666,
+              "p50": 0.735084,
+              "p95": 1.143625,
+              "p99": 1.143625,
+              "max": 1.143625
+            }
+          ],
+          "all": {
+            "samples": 6,
+            "mean": 1.185778,
+            "stdev": 0.4298419162401453,
+            "cv": 0.3624977999593054,
+            "min": 0.734833,
+            "p50": 1.143625,
+            "p95": 2.014584,
+            "p99": 2.014584,
+            "max": 2.014584
+          }
+        },
+        {
+          "name": "allocs",
+          "kind": "allocation",
+          "unit": "allocs/op",
+          "collection": "runtime.MemStats.Mallocs before and after each repetition, divided by its operations; includes the After hook",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 3,
+              "seconds": 0.004502208,
+              "value": 4251.666666666667,
+              "mean": 1.5003753333333334,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 3,
+              "seconds": 0.002614125,
+              "value": 4251.666666666667,
+              "mean": 0.8711806666666666,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 4251.666666666667,
+            "stdev": 0,
+            "cv": 0,
+            "min": 4251.666666666667,
+            "p50": 4251.666666666667,
+            "p95": 4251.666666666667,
+            "p99": 4251.666666666667,
+            "max": 4251.666666666667
+          }
+        },
+        {
+          "name": "bytes_allocated",
+          "kind": "allocation",
+          "unit": "bytes/op",
+          "collection": "runtime.MemStats.TotalAlloc before and after each repetition, divided by its operations; includes the After hook",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 3,
+              "seconds": 0.004502208,
+              "value": 573205.3333333334,
+              "mean": 1.5003753333333334,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 3,
+              "seconds": 0.002614125,
+              "value": 573461.3333333334,
+              "mean": 0.8711806666666666,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 573333.3333333334,
+            "stdev": 128,
+            "cv": 0.00022325581395348835,
+            "min": 573205.3333333334,
+            "p50": 573205.3333333334,
+            "p95": 573461.3333333334,
+            "p99": 573461.3333333334,
+            "max": 573461.3333333334
+          }
+        },
+        {
+          "name": "throughput",
+          "kind": "throughput",
+          "unit": "ops/s",
+          "collection": "operations divided by the wall-clock seconds of each repetition",
+          "advisory": true,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 3,
+              "seconds": 0.004502208,
+              "value": 666.3397159793595,
+              "mean": 1.5003753333333334,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 3,
+              "seconds": 0.002614125,
+              "value": 1147.6115334959115,
+              "mean": 0.8711806666666666,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 906.9756247376356,
+            "stdev": 240.635908758276,
+            "cv": 0.26531684225569535,
+            "min": 666.3397159793595,
+            "p50": 666.3397159793595,
+            "p95": 1147.6115334959115,
+            "p99": 1147.6115334959115,
+            "max": 1147.6115334959115
+          }
+        },
+        {
+          "name": "rows_returned",
+          "kind": "counter",
+          "unit": "count/op",
+          "collection": "workflows the query returned, counted from the returned list",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 3,
+              "seconds": 0.004502208,
+              "value": 20,
+              "mean": 1.5003753333333334,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 3,
+              "seconds": 0.002614125,
+              "value": 20,
+              "mean": 0.8711806666666666,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 20,
+            "stdev": 0,
+            "cv": 0,
+            "min": 20,
+            "p50": 20,
+            "p95": 20,
+            "p99": 20,
+            "max": 20
+          }
+        }
+      ]
+    },
+    {
+      "name": "store_count",
+      "description": "counts the matches of a list request",
+      "traffic": "in-process",
+      "dimensions": {
+        "scope": "namespace",
+        "workflows": "100"
+      },
+      "concurrency": 1,
+      "repetitions": 2,
+      "operations": 3,
+      "warmup": 1,
+      "setup": {
+        "seconds": 0.012614666,
+        "digest": "ca535ccdd4503687",
+        "facts": [
+          {
+            "name": "workflows",
+            "value": "100",
+            "unit": "count"
+          },
+          {
+            "name": "active_workflows",
+            "value": "20",
+            "unit": "count"
+          },
+          {
+            "name": "offloaded_workflows",
+            "value": "20",
+            "unit": "count"
+          },
+          {
+            "name": "namespaces",
+            "value": "5",
+            "unit": "count"
+          },
+          {
+            "name": "workflow_json_bytes",
+            "value": "388826",
+            "unit": "bytes"
+          },
+          {
+            "name": "workflow_json_bytes_mean",
+            "value": "3888",
+            "unit": "bytes"
+          },
+          {
+            "name": "offload_json_bytes",
+            "value": "85664",
+            "unit": "bytes"
+          },
+          {
+            "name": "sqlite_stored_json_bytes_all",
+            "value": "388826",
+            "unit": "bytes"
+          },
+          {
+            "name": "sqlite_stored_json_bytes_first_namespace",
+            "value": "77645",
+            "unit": "bytes"
+          }
+        ]
+      },
+      "checks": [
+        {
+          "name": "count_matches_the_fixture",
+          "passed": true,
+          "detail": "\u003cnil\u003e"
+        }
+      ],
+      "metrics": [
+        {
+          "name": "latency",
+          "kind": "latency",
+          "unit": "ms",
+          "collection": "time.Since around the operation, per operation, wall clock",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 3,
+              "seconds": 0.000031667,
+              "value": 0.010430666666666666,
+              "mean": 0.010430666666666666,
+              "p50": 0.006667,
+              "p95": 0.018125,
+              "p99": 0.018125,
+              "max": 0.018125
+            },
+            {
+              "index": 1,
+              "operations": 3,
+              "seconds": 0.000025875,
+              "value": 0.008541333333333333,
+              "mean": 0.008541333333333333,
+              "p50": 0.006166,
+              "p95": 0.013833,
+              "p99": 0.013833,
+              "max": 0.013833
+            }
+          ],
+          "all": {
+            "samples": 6,
+            "mean": 0.009486,
+            "stdev": 0.004766574731048141,
+            "cv": 0.5024852130558867,
+            "min": 0.005625,
+            "p50": 0.0065,
+            "p95": 0.018125,
+            "p99": 0.018125,
+            "max": 0.018125
+          }
+        },
+        {
+          "name": "allocs",
+          "kind": "allocation",
+          "unit": "allocs/op",
+          "collection": "runtime.MemStats.Mallocs before and after each repetition, divided by its operations; includes the After hook",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 3,
+              "seconds": 0.000031667,
+              "value": 18,
+              "mean": 0.010430666666666666,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 3,
+              "seconds": 0.000025875,
+              "value": 18,
+              "mean": 0.008541333333333333,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 18,
+            "stdev": 0,
+            "cv": 0,
+            "min": 18,
+            "p50": 18,
+            "p95": 18,
+            "p99": 18,
+            "max": 18
+          }
+        },
+        {
+          "name": "bytes_allocated",
+          "kind": "allocation",
+          "unit": "bytes/op",
+          "collection": "runtime.MemStats.TotalAlloc before and after each repetition, divided by its operations; includes the After hook",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 3,
+              "seconds": 0.000031667,
+              "value": 664,
+              "mean": 0.010430666666666666,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 3,
+              "seconds": 0.000025875,
+              "value": 664,
+              "mean": 0.008541333333333333,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 664,
+            "stdev": 0,
+            "cv": 0,
+            "min": 664,
+            "p50": 664,
+            "p95": 664,
+            "p99": 664,
+            "max": 664
+          }
+        },
+        {
+          "name": "throughput",
+          "kind": "throughput",
+          "unit": "ops/s",
+          "collection": "operations divided by the wall-clock seconds of each repetition",
+          "advisory": true,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 3,
+              "seconds": 0.000031667,
+              "value": 94735.84488584331,
+              "mean": 0.010430666666666666,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 3,
+              "seconds": 0.000025875,
+              "value": 115942.02898550725,
+              "mean": 0.008541333333333333,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 105338.93693567527,
+            "stdev": 10603.092049831968,
+            "cv": 0.10065691147335858,
+            "min": 94735.84488584331,
+            "p50": 94735.84488584331,
+            "p95": 115942.02898550725,
+            "p99": 115942.02898550725,
+            "max": 115942.02898550725
+          }
+        },
+        {
+          "name": "rows_returned",
+          "kind": "counter",
+          "unit": "count/op",
+          "collection": "workflows the query returned, counted from the returned list",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 3,
+              "seconds": 0.000031667,
+              "value": 20,
+              "mean": 0.010430666666666666,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 3,
+              "seconds": 0.000025875,
+              "value": 20,
+              "mean": 0.008541333333333333,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 20,
+            "stdev": 0,
+            "cv": 0,
+            "min": 20,
+            "p50": 20,
+            "p95": 20,
+            "p99": 20,
+            "max": 20
+          }
+        }
+      ]
+    },
+    {
+      "name": "store_list_page",
+      "description": "counts the matches and reads one page, as a list request served through the watch hub does",
+      "traffic": "in-process",
+      "dimensions": {
+        "page": "first",
+        "page_size": "10",
+        "scope": "cluster",
+        "workflows": "100"
+      },
+      "concurrency": 1,
+      "repetitions": 2,
+      "operations": 3,
+      "warmup": 1,
+      "setup": {
+        "seconds": 0.012614666,
+        "digest": "ca535ccdd4503687",
+        "facts": [
+          {
+            "name": "workflows",
+            "value": "100",
+            "unit": "count"
+          },
+          {
+            "name": "active_workflows",
+            "value": "20",
+            "unit": "count"
+          },
+          {
+            "name": "offloaded_workflows",
+            "value": "20",
+            "unit": "count"
+          },
+          {
+            "name": "namespaces",
+            "value": "5",
+            "unit": "count"
+          },
+          {
+            "name": "workflow_json_bytes",
+            "value": "388826",
+            "unit": "bytes"
+          },
+          {
+            "name": "workflow_json_bytes_mean",
+            "value": "3888",
+            "unit": "bytes"
+          },
+          {
+            "name": "offload_json_bytes",
+            "value": "85664",
+            "unit": "bytes"
+          },
+          {
+            "name": "sqlite_stored_json_bytes_all",
+            "value": "388826",
+            "unit": "bytes"
+          },
+          {
+            "name": "sqlite_stored_json_bytes_first_namespace",
+            "value": "77645",
+            "unit": "bytes"
+          },
+          {
+            "name": "first_page_query_plan",
+            "value": "SEARCH argo_workflows USING INDEX idx_instanceid_started (instanceid=?)",
+            "unit": "EXPLAIN QUERY PLAN"
+          }
+        ]
+      },
+      "checks": [
+        {
+          "name": "page_holds_the_newest_matches_in_order",
+          "passed": true,
+          "detail": "\u003cnil\u003e"
+        }
+      ],
+      "metrics": [
+        {
+          "name": "latency",
+          "kind": "latency",
+          "unit": "ms",
+          "collection": "time.Since around the operation, per operation, wall clock",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 3,
+              "seconds": 0.002220958,
+              "value": 0.7401249999999999,
+              "mean": 0.7401249999999999,
+              "p50": 0.608083,
+              "p95": 1.064459,
+              "p99": 1.064459,
+              "max": 1.064459
+            },
+            {
+              "index": 1,
+              "operations": 3,
+              "seconds": 0.001423292,
+              "value": 0.47420833333333334,
+              "mean": 0.47420833333333334,
+              "p50": 0.429292,
+              "p95": 0.575417,
+              "p99": 0.575417,
+              "max": 0.575417
+            }
+          ],
+          "all": {
+            "samples": 6,
+            "mean": 0.6071666666666666,
+            "stdev": 0.21644893739684246,
+            "cv": 0.3564901521770669,
+            "min": 0.417916,
+            "p50": 0.547833,
+            "p95": 1.064459,
+            "p99": 1.064459,
+            "max": 1.064459
+          }
+        },
+        {
+          "name": "allocs",
+          "kind": "allocation",
+          "unit": "allocs/op",
+          "collection": "runtime.MemStats.Mallocs before and after each repetition, divided by its operations; includes the After hook",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 3,
+              "seconds": 0.002220958,
+              "value": 2175.6666666666665,
+              "mean": 0.7401249999999999,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 3,
+              "seconds": 0.001423292,
+              "value": 2222.6666666666665,
+              "mean": 0.47420833333333334,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 2199.1666666666665,
+            "stdev": 23.5,
+            "cv": 0.010685865858279651,
+            "min": 2175.6666666666665,
+            "p50": 2175.6666666666665,
+            "p95": 2222.6666666666665,
+            "p99": 2222.6666666666665,
+            "max": 2222.6666666666665
+          }
+        },
+        {
+          "name": "bytes_allocated",
+          "kind": "allocation",
+          "unit": "bytes/op",
+          "collection": "runtime.MemStats.TotalAlloc before and after each repetition, divided by its operations; includes the After hook",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 3,
+              "seconds": 0.002220958,
+              "value": 297405.3333333333,
+              "mean": 0.7401249999999999,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 3,
+              "seconds": 0.001423292,
+              "value": 300354.6666666667,
+              "mean": 0.47420833333333334,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 298880,
+            "stdev": 1474.666666666686,
+            "cv": 0.0049339757316203365,
+            "min": 297405.3333333333,
+            "p50": 297405.3333333333,
+            "p95": 300354.6666666667,
+            "p99": 300354.6666666667,
+            "max": 300354.6666666667
+          }
+        },
+        {
+          "name": "throughput",
+          "kind": "throughput",
+          "unit": "ops/s",
+          "collection": "operations divided by the wall-clock seconds of each repetition",
+          "advisory": true,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 3,
+              "seconds": 0.002220958,
+              "value": 1350.768452172441,
+              "mean": 0.7401249999999999,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 3,
+              "seconds": 0.001423292,
+              "value": 2107.789547050078,
+              "mean": 0.47420833333333334,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 1729.2789996112595,
+            "stdev": 378.51054743881855,
+            "cv": 0.21888344652534808,
+            "min": 1350.768452172441,
+            "p50": 1350.768452172441,
+            "p95": 2107.789547050078,
+            "p99": 2107.789547050078,
+            "max": 2107.789547050078
+          }
+        },
+        {
+          "name": "rows_returned",
+          "kind": "counter",
+          "unit": "count/op",
+          "collection": "workflows the query returned, counted from the returned list",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 3,
+              "seconds": 0.002220958,
+              "value": 10,
+              "mean": 0.7401249999999999,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 3,
+              "seconds": 0.001423292,
+              "value": 10,
+              "mean": 0.47420833333333334,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 10,
+            "stdev": 0,
+            "cv": 0,
+            "min": 10,
+            "p50": 10,
+            "p95": 10,
+            "p99": 10,
+            "max": 10
+          }
+        }
+      ]
+    },
+    {
+      "name": "store_list_page",
+      "description": "counts the matches and reads one page, as a list request served through the watch hub does",
+      "traffic": "in-process",
+      "dimensions": {
+        "page": "deep",
+        "page_size": "10",
+        "scope": "cluster",
+        "workflows": "100"
+      },
+      "concurrency": 1,
+      "repetitions": 2,
+      "operations": 3,
+      "warmup": 1,
+      "setup": {
+        "seconds": 0.012614666,
+        "digest": "ca535ccdd4503687",
+        "facts": [
+          {
+            "name": "workflows",
+            "value": "100",
+            "unit": "count"
+          },
+          {
+            "name": "active_workflows",
+            "value": "20",
+            "unit": "count"
+          },
+          {
+            "name": "offloaded_workflows",
+            "value": "20",
+            "unit": "count"
+          },
+          {
+            "name": "namespaces",
+            "value": "5",
+            "unit": "count"
+          },
+          {
+            "name": "workflow_json_bytes",
+            "value": "388826",
+            "unit": "bytes"
+          },
+          {
+            "name": "workflow_json_bytes_mean",
+            "value": "3888",
+            "unit": "bytes"
+          },
+          {
+            "name": "offload_json_bytes",
+            "value": "85664",
+            "unit": "bytes"
+          },
+          {
+            "name": "sqlite_stored_json_bytes_all",
+            "value": "388826",
+            "unit": "bytes"
+          },
+          {
+            "name": "sqlite_stored_json_bytes_first_namespace",
+            "value": "77645",
+            "unit": "bytes"
+          },
+          {
+            "name": "first_page_query_plan",
+            "value": "SEARCH argo_workflows USING INDEX idx_instanceid_started (instanceid=?)",
+            "unit": "EXPLAIN QUERY PLAN"
+          }
+        ]
+      },
+      "checks": [
+        {
+          "name": "page_holds_the_newest_matches_in_order",
+          "passed": true,
+          "detail": "\u003cnil\u003e"
+        }
+      ],
+      "metrics": [
+        {
+          "name": "latency",
+          "kind": "latency",
+          "unit": "ms",
+          "collection": "time.Since around the operation, per operation, wall clock",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 3,
+              "seconds": 0.001286459,
+              "value": 0.4286666666666667,
+              "mean": 0.4286666666666667,
+              "p50": 0.423917,
+              "p95": 0.471708,
+              "p99": 0.471708,
+              "max": 0.471708
+            },
+            {
+              "index": 1,
+              "operations": 3,
+              "seconds": 0.001263084,
+              "value": 0.42090266666666665,
+              "mean": 0.42090266666666665,
+              "p50": 0.418916,
+              "p95": 0.430042,
+              "p99": 0.430042,
+              "max": 0.430042
+            }
+          ],
+          "all": {
+            "samples": 6,
+            "mean": 0.42478466666666664,
+            "stdev": 0.02439406310058977,
+            "cv": 0.05742689182265628,
+            "min": 0.390375,
+            "p50": 0.418916,
+            "p95": 0.471708,
+            "p99": 0.471708,
+            "max": 0.471708
+          }
+        },
+        {
+          "name": "allocs",
+          "kind": "allocation",
+          "unit": "allocs/op",
+          "collection": "runtime.MemStats.Mallocs before and after each repetition, divided by its operations; includes the After hook",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 3,
+              "seconds": 0.001286459,
+              "value": 2107.6666666666665,
+              "mean": 0.4286666666666667,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 3,
+              "seconds": 0.001263084,
+              "value": 2158.6666666666665,
+              "mean": 0.42090266666666665,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 2133.1666666666665,
+            "stdev": 25.5,
+            "cv": 0.011954058910852411,
+            "min": 2107.6666666666665,
+            "p50": 2107.6666666666665,
+            "p95": 2158.6666666666665,
+            "p99": 2158.6666666666665,
+            "max": 2158.6666666666665
+          }
+        },
+        {
+          "name": "bytes_allocated",
+          "kind": "allocation",
+          "unit": "bytes/op",
+          "collection": "runtime.MemStats.TotalAlloc before and after each repetition, divided by its operations; includes the After hook",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 3,
+              "seconds": 0.001286459,
+              "value": 286114.6666666667,
+              "mean": 0.4286666666666667,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 3,
+              "seconds": 0.001263084,
+              "value": 289080,
+              "mean": 0.42090266666666665,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 287597.3333333334,
+            "stdev": 1482.666666666657,
+            "cv": 0.0051553560997319985,
+            "min": 286114.6666666667,
+            "p50": 286114.6666666667,
+            "p95": 289080,
+            "p99": 289080,
+            "max": 289080
+          }
+        },
+        {
+          "name": "throughput",
+          "kind": "throughput",
+          "unit": "ops/s",
+          "collection": "operations divided by the wall-clock seconds of each repetition",
+          "advisory": true,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 3,
+              "seconds": 0.001286459,
+              "value": 2331.9825971912046,
+              "mean": 0.4286666666666667,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 3,
+              "seconds": 0.001263084,
+              "value": 2375.138945628319,
+              "mean": 0.42090266666666665,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 2353.560771409762,
+            "stdev": 21.57817421855725,
+            "cv": 0.009168309771594349,
+            "min": 2331.9825971912046,
+            "p50": 2331.9825971912046,
+            "p95": 2375.138945628319,
+            "p99": 2375.138945628319,
+            "max": 2375.138945628319
+          }
+        },
+        {
+          "name": "rows_returned",
+          "kind": "counter",
+          "unit": "count/op",
+          "collection": "workflows the query returned, counted from the returned list",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 3,
+              "seconds": 0.001286459,
+              "value": 10,
+              "mean": 0.4286666666666667,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 3,
+              "seconds": 0.001263084,
+              "value": 10,
+              "mean": 0.42090266666666665,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 10,
+            "stdev": 0,
+            "cv": 0,
+            "min": 10,
+            "p50": 10,
+            "p95": 10,
+            "p99": 10,
+            "max": 10
+          }
+        }
+      ]
+    },
+    {
+      "name": "store_list_all",
+      "description": "reads every match, as a watch from the present does for each new subscriber",
+      "traffic": "in-process",
+      "dimensions": {
+        "scope": "cluster",
+        "workflows": "100"
+      },
+      "concurrency": 1,
+      "repetitions": 2,
+      "operations": 3,
+      "warmup": 1,
+      "setup": {
+        "seconds": 0.012614666,
+        "digest": "ca535ccdd4503687",
+        "facts": [
+          {
+            "name": "workflows",
+            "value": "100",
+            "unit": "count"
+          },
+          {
+            "name": "active_workflows",
+            "value": "20",
+            "unit": "count"
+          },
+          {
+            "name": "offloaded_workflows",
+            "value": "20",
+            "unit": "count"
+          },
+          {
+            "name": "namespaces",
+            "value": "5",
+            "unit": "count"
+          },
+          {
+            "name": "workflow_json_bytes",
+            "value": "388826",
+            "unit": "bytes"
+          },
+          {
+            "name": "workflow_json_bytes_mean",
+            "value": "3888",
+            "unit": "bytes"
+          },
+          {
+            "name": "offload_json_bytes",
+            "value": "85664",
+            "unit": "bytes"
+          },
+          {
+            "name": "sqlite_stored_json_bytes_all",
+            "value": "388826",
+            "unit": "bytes"
+          },
+          {
+            "name": "sqlite_stored_json_bytes_first_namespace",
+            "value": "77645",
+            "unit": "bytes"
+          }
+        ]
+      },
+      "checks": [
+        {
+          "name": "every_match_is_read_newest_first",
+          "passed": true,
+          "detail": "\u003cnil\u003e"
+        }
+      ],
+      "metrics": [
+        {
+          "name": "latency",
+          "kind": "latency",
+          "unit": "ms",
+          "collection": "time.Since around the operation, per operation, wall clock",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 3,
+              "seconds": 0.012674333,
+              "value": 4.224513333333333,
+              "mean": 4.224513333333333,
+              "p50": 4.091791,
+              "p95": 4.586416,
+              "p99": 4.586416,
+              "max": 4.586416
+            },
+            {
+              "index": 1,
+              "operations": 3,
+              "seconds": 0.011404,
+              "value": 3.800986,
+              "mean": 3.800986,
+              "p50": 4.047,
+              "p95": 4.100042,
+              "p99": 4.100042,
+              "max": 4.100042
+            }
+          ],
+          "all": {
+            "samples": 6,
+            "mean": 4.012749666666667,
+            "stdev": 0.3909889534768071,
+            "cv": 0.09743666711250293,
+            "min": 3.255916,
+            "p50": 4.047,
+            "p95": 4.586416,
+            "p99": 4.586416,
+            "max": 4.586416
+          }
+        },
+        {
+          "name": "allocs",
+          "kind": "allocation",
+          "unit": "allocs/op",
+          "collection": "runtime.MemStats.Mallocs before and after each repetition, divided by its operations; includes the After hook",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 3,
+              "seconds": 0.012674333,
+              "value": 21749.333333333332,
+              "mean": 4.224513333333333,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 3,
+              "seconds": 0.011404,
+              "value": 21764.666666666668,
+              "mean": 3.800986,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 21757,
+            "stdev": 7.666666666667879,
+            "cv": 0.0003523770127622319,
+            "min": 21749.333333333332,
+            "p50": 21749.333333333332,
+            "p95": 21764.666666666668,
+            "p99": 21764.666666666668,
+            "max": 21764.666666666668
+          }
+        },
+        {
+          "name": "bytes_allocated",
+          "kind": "allocation",
+          "unit": "bytes/op",
+          "collection": "runtime.MemStats.TotalAlloc before and after each repetition, divided by its operations; includes the After hook",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 3,
+              "seconds": 0.012674333,
+              "value": 2856285.3333333335,
+              "mean": 4.224513333333333,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 3,
+              "seconds": 0.011404,
+              "value": 2858128,
+              "mean": 3.800986,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 2857206.666666667,
+            "stdev": 921.3333333332557,
+            "cv": 0.00032245946507191954,
+            "min": 2856285.3333333335,
+            "p50": 2856285.3333333335,
+            "p95": 2858128,
+            "p99": 2858128,
+            "max": 2858128
+          }
+        },
+        {
+          "name": "throughput",
+          "kind": "throughput",
+          "unit": "ops/s",
+          "collection": "operations divided by the wall-clock seconds of each repetition",
+          "advisory": true,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 3,
+              "seconds": 0.012674333,
+              "value": 236.6988464008323,
+              "mean": 4.224513333333333,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 3,
+              "seconds": 0.011404,
+              "value": 263.0655910206945,
+              "mean": 3.800986,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 249.88221871076342,
+            "stdev": 13.183372309931102,
+            "cv": 0.05275834502330374,
+            "min": 236.6988464008323,
+            "p50": 236.6988464008323,
+            "p95": 263.0655910206945,
+            "p99": 263.0655910206945,
+            "max": 263.0655910206945
+          }
+        },
+        {
+          "name": "rows_returned",
+          "kind": "counter",
+          "unit": "count/op",
+          "collection": "workflows the query returned, counted from the returned list",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 3,
+              "seconds": 0.012674333,
+              "value": 100,
+              "mean": 4.224513333333333,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 3,
+              "seconds": 0.011404,
+              "value": 100,
+              "mean": 3.800986,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 100,
+            "stdev": 0,
+            "cv": 0,
+            "min": 100,
+            "p50": 100,
+            "p95": 100,
+            "p99": 100,
+            "max": 100
+          }
+        }
+      ]
+    },
+    {
+      "name": "store_count",
+      "description": "counts the matches of a list request",
+      "traffic": "in-process",
+      "dimensions": {
+        "scope": "cluster",
+        "workflows": "100"
+      },
+      "concurrency": 1,
+      "repetitions": 2,
+      "operations": 3,
+      "warmup": 1,
+      "setup": {
+        "seconds": 0.012614666,
+        "digest": "ca535ccdd4503687",
+        "facts": [
+          {
+            "name": "workflows",
+            "value": "100",
+            "unit": "count"
+          },
+          {
+            "name": "active_workflows",
+            "value": "20",
+            "unit": "count"
+          },
+          {
+            "name": "offloaded_workflows",
+            "value": "20",
+            "unit": "count"
+          },
+          {
+            "name": "namespaces",
+            "value": "5",
+            "unit": "count"
+          },
+          {
+            "name": "workflow_json_bytes",
+            "value": "388826",
+            "unit": "bytes"
+          },
+          {
+            "name": "workflow_json_bytes_mean",
+            "value": "3888",
+            "unit": "bytes"
+          },
+          {
+            "name": "offload_json_bytes",
+            "value": "85664",
+            "unit": "bytes"
+          },
+          {
+            "name": "sqlite_stored_json_bytes_all",
+            "value": "388826",
+            "unit": "bytes"
+          },
+          {
+            "name": "sqlite_stored_json_bytes_first_namespace",
+            "value": "77645",
+            "unit": "bytes"
+          }
+        ]
+      },
+      "checks": [
+        {
+          "name": "count_matches_the_fixture",
+          "passed": true,
+          "detail": "\u003cnil\u003e"
+        }
+      ],
+      "metrics": [
+        {
+          "name": "latency",
+          "kind": "latency",
+          "unit": "ms",
+          "collection": "time.Since around the operation, per operation, wall clock",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 3,
+              "seconds": 0.000079834,
+              "value": 0.02645866666666667,
+              "mean": 0.02645866666666667,
+              "p50": 0.024542,
+              "p95": 0.03825,
+              "p99": 0.03825,
+              "max": 0.03825
+            },
+            {
+              "index": 1,
+              "operations": 3,
+              "seconds": 0.000053667,
+              "value": 0.017832999999999998,
+              "mean": 0.017832999999999998,
+              "p50": 0.011708,
+              "p95": 0.0305,
+              "p99": 0.0305,
+              "max": 0.0305
+            }
+          ],
+          "all": {
+            "samples": 6,
+            "mean": 0.022145833333333333,
+            "stdev": 0.009938038545854452,
+            "cv": 0.44875432756445316,
+            "min": 0.011291,
+            "p50": 0.016584,
+            "p95": 0.03825,
+            "p99": 0.03825,
+            "max": 0.03825
+          }
+        },
+        {
+          "name": "allocs",
+          "kind": "allocation",
+          "unit": "allocs/op",
+          "collection": "runtime.MemStats.Mallocs before and after each repetition, divided by its operations; includes the After hook",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 3,
+              "seconds": 0.000079834,
+              "value": 11,
+              "mean": 0.02645866666666667,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 3,
+              "seconds": 0.000053667,
+              "value": 13,
+              "mean": 0.017832999999999998,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 12,
+            "stdev": 1,
+            "cv": 0.08333333333333333,
+            "min": 11,
+            "p50": 11,
+            "p95": 13,
+            "p99": 13,
+            "max": 13
+          }
+        },
+        {
+          "name": "bytes_allocated",
+          "kind": "allocation",
+          "unit": "bytes/op",
+          "collection": "runtime.MemStats.TotalAlloc before and after each repetition, divided by its operations; includes the After hook",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 3,
+              "seconds": 0.000079834,
+              "value": 448,
+              "mean": 0.02645866666666667,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 3,
+              "seconds": 0.000053667,
+              "value": 1040,
+              "mean": 0.017832999999999998,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 744,
+            "stdev": 296,
+            "cv": 0.3978494623655914,
+            "min": 448,
+            "p50": 448,
+            "p95": 1040,
+            "p99": 1040,
+            "max": 1040
+          }
+        },
+        {
+          "name": "throughput",
+          "kind": "throughput",
+          "unit": "ops/s",
+          "collection": "operations divided by the wall-clock seconds of each repetition",
+          "advisory": true,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 3,
+              "seconds": 0.000079834,
+              "value": 37577.97429666558,
+              "mean": 0.02645866666666667,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 3,
+              "seconds": 0.000053667,
+              "value": 55900.27391134216,
+              "mean": 0.017832999999999998,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 46739.12410400387,
+            "stdev": 9161.14980733829,
+            "cv": 0.19600602242679827,
+            "min": 37577.97429666558,
+            "p50": 37577.97429666558,
+            "p95": 55900.27391134216,
+            "p99": 55900.27391134216,
+            "max": 55900.27391134216
+          }
+        },
+        {
+          "name": "rows_returned",
+          "kind": "counter",
+          "unit": "count/op",
+          "collection": "workflows the query returned, counted from the returned list",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 3,
+              "seconds": 0.000079834,
+              "value": 100,
+              "mean": 0.02645866666666667,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 3,
+              "seconds": 0.000053667,
+              "value": 100,
+              "mean": 0.017832999999999998,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 100,
+            "stdev": 0,
+            "cv": 0,
+            "min": 100,
+            "p50": 100,
+            "p95": 100,
+            "p99": 100,
+            "max": 100
+          }
+        }
+      ]
+    },
+    {
+      "name": "store_by_uid",
+      "description": "reads one workflow by UID, as the watch hub does before every write it has subscribers for",
+      "traffic": "in-process",
+      "dimensions": {
+        "workflows": "100"
+      },
+      "concurrency": 1,
+      "repetitions": 2,
+      "operations": 3,
+      "warmup": 1,
+      "setup": {
+        "seconds": 0.012614666,
+        "digest": "ca535ccdd4503687",
+        "facts": [
+          {
+            "name": "workflows",
+            "value": "100",
+            "unit": "count"
+          },
+          {
+            "name": "active_workflows",
+            "value": "20",
+            "unit": "count"
+          },
+          {
+            "name": "offloaded_workflows",
+            "value": "20",
+            "unit": "count"
+          },
+          {
+            "name": "namespaces",
+            "value": "5",
+            "unit": "count"
+          },
+          {
+            "name": "workflow_json_bytes",
+            "value": "388826",
+            "unit": "bytes"
+          },
+          {
+            "name": "workflow_json_bytes_mean",
+            "value": "3888",
+            "unit": "bytes"
+          },
+          {
+            "name": "offload_json_bytes",
+            "value": "85664",
+            "unit": "bytes"
+          },
+          {
+            "name": "sqlite_stored_json_bytes_all",
+            "value": "388826",
+            "unit": "bytes"
+          },
+          {
+            "name": "sqlite_stored_json_bytes_first_namespace",
+            "value": "77645",
+            "unit": "bytes"
+          }
+        ]
+      },
+      "checks": [
+        {
+          "name": "the_workflow_of_the_uid_is_read",
+          "passed": true,
+          "detail": "\u003cnil\u003e"
+        }
+      ],
+      "metrics": [
+        {
+          "name": "latency",
+          "kind": "latency",
+          "unit": "ms",
+          "collection": "time.Since around the operation, per operation, wall clock",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 3,
+              "seconds": 0.000210917,
+              "value": 0.07020833333333333,
+              "mean": 0.07020833333333333,
+              "p50": 0.0575,
+              "p95": 0.103,
+              "p99": 0.103,
+              "max": 0.103
+            },
+            {
+              "index": 1,
+              "operations": 3,
+              "seconds": 0.000473916,
+              "value": 0.15775033333333333,
+              "mean": 0.15775033333333333,
+              "p50": 0.13975,
+              "p95": 0.204917,
+              "p99": 0.204917,
+              "max": 0.204917
+            }
+          ],
+          "all": {
+            "samples": 6,
+            "mean": 0.11397933333333334,
+            "stdev": 0.052495903820097126,
+            "cv": 0.4605738802364504,
+            "min": 0.050125,
+            "p50": 0.103,
+            "p95": 0.204917,
+            "p99": 0.204917,
+            "max": 0.204917
+          }
+        },
+        {
+          "name": "allocs",
+          "kind": "allocation",
+          "unit": "allocs/op",
+          "collection": "runtime.MemStats.Mallocs before and after each repetition, divided by its operations; includes the After hook",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 3,
+              "seconds": 0.000210917,
+              "value": 235.66666666666666,
+              "mean": 0.07020833333333333,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 3,
+              "seconds": 0.000473916,
+              "value": 260.3333333333333,
+              "mean": 0.15775033333333333,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 248,
+            "stdev": 12.333333333333329,
+            "cv": 0.04973118279569891,
+            "min": 235.66666666666666,
+            "p50": 235.66666666666666,
+            "p95": 260.3333333333333,
+            "p99": 260.3333333333333,
+            "max": 260.3333333333333
+          }
+        },
+        {
+          "name": "bytes_allocated",
+          "kind": "allocation",
+          "unit": "bytes/op",
+          "collection": "runtime.MemStats.TotalAlloc before and after each repetition, divided by its operations; includes the After hook",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 3,
+              "seconds": 0.000210917,
+              "value": 28293.333333333332,
+              "mean": 0.07020833333333333,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 3,
+              "seconds": 0.000473916,
+              "value": 34157.333333333336,
+              "mean": 0.15775033333333333,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 31225.333333333336,
+            "stdev": 2932.000000000002,
+            "cv": 0.0938981169136172,
+            "min": 28293.333333333332,
+            "p50": 28293.333333333332,
+            "p95": 34157.333333333336,
+            "p99": 34157.333333333336,
+            "max": 34157.333333333336
+          }
+        },
+        {
+          "name": "throughput",
+          "kind": "throughput",
+          "unit": "ops/s",
+          "collection": "operations divided by the wall-clock seconds of each repetition",
+          "advisory": true,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 3,
+              "seconds": 0.000210917,
+              "value": 14223.604545864013,
+              "mean": 0.07020833333333333,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 3,
+              "seconds": 0.000473916,
+              "value": 6330.235737978882,
+              "mean": 0.15775033333333333,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 10276.920141921448,
+            "stdev": 3946.6844039425655,
+            "cv": 0.3840337717370512,
+            "min": 6330.235737978882,
+            "p50": 6330.235737978882,
+            "p95": 14223.604545864013,
+            "p99": 14223.604545864013,
+            "max": 14223.604545864013
+          }
+        },
+        {
+          "name": "rows_returned",
+          "kind": "counter",
+          "unit": "count/op",
+          "collection": "workflows the query returned, counted from the returned list",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 3,
+              "seconds": 0.000210917,
+              "value": 1,
+              "mean": 0.07020833333333333,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 3,
+              "seconds": 0.000473916,
+              "value": 1,
+              "mean": 0.15775033333333333,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 1,
+            "stdev": 0,
+            "cv": 0,
+            "min": 1,
+            "p50": 1,
+            "p95": 1,
+            "p99": 1,
+            "max": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "store_replace",
+      "description": "installs every workflow again, as the reflector does when it relists or resyncs",
+      "traffic": "in-process",
+      "dimensions": {
+        "workflows": "100"
+      },
+      "concurrency": 1,
+      "repetitions": 2,
+      "operations": 2,
+      "warmup": 0,
+      "setup": {
+        "seconds": 0.012614666,
+        "digest": "ca535ccdd4503687",
+        "facts": [
+          {
+            "name": "workflows",
+            "value": "100",
+            "unit": "count"
+          },
+          {
+            "name": "active_workflows",
+            "value": "20",
+            "unit": "count"
+          },
+          {
+            "name": "offloaded_workflows",
+            "value": "20",
+            "unit": "count"
+          },
+          {
+            "name": "namespaces",
+            "value": "5",
+            "unit": "count"
+          },
+          {
+            "name": "workflow_json_bytes",
+            "value": "388826",
+            "unit": "bytes"
+          },
+          {
+            "name": "workflow_json_bytes_mean",
+            "value": "3888",
+            "unit": "bytes"
+          },
+          {
+            "name": "offload_json_bytes",
+            "value": "85664",
+            "unit": "bytes"
+          },
+          {
+            "name": "sqlite_stored_json_bytes_all",
+            "value": "388826",
+            "unit": "bytes"
+          },
+          {
+            "name": "sqlite_stored_json_bytes_first_namespace",
+            "value": "77645",
+            "unit": "bytes"
+          }
+        ]
+      },
+      "checks": [
+        {
+          "name": "replace_keeps_every_workflow",
+          "passed": true,
+          "detail": "100 workflows stored, want 100 (\u003cnil\u003e)"
+        }
+      ],
+      "metrics": [
+        {
+          "name": "latency",
+          "kind": "latency",
+          "unit": "ms",
+          "collection": "time.Since around the operation, per operation, wall clock",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 2,
+              "seconds": 0.0175695,
+              "value": 8.784250499999999,
+              "mean": 8.784250499999999,
+              "p50": 8.047542,
+              "p95": 9.520959,
+              "p99": 9.520959,
+              "max": 9.520959
+            },
+            {
+              "index": 1,
+              "operations": 2,
+              "seconds": 0.032563458,
+              "value": 16.2813545,
+              "mean": 16.2813545,
+              "p50": 10.612542,
+              "p95": 21.950167,
+              "p99": 21.950167,
+              "max": 21.950167
+            }
+          ],
+          "all": {
+            "samples": 4,
+            "mean": 12.532802499999999,
+            "stdev": 5.512778735244891,
+            "cv": 0.4398679972212832,
+            "min": 8.047542,
+            "p50": 9.520959,
+            "p95": 21.950167,
+            "p99": 21.950167,
+            "max": 21.950167
+          }
+        },
+        {
+          "name": "allocs",
+          "kind": "allocation",
+          "unit": "allocs/op",
+          "collection": "runtime.MemStats.Mallocs before and after each repetition, divided by its operations; includes the After hook",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 2,
+              "seconds": 0.0175695,
+              "value": 6768,
+              "mean": 8.784250499999999,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 2,
+              "seconds": 0.032563458,
+              "value": 6753,
+              "mean": 16.2813545,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 6760.5,
+            "stdev": 7.5,
+            "cv": 0.0011093854004881295,
+            "min": 6753,
+            "p50": 6753,
+            "p95": 6768,
+            "p99": 6768,
+            "max": 6768
+          }
+        },
+        {
+          "name": "bytes_allocated",
+          "kind": "allocation",
+          "unit": "bytes/op",
+          "collection": "runtime.MemStats.TotalAlloc before and after each repetition, divided by its operations; includes the After hook",
+          "advisory": false,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 2,
+              "seconds": 0.0175695,
+              "value": 2757724,
+              "mean": 8.784250499999999,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 2,
+              "seconds": 0.032563458,
+              "value": 2747004,
+              "mean": 16.2813545,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 2752364,
+            "stdev": 5360,
+            "cv": 0.0019474168387611523,
+            "min": 2747004,
+            "p50": 2747004,
+            "p95": 2757724,
+            "p99": 2757724,
+            "max": 2757724
+          }
+        },
+        {
+          "name": "throughput",
+          "kind": "throughput",
+          "unit": "ops/s",
+          "collection": "operations divided by the wall-clock seconds of each repetition",
+          "advisory": true,
+          "repetitions": [
+            {
+              "index": 0,
+              "operations": 2,
+              "seconds": 0.0175695,
+              "value": 113.83363214661773,
+              "mean": 8.784250499999999,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            },
+            {
+              "index": 1,
+              "operations": 2,
+              "seconds": 0.032563458,
+              "value": 61.41853853482022,
+              "mean": 16.2813545,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0,
+              "max": 0
+            }
+          ],
+          "all": {
+            "samples": 2,
+            "mean": 87.62608534071897,
+            "stdev": 26.207546805898755,
+            "cv": 0.2990838481942359,
+            "min": 61.41853853482022,
+            "p50": 61.41853853482022,
+            "p95": 113.83363214661773,
+            "p99": 113.83363214661773,
+            "max": 113.83363214661773
+          }
+        }
+      ]
+    }
+  ]
+}

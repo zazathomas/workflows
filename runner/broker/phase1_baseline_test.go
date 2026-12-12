@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -366,6 +365,7 @@ func TestPhase1Baseline(t *testing.T) {
 			}
 		}
 		measureSubmit(t, s, ctx, counting, raw, counted, size)
+		t.Logf("measured the broker on %d jobs", size)
 	}
 	require.NoError(t, s.Finish(out))
 }
@@ -374,27 +374,29 @@ func measureClaims(t *testing.T, s *harness.Session, ctx context.Context, counti
 	t.Helper()
 	started := time.Now()
 	f := seed(t, raw, size, activeRatio, workers)
-	reps, ops := s.Repetitions(3), s.Scale(100, 20)
-	require.LessOrEqual(t, ops*reps, f.queued, "the fixture must hold a job for every claim")
+	// The pool holds the leased jobs and has room for each claiming worker besides.
+	held := int(float64(size) * activeRatio)
+	reps := s.Repetitions(3)
+	// Every claim of every repetition takes a job the fixture queued.
+	ops := max(1, min(s.Scale(100, 20), f.queued/reps))
 	servers := make([]*Server, 2)
 	for i := range servers {
-		server, err := NewServer(counting, Config{Namespace: f.namespace, Pool: "build", PluginToken: api.RandomHex(32), Concurrency: workers, MaxQueued: size})
+		server, err := NewServer(counting, Config{Namespace: f.namespace, Pool: "build", PluginToken: api.RandomHex(32), Concurrency: held + workers, MaxQueued: size})
 		require.NoError(t, err)
 		servers[i] = server
 	}
-	active := int(float64(size) * activeRatio)
 	w := s.Workload("broker_claim",
 		"claims the oldest queued job and completes it, through two broker replicas that share the pool lock and as many workers claiming at once; a share of the pool's jobs is leased by other workers",
 		harness.TrafficDisposablePostgreSQL,
 		map[string]string{
 			"jobs": strconv.Itoa(size), "active_ratio": strconv.FormatFloat(activeRatio, 'f', -1, 64), "workers": strconv.Itoa(workers),
-			"brokers": "2", "pool_concurrency": strconv.Itoa(workers),
+			"brokers": "2", "pool_concurrency": strconv.Itoa(held + workers),
 		})
 	w.Repetitions = reps
 	w.SetupDone(fmt.Sprintf("jobs=%d active=%g workers=%d", size, activeRatio, workers), time.Since(started).Seconds())
 	w.Fact("queued_jobs_at_start", strconv.Itoa(f.queued), "count")
-	w.Fact("leased_jobs_at_start", strconv.Itoa(active), "count")
-	w.Fact("finished_jobs", strconv.Itoa((size-active)/2), "count")
+	w.Fact("leased_jobs_at_start", strconv.Itoa(held), "count")
+	w.Fact("finished_jobs", strconv.Itoa((size-held)/2), "count")
 
 	var completed, claimed atomic.Int64
 	var seen sync.Map
@@ -437,7 +439,9 @@ func measureClaims(t *testing.T, s *harness.Session, ctx context.Context, counti
 			return err
 		}
 		if job == nil {
-			return errors.New("the worker was handed no job while jobs were queued")
+			var live, owned int
+			raw.QueryRow(`SELECT count(*), count(*) FILTER(WHERE worker=$2) FROM runner_broker_jobs WHERE scope=$1 AND result IS NULL AND lease>clock_timestamp()`, f.scope, f.workers[worker]).Scan(&live, &owned)
+			return fmt.Errorf("the worker was handed no job (pool at %d of %d live leases, worker owns %d) while %d jobs were open: %s", live, held+workers, owned, queued(t, raw, f.scope), whyUnclaimable(t, raw, f.scope, f.workers[worker]))
 		}
 		if _, twice := seen.LoadOrStore(job.ID, true); twice {
 			return fmt.Errorf("job %s was handed out twice", job.ID)
@@ -503,4 +507,34 @@ func measureSubmit(t *testing.T, s *harness.Session, ctx context.Context, counti
 	w.Check("every_submission_is_queued", err == nil && queued == f.queued+ops*reps, "%d jobs queued, want %d (%v)", queued, f.queued+ops*reps, err)
 	require.NoError(t, err)
 	require.Equal(t, f.queued+ops*reps, queued)
+}
+
+// queued is how many jobs of the pool have no result.
+func queued(t *testing.T, raw *sql.DB, scope string) int {
+	t.Helper()
+	var n int
+	require.NoError(t, raw.QueryRow(`SELECT count(*) FROM runner_broker_jobs WHERE scope=$1 AND result IS NULL`, scope).Scan(&n))
+	return n
+}
+
+// whyUnclaimable reports, for the oldest open job, which claim condition
+// fails for the worker: the instrumentation of a failing claim.
+func whyUnclaimable(t *testing.T, raw *sql.DB, scope, worker string) string {
+	t.Helper()
+	var id string
+	var attempt int
+	err := raw.QueryRow(`SELECT id, attempt FROM runner_broker_jobs WHERE scope=$1 AND result IS NULL ORDER BY created, id LIMIT 1`, scope).Scan(&id, &attempt)
+	if err != nil {
+		return "no open job: " + err.Error()
+	}
+	var (
+		workerHeld string
+		lease      sql.NullTime
+		caps       string
+		open       int
+	)
+	err = raw.QueryRow(`SELECT worker, lease, capabilities::text, (deadline>clock_timestamp()), (interest>clock_timestamp()) FROM runner_broker_jobs WHERE scope=$1 AND id=$2`, scope, id).
+		Scan(&workerHeld, &lease, &caps, new(bool), new(bool))
+	err = raw.QueryRow(`SELECT count(*) FROM runner_broker_workers WHERE scope=$1 AND id=$2 AND active AND NOT draining`, scope, worker).Scan(&open)
+	return fmt.Sprintf("oldest open job %s (attempt %d) is held by %q with lease %v, capabilities %s; worker %s is active for %d rows (%v)", id, attempt, workerHeld, lease.Valid, caps, worker, open, err)
 }

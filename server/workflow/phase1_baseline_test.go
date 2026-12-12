@@ -289,7 +289,8 @@ func baselineCaller(t *testing.T, wfClient *wffake.Clientset) context.Context {
 	kubeClient.PrependReactor("create", "selfsubjectaccessreviews", func(ktesting.Action) (bool, runtime.Object, error) {
 		return true, &authorizationv1.SelfSubjectAccessReview{Status: authorizationv1.SubjectAccessReviewStatus{Allowed: true}}, nil
 	})
-	ctx := logging.TestContext(t.Context())
+	// Warn level: hydration logs every workflow at info and would drown the results.
+	ctx := logging.WithLogger(logging.TestContext(t.Context()), logging.NewSlogLogger(logging.Warn, logging.Text))
 	ctx = context.WithValue(ctx, auth.WfKey, wfClient)
 	ctx = context.WithValue(ctx, auth.KubeKey, kubeClient)
 	return context.WithValue(ctx, auth.ClaimsKey, &authtypes.Claims{Claims: jwt.Claims{Subject: "baseline"}})
@@ -398,6 +399,7 @@ func TestPhase1Baseline(t *testing.T) {
 		light.measureHub(t, s, dimension, load)
 		light.measureWatches(t, s, dimension, load)
 		measureJobConflict(t, s, size)
+		t.Logf("measured the workflow server on %d workflows", size)
 	}
 	require.NoError(t, s.Finish(out))
 }
@@ -845,7 +847,7 @@ func measureJobConflict(t *testing.T, s *harness.Session, size int) {
 				wantStopped = int64(active)
 			}
 			w.Check("every_run_of_the_job_is_listed", err == nil && listedRows.Load() == int64(len(runs))*int64(w.Operations*w.Repetitions+w.Warmup), "%d runs listed, want %d (%v)", listedRows.Load(), int64(len(runs))*int64(w.Operations*w.Repetitions+w.Warmup), err)
-			w.Check("the_previous_active_runs_are_stopped", err == nil && stopped.Load() == wantStopped*int64(w.Operations*w.Repetitions), "%d runs stopped, want %d", stopped.Load(), wantStopped*int64(w.Operations*w.Repetitions))
+			w.Check("the_previous_active_runs_are_stopped", err == nil && stopped.Load() == wantStopped*int64(w.Operations*w.Repetitions+w.Warmup), "%d runs stopped, want %d", stopped.Load(), wantStopped*int64(w.Operations*w.Repetitions+w.Warmup))
 			require.NoError(t, err)
 		}
 	}

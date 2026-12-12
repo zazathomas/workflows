@@ -3,7 +3,6 @@ import {Observable} from 'rxjs';
 import {apiUrl} from '../base';
 import {LogEntry, NodeStatus, Workflow} from '../models';
 import requests from './requests';
-import {queryParams} from './utils';
 
 export type WorkerState = 'online' | 'draining' | 'offline' | 'revoked';
 export type PoolHealthStatus = 'healthy' | 'degraded' | 'offline';
@@ -177,8 +176,11 @@ function poolPath(namespace: string, pool: string): string {
 }
 
 export const RunnerFleetService = {
+    // argo-server reads the namespace of a fleet request from this one query parameter and leaves
+    // out every pool of another namespace; with none, it answers with every pool the caller may
+    // see, or only those of its managed namespace when it has one.
     getFleet(namespace?: string): Promise<FleetResponse> {
-        const params = namespace ? `?${queryParams({namespace}).join('&')}` : '';
+        const params = namespace ? `?namespace=${encodeURIComponent(namespace)}` : '';
         return requests.get(`api/v1/extensions/runner-fleet${params}`).then(res => res.body as FleetResponse);
     },
 

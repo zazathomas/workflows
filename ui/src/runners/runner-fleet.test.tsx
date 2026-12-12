@@ -516,6 +516,31 @@ describe('namespace changes', () => {
         expect(show).not.toHaveBeenCalled();
     });
 
+    test('offer the grants of the new namespace alone when both namespaces grant some, each asked by name', async () => {
+        const buildsFleet: FleetResponse = {configured: true, pools: [{...samplePool, permissions: {...LIFECYCLE_OPERATOR, readCredentials: true}}]};
+        const auditWriter: FleetResponse = {...auditFleet, pools: [{...auditFleet.pools[0], permissions: CREDENTIAL_WRITER}]};
+        const getFleet = jest.spyOn(services.runnerFleet, 'getFleet').mockImplementation(namespace => Promise.resolve(namespace === 'audit' ? auditWriter : buildsFleet));
+        const {listCredentials, setNamespace} = renderFleet();
+
+        // In builds the caller manages workers and reads credential metadata.
+        await screen.findByRole('button', {name: 'Drain'});
+        const buildsPanel = await screen.findByRole('region', {name: 'Credentials for builds/build'});
+        expect(within(buildsPanel).queryByRole('button', {name: 'Add or update credential'})).not.toBeInTheDocument();
+
+        setNamespace('audit');
+
+        // In audit the caller changes credentials and does not manage workers; nothing of builds remains.
+        const auditPanel = await screen.findByRole('region', {name: 'Credentials for audit/release'});
+        await waitFor(() => expect(within(auditPanel).getByRole('button', {name: 'Add or update credential'})).toBeInTheDocument());
+        expect(screen.queryByRole('button', {name: 'Drain'})).not.toBeInTheDocument();
+        expect(screen.queryByRole('region', {name: 'Credentials for builds/build'})).not.toBeInTheDocument();
+        expect(getFleet).toHaveBeenCalledWith('audit');
+        expect(listCredentials.mock.calls).toEqual([
+            ['builds', 'build'],
+            ['audit', 'release']
+        ]);
+    });
+
     test('fall back to all pools when the pool chosen in the filter is no longer listed', async () => {
         const gpuPool: PoolSnapshot = {...samplePool, pool: 'gpu', workers: [], activeJobs: [], permissions: VIEWER};
         let reply: FleetResponse = {configured: true, pools: [{...samplePool, permissions: VIEWER}, gpuPool]};

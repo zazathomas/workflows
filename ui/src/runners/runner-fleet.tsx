@@ -143,7 +143,10 @@ function delayedJobCount(pool: PoolSnapshot): number {
 
 export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) {
     const {popup, notifications} = useContext(Context);
-    const namespace = match?.params?.namespace || nsUtils.getNamespaceWithDefault('');
+    // The namespace every request of this page names. argo-server answers a fleet request with
+    // the pools of that namespace alone, and refuses any other when it manages one namespace, so
+    // the managed namespace comes first here as on the other namespaced pages.
+    const namespace = nsUtils.getNamespace(match?.params?.namespace) || nsUtils.getNamespaceWithDefault('');
 
     const [fleet, setFleet] = useState<FleetResponse | null>(null);
     const [loading, setLoading] = useState(true);

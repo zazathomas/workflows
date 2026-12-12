@@ -1,5 +1,15 @@
 import requests from './requests';
-import {CredentialMetadata, DENIED_PERMISSIONS, fleetErrorMessage, permissionsOf, PoolPermissions, PoolSnapshot, RunnerFleetService, WorkerStatus} from './runner-fleet-service';
+import {
+    CredentialMetadata,
+    DENIED_PERMISSIONS,
+    fleetErrorMessage,
+    FleetResponse,
+    permissionsOf,
+    PoolPermissions,
+    PoolSnapshot,
+    RunnerFleetService,
+    WorkerStatus
+} from './runner-fleet-service';
 
 jest.mock('./requests');
 
@@ -14,6 +24,32 @@ const sampleMetadata: CredentialMetadata = {
     allowedServiceAccounts: ['build-bot', 'deploy-bot'],
     allowedTemplates: ['deploy', 'release']
 };
+
+describe('fleet of one namespace', () => {
+    test('names the namespace with the one query parameter argo-server reads, encoded', async () => {
+        const reply: FleetResponse = {configured: true, pools: []};
+        (requests.get as jest.Mock).mockClear();
+        (requests.get as jest.Mock).mockResolvedValue({body: reply});
+
+        const result = await RunnerFleetService.getFleet('team a');
+
+        expect(result).toStrictEqual(reply);
+        expect(requests.get).toHaveBeenCalledTimes(1);
+        expect(requests.get).toHaveBeenCalledWith('api/v1/extensions/runner-fleet?namespace=team%20a');
+    });
+
+    test('names no namespace, and so asks for every pool the caller may see, when none is given', async () => {
+        const unconfigured: FleetResponse = {configured: false, pools: []};
+        (requests.get as jest.Mock).mockClear();
+        (requests.get as jest.Mock).mockResolvedValue({body: unconfigured});
+
+        await RunnerFleetService.getFleet();
+        await RunnerFleetService.getFleet('');
+
+        expect(requests.get).toHaveBeenCalledTimes(2);
+        expect(requests.get).toHaveBeenLastCalledWith('api/v1/extensions/runner-fleet');
+    });
+});
 
 describe('pool permissions', () => {
     const pool: PoolSnapshot = {

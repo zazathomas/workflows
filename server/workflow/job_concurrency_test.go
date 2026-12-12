@@ -1,8 +1,11 @@
 package workflow
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,6 +17,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
@@ -86,13 +90,20 @@ func jobControlAnnotations(policy string) map[string]string {
 func newJobServer(t *testing.T, objects ...runtime.Object) (*workflowServer, context.Context, *wffake.Clientset) {
 	wfClient := wffake.NewSimpleClientset(objects...)
 	wfClient.PrependReactor("create", "workflows", generateNameReactor)
+	server, ctx := newJobServerWithClient(t, wfClient, "")
+	return server, ctx, wfClient
+}
+
+// newJobServerWithClient returns a workflow server of the given controller
+// instance whose caller reaches Kubernetes through wfClient.
+func newJobServerWithClient(t *testing.T, wfClient *wffake.Clientset, instanceID string) (*workflowServer, context.Context) {
 	kubeClient := fake.NewClientset()
 	ctx := logging.TestContext(t.Context())
 	ctx = context.WithValue(ctx, auth.WfKey, wfClient)
 	ctx = context.WithValue(ctx, auth.KubeKey, kubeClient)
 	ctx = context.WithValue(ctx, auth.ClaimsKey, &authtypes.Claims{Claims: jwt.Claims{Subject: "my-sub"}})
-	server := NewServer(ctx, instanceid.NewService(""), nil, nil, wfClient, nil, nil, workflowtemplate.NewClientStore(), clusterworkflowtemplate.NewClientStore(), nil, nil, nil)
-	return server.(*workflowServer), ctx, wfClient
+	server := NewServer(ctx, instanceid.NewService(instanceID), nil, nil, wfClient, nil, nil, workflowtemplate.NewClientStore(), clusterworkflowtemplate.NewClientStore(), nil, nil, nil)
+	return server.(*workflowServer), ctx
 }
 
 func getRun(t *testing.T, ctx context.Context, wfClient *wffake.Clientset, name string) *wfv1.Workflow {
@@ -401,30 +412,61 @@ func TestOnConflictRejectReportsInvalidPolicy(t *testing.T) {
 
 func TestListRunningWorkflowsOfJob(t *testing.T) {
 	now := metav1.Now()
-	older := jobRun("run-old", wfv1.WorkflowRunning, nil)
-	older.CreationTimestamp = now
-	pending := jobRun("run-pending", wfv1.WorkflowPending, nil)
-	pending.CreationTimestamp = now
-	newer := jobRun("run-new", wfv1.WorkflowRunning, nil)
+	// UIDs as the API server assigns them. They order two runs created in the
+	// same second.
+	const (
+		lowUID  types.UID = "1c62f6c9-07c4-46b0-8fd1-2eefb5f8f5a1"
+		runUID  types.UID = "5b0d1e7a-3f4c-4e2a-9b1d-000000000003"
+		highUID types.UID = "9a4be3d2-5b4a-4a3b-9d0e-7c6f1a2b3d4c"
+	)
+	older := jobRun("run-older", wfv1.WorkflowRunning, nil)
+	older.CreationTimestamp = metav1.NewTime(now.Add(-time.Second))
+	older.UID = highUID
+	// Created in the same second as the run, with a UID that comes before
+	// the run's own.
+	previous := jobRun("run-previous", wfv1.WorkflowPending, nil)
+	previous.CreationTimestamp = now
+	previous.UID = lowUID
+	// Created in the same second with a UID that comes after the run's own:
+	// it won the tie, so the run does not supersede it.
+	tied := jobRun("run-tied", wfv1.WorkflowRunning, nil)
+	tied.CreationTimestamp = now
+	tied.UID = highUID
+	// Created in the same second with no UID to order it by.
+	unordered := jobRun("run-unordered", wfv1.WorkflowRunning, nil)
+	unordered.UID = ""
+	unordered.CreationTimestamp = now
+	newer := jobRun("run-newer", wfv1.WorkflowRunning, nil)
 	newer.CreationTimestamp = metav1.NewTime(now.Add(time.Minute))
-	_, ctx, _ := newJobServer(t, older, newer, pending)
+	newer.UID = lowUID
+	_, ctx, _ := newJobServer(t, older, previous, tied, unordered, newer)
 	wfClient := auth.GetWfClient(ctx)
 
 	run := jobRun("run-1", "", nil)
 	run.CreationTimestamp = now
+	run.UID = runUID
 
-	// A new run supersedes only the runs created before it.
+	// A new run supersedes the runs that come before it: the ones created
+	// earlier, and the ones created in the same second whose UID comes before
+	// its own, or that have no UID. The runs created after it, later or in the
+	// same second with a greater UID, won a race against it and are left alone.
 	running, err := listRunningWorkflowsOfJob(ctx, wfClient, run, newRun)
 	require.NoError(t, err)
-	require.Len(t, running, 2)
-	assert.ElementsMatch(t, []string{"run-old", "run-pending"}, runNamesOf(running))
+	assert.ElementsMatch(t, []string{"run-older", "run-previous", "run-unordered"}, runNamesOf(running))
 
-	// A retried run keeps its name and creation time, and supersedes every
-	// other active run.
+	// A retried run keeps the name, creation time and UID of the run it
+	// retried, and supersedes every other active run, whatever their creation
+	// times and UIDs.
 	running, err = listRunningWorkflowsOfJob(ctx, wfClient, run, reactivatedRun)
 	require.NoError(t, err)
-	require.Len(t, running, 3)
-	assert.ElementsMatch(t, []string{"run-new", "run-old", "run-pending"}, runNamesOf(running))
+	assert.ElementsMatch(t, []string{"run-older", "run-previous", "run-tied", "run-unordered", "run-newer"}, runNamesOf(running))
+
+	// A run that is not created yet has no creation time or UID to be placed
+	// in the order, as in the on-conflict check before create: every other
+	// active run conflicts with it.
+	running, err = listRunningWorkflowsOfJob(ctx, wfClient, jobRun("run-1", "", nil), newRun)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"run-older", "run-previous", "run-tied", "run-unordered", "run-newer"}, runNamesOf(running))
 
 	// A run with no Job label has no conflicts.
 	running, err = listRunningWorkflowsOfJob(ctx, wfClient, jobWorkflow(nil, nil), newRun)
@@ -438,4 +480,347 @@ func runNamesOf(running []wfv1.Workflow) []string {
 		names[i] = running[i].Name
 	}
 	return names
+}
+
+// listTheseRuns serves every list of workflows from the given runs, in that
+// order, and honors the label selector of the request, which the fake client
+// ignores.
+func listTheseRuns(wfClient *wffake.Clientset, names ...string) {
+	wfClient.PrependReactor("list", "workflows", func(action ktesting.Action) (bool, runtime.Object, error) {
+		selector := action.(ktesting.ListAction).GetListRestrictions().Labels
+		list := &wfv1.WorkflowList{}
+		for _, name := range names {
+			current, err := wfClient.ArgoprojV1alpha1().Workflows(action.GetNamespace()).Get(context.Background(), name, metav1.GetOptions{})
+			if apierrors.IsNotFound(err) {
+				continue
+			}
+			if err != nil {
+				return true, nil, err
+			}
+			if selector == nil || selector.Matches(labels.Set(current.Labels)) {
+				list.Items = append(list.Items, *current)
+			}
+		}
+		return true, list, nil
+	})
+}
+
+func TestOnConflictIsolatesControllerInstances(t *testing.T) {
+	// A server manages only the runs of its controller instance. A run of
+	// the same Job under another instance, or under any instance for a server
+	// without one, is not a conflict: it neither stops a new run nor makes
+	// the server refuse one.
+	foreign := jobRun("run-foreign", wfv1.WorkflowRunning, nil)
+	foreign.Labels[common.LabelKeyControllerInstanceID] = "other-instance"
+	for _, policy := range []string{OnConflictReject, OnConflictReplace} {
+		for _, serverKind := range []struct {
+			name       string
+			instanceID string
+		}{
+			{name: "a server without an instance ID", instanceID: ""},
+			{name: "a server with an instance ID", instanceID: "my-instance"},
+		} {
+			t.Run(policy+" by "+serverKind.name, func(t *testing.T) {
+				wfClient := wffake.NewSimpleClientset(jobFixture(policy, foreign)...)
+				server, ctx := newJobServerWithClient(t, wfClient, serverKind.instanceID)
+				listTheseRuns(wfClient, "run-foreign", "run-1")
+				_, err := server.CreateWorkflow(ctx, &workflowpkg.WorkflowCreateRequest{
+					Namespace: jobNamespace,
+					Workflow:  jobRun("run-2", "", jobControlAnnotations(policy)),
+				})
+				require.NoError(t, err, "a run under another controller instance is no conflict")
+				assertNotStopped(t, getRun(t, ctx, wfClient, foreign.Name))
+			})
+		}
+	}
+}
+
+// runStamp is the identity a jobStore gives the run a server creates.
+type runStamp struct {
+	created metav1.Time
+	uid     types.UID
+}
+
+// jobStore is the backing state that independent servers share in the
+// simultaneous-submission tests: one store the servers reach through their
+// own clients, as server replicas reach one API server. It gives each
+// created run its name, UID and creation time, lists the runs in a chosen
+// order and holds the requests of one verb until every server has made its
+// request.
+type jobStore struct {
+	client *wffake.Clientset
+	// stamps maps each server to the identity of the run it creates.
+	stamps map[string]runStamp
+	// holds is the verb whose requests wait for every server: "create", so
+	// that both runs exist before either server lists them, or "list", so
+	// that both servers list before either creates its run.
+	holds       string
+	reverseList bool
+
+	mu      sync.Mutex
+	arrived map[string]int
+	gates   map[string]chan struct{}
+}
+
+func newJobStore(policy string, stamps map[string]runStamp, holds string, reverseList bool) *jobStore {
+	return &jobStore{
+		client:      wffake.NewSimpleClientset(jobFixture(policy)...),
+		stamps:      stamps,
+		holds:       holds,
+		reverseList: reverseList,
+		arrived:     map[string]int{},
+		gates:       map[string]chan struct{}{},
+	}
+}
+
+// invoke serves one request of the server named replica.
+func (s *jobStore) invoke(replica string, action ktesting.Action) (bool, runtime.Object, error) {
+	ctx := context.Background()
+	workflows := s.client.ArgoprojV1alpha1().Workflows(action.GetNamespace())
+	switch action.GetResource().Resource {
+	case "workflowtemplates":
+		if action.GetVerb() != "get" {
+			return false, nil, nil
+		}
+		template, err := s.client.ArgoprojV1alpha1().WorkflowTemplates(action.GetNamespace()).Get(ctx, action.(ktesting.GetAction).GetName(), metav1.GetOptions{})
+		return true, template, err
+	case "workflows":
+	default:
+		return false, nil, nil
+	}
+	switch action.GetVerb() {
+	case "create":
+		wf := action.(ktesting.CreateAction).GetObject().(*wfv1.Workflow).DeepCopy()
+		stamp := s.stamps[replica]
+		wf.Name = "run-" + replica
+		wf.UID = stamp.uid
+		wf.CreationTimestamp = stamp.created
+		created, err := workflows.Create(ctx, wf, metav1.CreateOptions{})
+		if err != nil {
+			return true, nil, err
+		}
+		return true, created, s.hold("create")
+	case "list":
+		list, err := workflows.List(ctx, metav1.ListOptions{})
+		if err != nil {
+			return true, nil, err
+		}
+		selector := action.(ktesting.ListAction).GetListRestrictions().Labels
+		matching := &wfv1.WorkflowList{}
+		for i := range list.Items {
+			if selector == nil || selector.Matches(labels.Set(list.Items[i].Labels)) {
+				matching.Items = append(matching.Items, list.Items[i])
+			}
+		}
+		slices.SortFunc(matching.Items, func(a, b wfv1.Workflow) int { return cmp.Compare(a.Name, b.Name) })
+		if s.reverseList {
+			slices.Reverse(matching.Items)
+		}
+		return true, matching, s.hold("list")
+	case "get":
+		current, err := workflows.Get(ctx, action.(ktesting.GetAction).GetName(), metav1.GetOptions{})
+		return true, current, err
+	case "patch":
+		patch := action.(ktesting.PatchAction)
+		patched, err := workflows.Patch(ctx, patch.GetName(), patch.GetPatchType(), patch.GetPatch(), metav1.PatchOptions{})
+		return true, patched, err
+	case "update":
+		updated, err := workflows.Update(ctx, action.(ktesting.UpdateAction).GetObject().(*wfv1.Workflow), metav1.UpdateOptions{})
+		return true, updated, err
+	case "delete":
+		return true, nil, workflows.Delete(ctx, action.(ktesting.DeleteAction).GetName(), metav1.DeleteOptions{})
+	}
+	return false, nil, nil
+}
+
+// hold returns once every server has made its request of verb, unless the
+// store holds another verb.
+func (s *jobStore) hold(verb string) error {
+	if verb != s.holds {
+		return nil
+	}
+	s.mu.Lock()
+	gate, ok := s.gates[verb]
+	if !ok {
+		gate = make(chan struct{})
+		s.gates[verb] = gate
+	}
+	s.arrived[verb]++
+	if s.arrived[verb] == len(s.stamps) {
+		close(gate)
+	}
+	s.mu.Unlock()
+	select {
+	case <-gate:
+		return nil
+	case <-time.After(15 * time.Second):
+		return errors.New("the other server never made its request")
+	}
+}
+
+func (s *jobStore) run(t *testing.T, name string) *wfv1.Workflow {
+	t.Helper()
+	current, err := s.client.ArgoprojV1alpha1().Workflows(jobNamespace).Get(context.Background(), name, metav1.GetOptions{})
+	require.NoError(t, err)
+	return current
+}
+
+// jobReplica is one of the independent servers that share a jobStore: it has
+// its own server instance, caller and client, and shares nothing else.
+type jobReplica struct {
+	name   string
+	server *workflowServer
+	ctx    context.Context
+}
+
+func newJobReplica(t *testing.T, name string, store *jobStore) *jobReplica {
+	wfClient := wffake.NewSimpleClientset()
+	wfClient.PrependReactor("*", "*", func(action ktesting.Action) (bool, runtime.Object, error) {
+		return store.invoke(name, action)
+	})
+	server, ctx := newJobServerWithClient(t, wfClient, "")
+	return &jobReplica{name: name, server: server, ctx: ctx}
+}
+
+// submission is a way for a server to start one run of the Job.
+type submission struct {
+	name   string
+	submit func(r *jobReplica) (*wfv1.Workflow, error)
+}
+
+// simultaneousSubmissions returns the ways two servers can each start one
+// run of the Job with the given policy. The store names the run.
+func simultaneousSubmissions(policy string) []submission {
+	return []submission{
+		{
+			name: "create",
+			submit: func(r *jobReplica) (*wfv1.Workflow, error) {
+				wf := jobRun("", "", jobControlAnnotations(policy))
+				wf.GenerateName = "run-"
+				return r.server.CreateWorkflow(r.ctx, &workflowpkg.WorkflowCreateRequest{Namespace: jobNamespace, Workflow: wf})
+			},
+		},
+		{
+			name: "submit",
+			submit: func(r *jobReplica) (*wfv1.Workflow, error) {
+				return r.server.SubmitWorkflow(r.ctx, &workflowpkg.WorkflowSubmitRequest{Namespace: jobNamespace, ResourceKind: "WorkflowTemplate", ResourceName: jobName})
+			},
+		},
+		{
+			name: "resubmit",
+			submit: func(r *jobReplica) (*wfv1.Workflow, error) {
+				return r.server.ResubmitWorkflow(r.ctx, &workflowpkg.WorkflowResubmitRequest{Namespace: jobNamespace, Name: "run-1"})
+			},
+		},
+	}
+}
+
+// submitSimultaneously runs a submission on every replica at once and
+// returns what each returned.
+func submitSimultaneously(replicas []*jobReplica, entry submission) ([]*wfv1.Workflow, []error) {
+	submitted := make([]*wfv1.Workflow, len(replicas))
+	errs := make([]error, len(replicas))
+	var wg sync.WaitGroup
+	for i, replica := range replicas {
+		wg.Go(func() {
+			submitted[i], errs[i] = entry.submit(replica)
+		})
+	}
+	wg.Wait()
+	return submitted, errs
+}
+
+func simultaneousReplicas(t *testing.T, store *jobStore) []*jobReplica {
+	return []*jobReplica{newJobReplica(t, "x", store), newJobReplica(t, "y", store)}
+}
+
+func TestOnConflictReplaceSimultaneousRuns(t *testing.T) {
+	now := metav1.Now()
+	const lowUID, highUID types.UID = "1c62f6c9-07c4-46b0-8fd1-2eefb5f8f5a1", "9a4be3d2-5b4a-4a3b-9d0e-7c6f1a2b3d4c"
+	// Two servers each create a run before either lists the runs of the
+	// Job. Each lists both runs, so without an order between runs created
+	// in the same second each would stop the other. Exactly one survives:
+	// the run that comes after the other by creation time, then by UID.
+	scenarios := []struct {
+		name     string
+		stamps   map[string]runStamp
+		survives string
+	}{
+		{
+			name:     "created in the same second",
+			stamps:   map[string]runStamp{"x": {created: now, uid: highUID}, "y": {created: now, uid: lowUID}},
+			survives: "x",
+		},
+		{
+			name:     "created in the same second with the UIDs the other way round",
+			stamps:   map[string]runStamp{"x": {created: now, uid: lowUID}, "y": {created: now, uid: highUID}},
+			survives: "y",
+		},
+		{
+			name: "created a second apart",
+			stamps: map[string]runStamp{
+				"x": {created: now, uid: highUID},
+				"y": {created: metav1.NewTime(now.Add(time.Second)), uid: lowUID},
+			},
+			survives: "y",
+		},
+	}
+	listOrders := []struct {
+		name   string
+		reverse bool
+	}{
+		{name: "listed in name order", reverse: false},
+		{name: "listed in reverse name order", reverse: true},
+	}
+	for _, scenario := range scenarios {
+		for _, entry := range simultaneousSubmissions(OnConflictReplace) {
+			for _, listOrder := range listOrders {
+				t.Run(scenario.name+", "+entry.name+", "+listOrder.name, func(t *testing.T) {
+					// Both creations are visible before either server lists.
+					store := newJobStore(OnConflictReplace, scenario.stamps, "create", listOrder.reverse)
+					submitted, errs := submitSimultaneously(simultaneousReplicas(t, store), entry)
+					for i, err := range errs {
+						require.NoError(t, err, "submission %d must succeed: replacement is best-effort", i)
+						assert.NotContains(t, submitted[i].Annotations, ReplaceWarningAnnotation)
+					}
+					// The same run survives whichever server created it,
+					// whichever entry point started the runs and whichever order
+					// the API server listed them in.
+					for _, name := range []string{"x", "y"} {
+						current := store.run(t, "run-"+name)
+						if name == scenario.survives {
+							assertNotStopped(t, current)
+							continue
+						}
+						assert.Equal(t, wfv1.ShutdownStrategyStop, current.Spec.Shutdown, "%s is stopped by the surviving run", current.Name)
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestOnConflictRejectSimultaneousRuns(t *testing.T) {
+	// reject is not an atomic admission. Two servers that both find no other
+	// active run each create their run, and the UID order of runs created in
+	// the same second does not turn one of them away.
+	now := metav1.Now()
+	stamps := map[string]runStamp{
+		"x": {created: now, uid: "9a4be3d2-5b4a-4a3b-9d0e-7c6f1a2b3d4c"},
+		"y": {created: now, uid: "1c62f6c9-07c4-46b0-8fd1-2eefb5f8f5a1"},
+	}
+	for _, entry := range simultaneousSubmissions(OnConflictReject) {
+		t.Run(entry.name, func(t *testing.T) {
+			// Both servers list before either creates its run.
+			store := newJobStore(OnConflictReject, stamps, "list", false)
+			submitted, errs := submitSimultaneously(simultaneousReplicas(t, store), entry)
+			for i, err := range errs {
+				require.NoError(t, err, "submission %d finds no other active run", i)
+				require.NotNil(t, submitted[i])
+			}
+			for _, name := range []string{"x", "y"} {
+				assertNotStopped(t, store.run(t, "run-"+name))
+			}
+		})
+	}
 }

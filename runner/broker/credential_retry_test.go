@@ -862,7 +862,10 @@ func TestPostgresCredentialRetryConcurrentWorkers(t *testing.T) {
 	for _, id := range []string{only, second, third, fourth} {
 		assert.Equal(t, 1, p.job(id).attempt, id)
 	}
-	assert.Equal(t, unwrapped, p.kms.calls(kmsKeyB), "a warm cache serves the later claims without another call")
+	// Each replica unwraps an unchanged data key once and serves every later
+	// claim of the pool from its cache.
+	assert.LessOrEqual(t, p.kms.calls(kmsKeyB), 2, "one unwrap per replica for an unchanged credential")
+	assert.GreaterOrEqual(t, p.kms.calls(kmsKeyB), unwrapped)
 }
 
 // activeLeases is how many jobs in the pool hold a live lease.

@@ -895,18 +895,19 @@ func (s *Server) prewarmCredentials(ctx context.Context, names []string) error {
 	if c == nil || c.wrapper == nil {
 		return nil
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT name, key_id, wrapped_dek FROM runner_broker_credentials WHERE scope=$1 AND name=ANY($2) AND wrapped_dek IS NOT NULL`, s.scope, textArray(names))
+	rows, err := s.db.QueryContext(ctx, `SELECT name, version, key_id, wrapped_dek FROM runner_broker_credentials WHERE scope=$1 AND name=ANY($2) AND wrapped_dek IS NOT NULL`, s.scope, textArray(names))
 	if err != nil {
 		return err
 	}
 	type wrappedRow struct {
 		name, keyID string
+		version     int
 		wrappedDEK  []byte
 	}
 	var pending []wrappedRow
 	for rows.Next() {
 		var r wrappedRow
-		if err := rows.Scan(&r.name, &r.keyID, &r.wrappedDEK); err != nil {
+		if err := rows.Scan(&r.name, &r.version, &r.keyID, &r.wrappedDEK); err != nil {
 			_ = rows.Close()
 			return err
 		}
@@ -919,7 +920,7 @@ func (s *Server) prewarmCredentials(ctx context.Context, names []string) error {
 	}
 	for _, r := range pending {
 		if _, err := c.unwrapAEAD(ctx, r.name, r.keyID, r.wrappedDEK); err != nil {
-			return &credentialUnavailable{reason: blockedReasonProvider, name: r.name, keyID: r.keyID, wrapped: r.wrappedDEK, cause: err}
+			return &credentialUnavailable{reason: blockedReasonProvider, name: r.name, version: r.version, keyID: r.keyID, wrapped: r.wrappedDEK, cause: err}
 		}
 	}
 	return nil
@@ -942,20 +943,21 @@ func (s *Server) resolveCredentials(ctx context.Context, tx *sql.Tx, in *submiss
 	if cached {
 		key = c.cachedAEAD
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT name, key_id, wrapped_dek, nonce, ciphertext, allowed_service_accounts, allowed_templates
+	rows, err := tx.QueryContext(ctx, `SELECT name, version, key_id, wrapped_dek, nonce, ciphertext, allowed_service_accounts, allowed_templates
 	FROM runner_broker_credentials WHERE scope=$1 AND name=ANY($2)`, s.scope, textArray(in.Credentials))
 	if err != nil {
 		return nil, err
 	}
 	type storedCredential struct {
-		name string
+		name    string
+		version int
 		sealedCredential
 		meta CredentialMetadata
 	}
 	stored := map[string]storedCredential{}
 	for rows.Next() {
 		var cred storedCredential
-		if err = rows.Scan(&cred.name, &cred.keyID, &cred.wrappedDEK, &cred.nonce, &cred.ciphertext, pgArray(&cred.meta.AllowedServiceAccounts), pgArray(&cred.meta.AllowedTemplates)); err != nil {
+		if err = rows.Scan(&cred.name, &cred.version, &cred.keyID, &cred.wrappedDEK, &cred.nonce, &cred.ciphertext, pgArray(&cred.meta.AllowedServiceAccounts), pgArray(&cred.meta.AllowedTemplates)); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
@@ -981,7 +983,7 @@ func (s *Server) resolveCredentials(ctx context.Context, tx *sql.Tx, in *submiss
 			if errors.Is(err, errCredentialNotCached) {
 				return nil, err
 			}
-			return nil, &credentialUnavailable{reason: blockedReasonKey, name: name, keyID: cred.keyID, wrapped: cred.wrappedDEK, cause: err}
+			return nil, &credentialUnavailable{reason: blockedReasonKey, name: name, version: cred.version, keyID: cred.keyID, wrapped: cred.wrappedDEK, cause: err}
 		}
 		for _, e := range decoded {
 			if seen[e.Name] {

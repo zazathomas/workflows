@@ -54,9 +54,12 @@ const (
 // is a provider's or a cipher's message and is reachable through Unwrap only.
 type credentialUnavailable struct {
 	reason string
-	// name, keyID and wrapped identify the stored row that failed, so that
-	// a delay is recorded only while the credential is still stored as it was.
+	// name, version, keyID and wrapped identify the stored row that failed, so
+	// that a delay is recorded only while the credential is still stored as it
+	// was, whether its data key is wrapped by a service or sealed under a
+	// local keyring key.
 	name    string
+	version int
 	keyID   string
 	wrapped []byte
 	cause   error
@@ -90,11 +93,11 @@ func (s *Server) credentialRetryPass(ctx context.Context, worker string, cand cl
 	switch {
 	case errors.Is(err, errCredentialNotCached):
 		return nil, true, nil
-	case errors.As(err, &unavailable):
-		if err := s.delayJob(ctx, worker, cand, unavailable); err != nil {
-			return nil, false, err
-		}
+	case errors.Is(err, errCredentialNotCached):
 		return nil, true, nil
+	case errors.As(err, &unavailable):
+		more, err := s.delayJob(ctx, worker, cand, unavailable)
+		return nil, more, err
 	default:
 		return nil, false, err
 	}
@@ -102,61 +105,65 @@ func (s *Server) credentialRetryPass(ctx context.Context, worker string, cand cl
 
 // delayJob postpones one job whose credentials worker could not decrypt.
 // Under the pool lock it rechecks everything a claim checks before it acts
-// on a job: the job is still the candidate the claim examined (attempts
-// left, inside its deadline and interest window, no live lease, not already
-// waiting, matched by the labels of a worker that is active and not
-// draining), the worker has a free slot, and the credential that failed is
-// still stored as it was. It then applies the policy a claim applies, so a
-// credential the pool does not hold, or one whose allowlists exclude the
-// submission, fails the job instead of waiting behind a provider failure.
-// Anything that changed since the claim examined the job is left for the
-// next claim to examine afresh.
-func (s *Server) delayJob(ctx context.Context, worker string, cand claimCandidate, fail *credentialUnavailable) error {
+// on a job: the job is still the candidate the claim examined (the same
+// attempt, attempts left, inside its deadline and interest window, no live
+// lease, not already waiting, matched by the labels of a worker that is
+// active and not draining) and the credential that failed is still stored
+// as it was, at the version and under the key observed when it failed. It
+// then applies the policy a claim applies, so a credential the pool does
+// not hold, or one whose allowlists exclude the submission, fails the job
+// instead of waiting behind a provider failure.
+//
+// It reports whether the claim should look again. Anything that changed
+// since the claim examined the job is left for the next pass; a worker with
+// no free slot ends the claim instead, so a full pool does not repeat the
+// failed call for every pass.
+func (s *Server) delayJob(ctx context.Context, worker string, cand claimCandidate, fail *credentialUnavailable) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	if err := s.lock(ctx, tx); err != nil {
-		return err
+		return false, err
 	}
 	var (
 		raw     []byte
 		blocked string
 	)
-	err = tx.QueryRowContext(ctx, `SELECT j.request, j.blocked_reason `+candidateJoin+` WHERE `+claimable+` AND j.id=$4
-	AND EXISTS (SELECT 1 FROM runner_broker_credentials WHERE scope=$1 AND name=$5 AND key_id=$6 AND wrapped_dek IS NOT DISTINCT FROM $7) FOR UPDATE OF j`,
-		s.scope, worker, api.MaxAttempts, cand.id, fail.name, fail.keyID, fail.wrapped).Scan(&raw, &blocked)
+	err = tx.QueryRowContext(ctx, `SELECT j.request, j.blocked_reason `+candidateJoin+` WHERE `+claimable+` AND j.id=$4 AND j.attempt=$5
+	AND EXISTS (SELECT 1 FROM runner_broker_credentials WHERE scope=$1 AND name=$6 AND version=$7 AND key_id=$8 AND wrapped_dek IS NOT DISTINCT FROM $9) FOR UPDATE OF j`,
+		s.scope, worker, api.MaxAttempts, cand.id, cand.attempt, fail.name, fail.version, fail.keyID, fail.wrapped).Scan(&raw, &blocked)
 	if errors.Is(err, sql.ErrNoRows) {
-		return tx.Commit()
+		return true, tx.Commit()
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	var in submission
 	if err := json.Unmarshal(raw, &in); err != nil {
-		return err
+		return false, err
 	}
 	rejected, err := s.credentialRejection(ctx, tx, &in)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if rejected != nil {
-		return s.failQueued(ctx, tx, cand.id, rejected.message)
+		return true, s.failQueued(ctx, tx, cand.id, rejected.message)
 	}
 	room, err := s.hasRoom(ctx, tx, worker)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !room {
-		return tx.Commit()
+		return false, tx.Commit()
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE runner_broker_jobs SET blocked_reason=$3, retry_at=LEAST(deadline, clock_timestamp()+make_interval(secs=>$4)) WHERE scope=$1 AND id=$2`,
-		s.scope, cand.id, fail.reason, retryWait(cand.id, blocked != "").Seconds())
+	_, err = tx.ExecContext(ctx, `UPDATE runner_broker_jobs SET blocked_reason=$3, retry_at=LEAST(deadline, clock_timestamp()+make_interval(secs=>$4)) WHERE scope=$1 AND id=$2 AND attempt=$5`,
+		s.scope, cand.id, fail.reason, retryWait(cand.id, blocked != "").Seconds(), cand.attempt)
 	if err != nil {
-		return err
+		return false, err
 	}
-	return tx.Commit()
+	return true, tx.Commit()
 }
 
 // credentialRejection returns why a submission can never receive the

@@ -327,7 +327,10 @@ const candidateJoin = `FROM runner_broker_jobs j JOIN runner_broker_workers w ON
 // lock. credentials are the names the job requests; a claim unwraps their
 // data keys before it takes the pool lock.
 type claimCandidate struct {
-	id          string
+	id string
+	// attempt is the job's attempt count when the claim examined it: a job
+	// that was claimed and released since then is not the same candidate.
+	attempt     int
 	credentials []string
 }
 
@@ -394,7 +397,7 @@ func (s *Server) claimPass(ctx context.Context, worker string) (job *api.JobSpec
 	// against the same eligibility, with the worker's current labels, and
 	// locked for the rest of the transaction.
 	var raw []byte
-	err = tx.QueryRowContext(ctx, `SELECT j.request `+candidateJoin+` WHERE `+claimable+` AND j.id=$4 FOR UPDATE OF j`, s.scope, worker, api.MaxAttempts, cand.id).Scan(&raw)
+	err = tx.QueryRowContext(ctx, `SELECT j.request `+candidateJoin+` WHERE `+claimable+` AND j.id=$4 AND j.attempt=$5 FOR UPDATE OF j`, s.scope, worker, api.MaxAttempts, cand.id, cand.attempt).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		// Claimed, finished, expired or delayed since the probe: look again.
 		return nil, true, tx.Commit()
@@ -471,7 +474,7 @@ func (s *Server) claimCandidate(ctx context.Context, worker string) (claimCandid
 		cand     claimCandidate
 		credJSON []byte
 	)
-	err := s.db.QueryRowContext(ctx, `SELECT j.id, coalesce(j.request->'credentials', '[]'::jsonb) `+candidateJoin+` WHERE `+claimable+` ORDER BY j.created, j.id LIMIT 1`, s.scope, worker, api.MaxAttempts).Scan(&cand.id, &credJSON)
+	err := s.db.QueryRowContext(ctx, `SELECT j.id, j.attempt, coalesce(j.request->'credentials', '[]'::jsonb) `+candidateJoin+` WHERE `+claimable+` ORDER BY j.created, j.id LIMIT 1`, s.scope, worker, api.MaxAttempts).Scan(&cand.id, &cand.attempt, &credJSON)
 	if errors.Is(err, sql.ErrNoRows) {
 		return claimCandidate{}, nil
 	}

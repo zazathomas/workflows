@@ -9,7 +9,9 @@
 #
 # Usage: hack/test-broker-postgres.sh
 # Needs Docker. BROKER_TEST_KEEP=1 keeps the database container for
-# inspection (remove it by hand afterwards).
+# inspection (remove it by hand afterwards). Each phase prints a line with
+# the time it ended, and every wait is bounded, so a stalled run says where
+# it stopped instead of ending silently.
 
 set -eu
 
@@ -27,11 +29,12 @@ if [ "${1:-}" = '--inside' ]; then
 	fi
 	log=$(mktemp)
 	trap 'rm -f "$log"' EXIT
-	# -count=1 discards cached results, so every test really runs. Each
-	# completed test is printed as it ends, so a slow or stalled run shows
-	# its progress; the exit status is the one of go test itself.
+	# -count=1 discards cached results, so every test really runs, and
+	# -timeout bounds the suite: a hung test fails with a goroutine dump
+	# instead of running until the caller gives up. Each completed test is
+	# printed as it ends; the exit status is the one of go test itself.
 	status=0
-	go test -count=1 -v "$packages" >"$log" 2>&1 &
+	go test -count=1 -timeout 120s -v "$packages" >"$log" 2>&1 &
 	pid=$!
 	shown=0
 	while kill -0 "$pid" 2>/dev/null; do
@@ -40,7 +43,7 @@ if [ "${1:-}" = '--inside' ]; then
 			grep -E '^--- (PASS|FAIL|SKIP): ' "$log" | tail -n "$((total - shown))"
 			shown=$total
 		fi
-		sleep 2
+		sleep 1
 	done
 	wait "$pid" || status=$?
 	if [ "$status" -ne 0 ]; then
@@ -50,10 +53,10 @@ if [ "${1:-}" = '--inside' ]; then
 	fi
 	missing=0
 	for test in $required; do
-		if grep -q -E "^--- (PASS|FAIL): $test " "$log"; then
+		if grep -q -E "^--- PASS: $test " "$log"; then
 			continue
 		fi
-		echo "required integration case did not run: $test" >&2
+		echo "required integration case did not pass: $test" >&2
 		missing=1
 	done
 	if grep -q -E '^--- SKIP: TestPostgres' "$log"; then
@@ -61,6 +64,7 @@ if [ "${1:-}" = '--inside' ]; then
 		missing=1
 	fi
 	if [ "$missing" -ne 0 ]; then
+		cat "$log"
 		exit 1
 	fi
 	echo "broker suite passed against the disposable database"
@@ -86,9 +90,15 @@ mod_volume=${BROKER_TEST_GO_MOD_CACHE:-workflows-go-mod}
 # suite is small and other containers share the machine.
 build_volume=${BROKER_TEST_GO_BUILD_CACHE:-workflows-go-cache}
 jobs=${BROKER_TEST_GO_JOBS:-4}
+# Limits, in seconds: one for the database to accept connections and one for
+# compiling and running the suite.
+ready_limit=${BROKER_TEST_READY_LIMIT:-60}
+suite_limit=${BROKER_TEST_SUITE_LIMIT:-240}
+
 run="broker-pg-$$"
 network="$run-net"
 pg="$run-postgres"
+go="$run-go"
 
 cleanup() {
 	if [ "${BROKER_TEST_KEEP:-}" = 1 ]; then
@@ -96,9 +106,16 @@ cleanup() {
 	else
 		docker rm -f "$pg" >/dev/null 2>&1 || :
 	fi
+	docker rm -f "$go" >/dev/null 2>&1 || :
 	docker network rm "$network" >/dev/null 2>&1 || :
 }
 trap cleanup EXIT
+
+started=$(date +%s)
+# phase marks the end of a step with the seconds elapsed since the start.
+phase() {
+	echo "[$(date +%H:%M:%S)] $1 ($(( $(date +%s) - started ))s elapsed)"
+}
 
 # The database listens on the private network only: no port is published,
 # and the password is drawn for this run alone. The network itself is not
@@ -112,19 +129,20 @@ docker run -d --rm --name "$pg" --network "$network" \
 i=0
 until docker exec "$pg" pg_isready -U broker -d broker >/dev/null 2>&1; do
 	i=$((i + 1))
-	if [ "$i" -ge 60 ]; then
-		echo "PostgreSQL did not become ready; last output:" >&2
-		docker logs "$pg" >&2 || :
+	if [ "$i" -ge "$ready_limit" ]; then
+		echo "PostgreSQL did not accept connections within ${ready_limit}s; last output:" >&2
+		docker logs --tail 20 "$pg" >&2 || :
 		exit 1
 	fi
 	sleep 1
 done
+phase 'PostgreSQL is ready'
 
 # The repository is read-only and the build is pinned to the container's own
 # toolchain, so a missing dependency or a go.mod that needs updating is an
-# error rather than a silent download or edit. The compiler's temporary
-# files go to a RAM-backed /tmp, so a build never waits on Docker disk space.
-docker run --rm --network "$network" --tmpfs /tmp:rw,exec,size=2g \
+# error rather than a silent download or edit. The compiler's temporary files
+# go to a RAM-backed /tmp, so a build never waits on Docker disk space.
+docker run --rm --name "$go" --network "$network" --tmpfs /tmp:rw,exec,size=2g \
 	--mount "type=bind,src=$repo,dst=/src,readonly" \
 	--mount "type=volume,src=$mod_volume,dst=/go/pkg/mod" \
 	--mount "type=volume,src=$build_volume,dst=/root/.cache/go-build" \
@@ -134,4 +152,23 @@ docker run --rm --network "$network" --tmpfs /tmp:rw,exec,size=2g \
 	-e GOFLAGS="-mod=readonly -tags=kubernetes_protomessage_one_more_release -p=$jobs" \
 	-e GOMAXPROCS="$jobs" \
 	-e GOTOOLCHAIN=local -e CGO_ENABLED=0 \
-	"$go_image" sh /src/hack/test-broker-postgres.sh --inside
+	"$go_image" sh /src/hack/test-broker-postgres.sh --inside &
+pid=$!
+i=0
+status=0
+while kill -0 "$pid" 2>/dev/null && [ "$i" -lt "$suite_limit" ]; do
+	sleep 2
+	i=$((i + 2))
+done
+if kill -0 "$pid" 2>/dev/null; then
+	echo "compiling and running the suite did not finish within ${suite_limit}s" >&2
+	docker logs --tail 40 "$go" >&2 || :
+	docker rm -f "$go" >/dev/null 2>&1 || :
+	exit 1
+fi
+wait "$pid" || status=$?
+if [ "$status" -ne 0 ]; then
+	echo "the suite exited with $status" >&2
+	exit "$status"
+fi
+phase 'broker suite finished'

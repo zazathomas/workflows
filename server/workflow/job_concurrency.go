@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"google.golang.org/grpc/codes"
 	corev1 "k8s.io/api/core/v1"
@@ -33,6 +34,22 @@ const (
 	// value names the runs that may still be running. The server never
 	// persists it: it describes the response, not the run.
 	ReplaceWarningAnnotation = "workflows.argoproj.io/replace-warning"
+
+	// jobConflictPageSize is how many runs of a Job the server asks
+	// Kubernetes for at a time when it looks for conflicts. The API server
+	// may return fewer runs and a continue token, which the next request
+	// carries, so a Job with a long history costs a bounded response per
+	// request instead of one response the size of the whole history.
+	jobConflictPageSize = 500
+
+	// jobConflictNameLimit bounds how many run names an error or a
+	// replacement warning lists, so a Job with a long history cannot make a
+	// response grow with that history.
+	jobConflictNameLimit = 10
+
+	// jobConflictMessageLimit bounds the length in bytes of a replacement
+	// warning. A warning that has to be cut ends with a marker.
+	jobConflictMessageLimit = 1024
 )
 
 // jobControlAnnotationKeys are the exact Job control keys the server submit
@@ -181,6 +198,10 @@ const (
 // invalid control annotation is reported here, before anything is created.
 // Only workflows with a Job label (a template or cron) have a conflict to
 // resolve; a workflow without one is its own Job.
+//
+// The refusal reports a conflict, not every conflict: the scan stops at the
+// first page that holds one and names at most jobConflictNameLimit runs, so a
+// long history costs one list request rather than its whole history.
 func (s *workflowServer) enforceOnConflictReject(ctx context.Context, wfClient versioned.Interface, wf *wfv1.Workflow, activation runActivation) error {
 	_, onConflict, err := jobConcurrency(wf)
 	if err != nil {
@@ -196,15 +217,25 @@ func (s *workflowServer) enforceOnConflictReject(ctx context.Context, wfClient v
 	if activation == newRun {
 		activation = requestedRun
 	}
-	running, err := listRunningWorkflowsOfJob(ctx, wfClient, wf, activation)
+	var names []string
+	active := 0
+	err = scanJobRuns(ctx, wfClient, wf, activation, func(page []wfv1.Workflow) (bool, error) {
+		active += len(page)
+		for i := range page {
+			if len(names) < jobConflictNameLimit {
+				names = append(names, page[i].Name)
+			}
+		}
+		return active > 0, nil
+	})
 	if err != nil {
 		return err
 	}
-	if len(running) == 0 {
+	if active == 0 {
 		return nil
 	}
 	return sutils.ToStatusError(
-		fmt.Errorf("a run of this Job is already active (%s); %s is set to %q", runNames(running), common.AnnotationKeyOnConflict, OnConflictReject),
+		fmt.Errorf("a run of this Job is already active (%s); %s is set to %q", summarizeRunNames(names, active), common.AnnotationKeyOnConflict, OnConflictReject),
 		codes.AlreadyExists)
 }
 
@@ -224,31 +255,39 @@ func (s *workflowServer) enforceOnConflictReplace(ctx context.Context, wfClient 
 	ctx = withLogger(ctx)
 	logger := logging.RequireLoggerFromContext(ctx)
 	fields := logging.Fields{"namespace": wf.Namespace, "workflow": wf.Name, "policy": OnConflictReplace}
+	// replace stops every eligible run, so it follows the whole history of
+	// the Job, page after page, and holds only the active runs.
 	running, err := listRunningWorkflowsOfJob(ctx, wfClient, wf, activation)
 	if err != nil {
 		logger.WithError(err).WithFields(fields).Error(ctx, "workflow created but the previous runs it replaces could not be listed")
 		setReplaceWarning(wf, fmt.Sprintf("the previous runs of this Job could not be listed to stop them: %v", err))
 		return
 	}
-	var failed []string
-	for _, previous := range running {
+	failures := 0
+	failed := make([]string, 0, jobConflictNameLimit)
+	for i := range running {
+		previous := &running[i]
 		err := util.StopWorkflow(ctx, wfClient.ArgoprojV1alpha1().Workflows(previous.Namespace), s.hydrator, previous.Name, "", "superseded by a newer run of the same Job")
 		var alreadyShutdown util.AlreadyShutdownError
 		switch {
 		case err == nil, apierrors.IsNotFound(err), errors.As(err, &alreadyShutdown):
 			// Stopped, already gone, or finished on its own: nothing is left running.
 		default:
-			failed = append(failed, fmt.Sprintf("%s (%v)", previous.Name, err))
+			failures++
+			if len(failed) < jobConflictNameLimit {
+				failed = append(failed, fmt.Sprintf("%s (%v)", previous.Name, err))
+			}
 			logger.WithError(err).WithFields(logging.Fields{
 				"namespace": previous.Namespace, "previousWorkflow": previous.Name, "replacementWorkflow": wf.Name,
 			}).Warn(ctx, "could not stop previous run")
 		}
 	}
-	if len(failed) == 0 {
+	if failures == 0 {
 		return
 	}
 	warning := fmt.Sprintf("%s is %q but %d of %d previous runs of this Job could not be stopped and may still be running: %s",
-		common.AnnotationKeyOnConflict, OnConflictReplace, len(failed), len(running), strings.Join(failed, ", "))
+		common.AnnotationKeyOnConflict, OnConflictReplace, failures, len(running), summarizeFailures(failed, failures))
+	warning = boundMessage(warning)
 	logger.WithFields(fields).Error(ctx, "workflow created but replacement was incomplete: "+warning)
 	setReplaceWarning(wf, warning)
 }
@@ -263,12 +302,37 @@ func setReplaceWarning(wf *wfv1.Workflow, message string) {
 	wf.Annotations[ReplaceWarningAnnotation] = message
 }
 
-func runNames(running []wfv1.Workflow) string {
-	names := make([]string, len(running))
-	for i := range running {
-		names[i] = running[i].Name
+// summarizeRunNames lists the names it was given and says how many runs the
+// list leaves out, so a message that names runs stays bounded whatever the
+// length of the Job's history.
+func summarizeRunNames(names []string, total int) string {
+	if more := total - len(names); more > 0 {
+		return strings.Join(names, ", ") + fmt.Sprintf(" and %d more", more)
 	}
 	return strings.Join(names, ", ")
+}
+
+// summarizeFailures lists the failed stops it was given, with their reasons,
+// and says how many failures the list leaves out.
+func summarizeFailures(failed []string, failures int) string {
+	if more := failures - len(failed); more > 0 {
+		return strings.Join(failed, ", ") + fmt.Sprintf(", and %d more", more)
+	}
+	return strings.Join(failed, ", ")
+}
+
+// boundMessage cuts a message to jobConflictMessageLimit bytes, on a rune
+// boundary, so a long error from the API server cannot make a response grow
+// without bound. A cut message ends with a marker.
+func boundMessage(message string) string {
+	if len(message) <= jobConflictMessageLimit {
+		return message
+	}
+	cut := jobConflictMessageLimit
+	for cut > 0 && !utf8.RuneStart(message[cut]) {
+		cut--
+	}
+	return message[:cut] + " (truncated)"
 }
 
 // withLogger makes sure the context carries a logger.
@@ -284,22 +348,64 @@ func withLogger(ctx context.Context) context.Context {
 // run also leaves out the runs that come after it (see createdAfter). A
 // workflow with no Job label returns nothing.
 func listRunningWorkflowsOfJob(ctx context.Context, wfClient versioned.Interface, wf *wfv1.Workflow, activation runActivation) ([]wfv1.Workflow, error) {
+	var running []wfv1.Workflow
+	err := scanJobRuns(ctx, wfClient, wf, activation, func(page []wfv1.Workflow) (bool, error) {
+		running = append(running, page...)
+		return false, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return running, nil
+}
+
+// scanJobRuns lists the runs of the workflow's Job a page at a time and
+// passes the conflicts of each page to visit. visit returns true to end the
+// scan, for a caller that has what it needs and leaves the rest of the
+// history unread. A page may hold no conflict; the scan continues while the
+// API server returns a continue token.
+//
+// The pages of one list are one consistent snapshot as long as the API server
+// keeps it for the continue token, so a run created while the scan runs can
+// only appear in it from its first page. That does not make the scan atomic:
+// a run created after the scan starts is not seen at all, and the create and
+// stop paths remain the authority on which run survives.
+func scanJobRuns(ctx context.Context, wfClient versioned.Interface, wf *wfv1.Workflow, activation runActivation, visit func([]wfv1.Workflow) (bool, error)) error {
 	labelSelector := jobLabelSelector(wf)
 	if labelSelector == "" {
-		return nil, nil
+		return nil
 	}
 	if wf.Namespace == "" {
-		return nil, sutils.ToStatusError(fmt.Errorf("namespace is required"), codes.InvalidArgument)
+		return sutils.ToStatusError(fmt.Errorf("namespace is required"), codes.InvalidArgument)
 	}
-	options := metav1.ListOptions{LabelSelector: labelSelector}
+	options := metav1.ListOptions{LabelSelector: labelSelector, Limit: jobConflictPageSize}
 	instanceid.NewService(wf.Labels[common.LabelKeyControllerInstanceID]).With(&options)
-	list, err := wfClient.ArgoprojV1alpha1().Workflows(wf.Namespace).List(ctx, options)
-	if err != nil {
-		return nil, sutils.ToStatusError(fmt.Errorf("failed to list the runs of this Job: %w", err), codes.Internal)
+	for {
+		list, err := wfClient.ArgoprojV1alpha1().Workflows(wf.Namespace).List(ctx, options)
+		if err != nil {
+			return sutils.ToStatusError(fmt.Errorf("failed to list the runs of this Job: %w", err), codes.Internal)
+		}
+		stop, err := visit(conflictingRuns(list.Items, wf, activation))
+		if err != nil || stop || list.Continue == "" {
+			return err
+		}
+		if list.Continue == options.Continue {
+			// A token the server returns unchanged would read the same page
+			// again, forever.
+			return sutils.ToStatusError(errors.New("the API server returned the continue token of the same page"), codes.Internal)
+		}
+		options.Continue = list.Continue
 	}
+}
+
+// conflictingRuns returns the runs in a page that conflict with wf, in the
+// order the page holds them: a run with no phase yet, a running run or a
+// pending run. A run with no phase has not started and is preserved as a
+// candidate, as it always was.
+func conflictingRuns(candidates []wfv1.Workflow, wf *wfv1.Workflow, activation runActivation) []wfv1.Workflow {
 	var running []wfv1.Workflow
-	for i := range list.Items {
-		candidate := list.Items[i]
+	for i := range candidates {
+		candidate := candidates[i]
 		if candidate.Name == wf.Name || (activation == newRun && createdAfter(&candidate, wf)) {
 			continue
 		}
@@ -308,7 +414,7 @@ func listRunningWorkflowsOfJob(ctx context.Context, wfClient versioned.Interface
 			running = append(running, candidate)
 		}
 	}
-	return running, nil
+	return running
 }
 
 // createdAfter reports whether candidate comes after run in the order that

@@ -5,7 +5,7 @@ import {MemoryRouter} from 'react-router-dom';
 
 import {Context} from '../shared/context';
 import {services} from '../shared/services';
-import {FleetResponse, PoolPermissions, PoolSnapshot} from '../shared/services/runner-fleet-service';
+import {FleetResponse, PoolPermissions, PoolSnapshot, WorkerStatus} from '../shared/services/runner-fleet-service';
 import {describeJobDelay, RunnerFleet} from './runner-fleet';
 
 const ONLINE_WORKER_ID = 'r-11111111111111111111111111111111';
@@ -125,7 +125,7 @@ function fleetWithGrants(permissions?: PoolPermissions): FleetResponse {
     return {configured: true, pools: [pool]};
 }
 
-function renderFleet(options: {confirmResult?: boolean; namespace?: string} = {}) {
+function renderFleet(options: {confirmResult?: boolean | Promise<boolean>; namespace?: string} = {}) {
     const confirm = jest.fn().mockResolvedValue(options.confirmResult ?? true);
     const show = jest.fn();
     // Each rendered pool mounts a credentials panel when permitted; keep its list request offline.
@@ -138,14 +138,19 @@ function renderFleet(options: {confirmResult?: boolean; namespace?: string} = {}
         </MemoryRouter>
     );
     const namespace = options.namespace ?? 'builds';
-    const {rerender} = render(view(namespace));
+    const {rerender, unmount} = render(view(namespace));
     // Re-renders the route with another namespace, as an in-app link to this page does.
     const setNamespace = (next: string) => rerender(view(next));
-    return {confirm, show, listCredentials, setNamespace};
+    return {confirm, show, listCredentials, setNamespace, unmount};
 }
 
 async function workersTable() {
     return screen.findByRole('table', {name: 'Enrolled workers'});
+}
+
+// Lets every promise that is settled by now, and every callback it wakes, run its course.
+function settled() {
+    return new Promise<void>(resolve => setTimeout(resolve, 0));
 }
 
 function jobRow(table: HTMLElement, workflowName: string) {
@@ -443,6 +448,74 @@ describe('namespace changes', () => {
         expect(listCredentials).not.toHaveBeenCalled();
     });
 
+    test('show and load nothing when a worker change of the previous namespace ends after the change', async () => {
+        let resolveDrain: (value: WorkerStatus) => void = () => undefined;
+        const pendingDrain = new Promise<WorkerStatus>(resolve => (resolveDrain = resolve));
+        const getFleet = jest.spyOn(services.runnerFleet, 'getFleet').mockImplementation(namespace => Promise.resolve(namespace === 'audit' ? auditFleet : sampleFleet));
+        const drainWorker = jest.spyOn(services.runnerFleet, 'drainWorker').mockReturnValue(pendingDrain);
+        const {show, setNamespace} = renderFleet();
+
+        fireEvent.click(await screen.findByRole('button', {name: 'Drain'}));
+        await waitFor(() => expect(drainWorker).toHaveBeenCalledTimes(1));
+
+        setNamespace('audit');
+        await screen.findByRole('heading', {name: 'release'});
+        const loads = getFleet.mock.calls.length;
+
+        // The change ends on the page that started it, which is gone: its outcome is neither
+        // shown nor followed by a load of that namespace, whose reply would land on this page.
+        resolveDrain({...samplePool.workers[0], draining: true, state: 'draining'});
+        await pendingDrain;
+        await settled();
+
+        expect(show).not.toHaveBeenCalled();
+        expect(getFleet).toHaveBeenCalledTimes(loads);
+        expect(getFleet.mock.calls.filter(([namespace]) => namespace === 'builds')).toHaveLength(1);
+        expect(screen.getByRole('heading', {name: 'release'})).toBeInTheDocument();
+        expect(screen.queryByText('gpu-worker-01')).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', {name: 'Drain'})).not.toBeInTheDocument();
+    });
+
+    test('show nothing when a worker change of the previous namespace fails after the change', async () => {
+        let rejectDrain: (reason: unknown) => void = () => undefined;
+        const pendingDrain = new Promise<WorkerStatus>((_, reject) => (rejectDrain = reject));
+        const getFleet = jest.spyOn(services.runnerFleet, 'getFleet').mockImplementation(namespace => Promise.resolve(namespace === 'audit' ? auditFleet : sampleFleet));
+        jest.spyOn(services.runnerFleet, 'drainWorker').mockReturnValue(pendingDrain);
+        const {show, setNamespace} = renderFleet();
+
+        fireEvent.click(await screen.findByRole('button', {name: 'Drain'}));
+        setNamespace('audit');
+        await screen.findByRole('heading', {name: 'release'});
+        const loads = getFleet.mock.calls.length;
+
+        rejectDrain({status: 403, message: 'Forbidden', response: {body: {message: 'this server is configured read-only for this runner broker'}}});
+        await settled();
+
+        expect(show).not.toHaveBeenCalled();
+        expect(getFleet).toHaveBeenCalledTimes(loads);
+        expect(screen.getByRole('heading', {name: 'release'})).toBeInTheDocument();
+    });
+
+    test('revoke nothing when the confirmation is answered after the namespace changed', async () => {
+        let answer: (confirmed: boolean) => void = () => undefined;
+        const confirmation = new Promise<boolean>(resolve => (answer = resolve));
+        jest.spyOn(services.runnerFleet, 'getFleet').mockImplementation(namespace => Promise.resolve(namespace === 'audit' ? auditFleet : sampleFleet));
+        const revokeWorker = jest.spyOn(services.runnerFleet, 'revokeWorker');
+        const {confirm, show, setNamespace} = renderFleet({confirmResult: confirmation});
+
+        fireEvent.click((await screen.findAllByRole('button', {name: 'Revoke'}))[0]);
+        await waitFor(() => expect(confirm).toHaveBeenCalled());
+
+        setNamespace('audit');
+        await screen.findByRole('heading', {name: 'release'});
+        answer(true);
+        await confirmation;
+        await settled();
+
+        expect(revokeWorker).not.toHaveBeenCalled();
+        expect(show).not.toHaveBeenCalled();
+    });
+
     test('fall back to all pools when the pool chosen in the filter is no longer listed', async () => {
         const gpuPool: PoolSnapshot = {...samplePool, pool: 'gpu', workers: [], activeJobs: [], permissions: VIEWER};
         let reply: FleetResponse = {configured: true, pools: [{...samplePool, permissions: VIEWER}, gpuPool]};
@@ -524,6 +597,52 @@ describe('refused and failed worker changes', () => {
         // An unreachable broker says nothing about the caller's permissions, so the fleet is not loaded again.
         expect(getFleet).toHaveBeenCalledTimes(1);
         await waitFor(() => expect(screen.getByRole('button', {name: 'Drain'})).toBeEnabled());
+    });
+
+    test('show and load nothing when a worker change ends after the page has gone away', async () => {
+        let resolveDrain: (value: WorkerStatus) => void = () => undefined;
+        const pendingDrain = new Promise<WorkerStatus>(resolve => (resolveDrain = resolve));
+        const getFleet = jest.spyOn(services.runnerFleet, 'getFleet').mockResolvedValue(sampleFleet);
+        jest.spyOn(services.runnerFleet, 'drainWorker').mockReturnValue(pendingDrain);
+        const {show, unmount} = renderFleet();
+
+        fireEvent.click(await screen.findByRole('button', {name: 'Drain'}));
+        unmount();
+
+        resolveDrain({...samplePool.workers[0], draining: true, state: 'draining'});
+        await pendingDrain;
+        await settled();
+
+        expect(show).not.toHaveBeenCalled();
+        expect(getFleet).toHaveBeenCalledTimes(1);
+    });
+
+    test('drop what was shown, and the controls it carried, once the server refuses to show the namespace', async () => {
+        let forbidden = false;
+        const getFleet = jest
+            .spyOn(services.runnerFleet, 'getFleet')
+            .mockImplementation(() => (forbidden ? Promise.reject({status: 403, message: 'Forbidden'}) : Promise.resolve(sampleFleet)));
+        const {listCredentials} = renderFleet();
+
+        const table = await workersTable();
+        // Taken before the drawer opens, which makes the page behind it inert.
+        const refreshButton = within(screen.getByRole('group', {name: 'Runner fleet filters'})).getByRole('button', {name: 'Refresh'});
+        fireEvent.click(within(table).getByRole('button', {name: 'cpu-worker-02'}));
+        expect(screen.getByRole('dialog', {name: 'cpu-worker-02'})).toBeInTheDocument();
+
+        forbidden = true;
+        fireEvent.click(refreshButton);
+
+        const notice = await screen.findByRole('alert');
+        expect(notice).toHaveTextContent('Operator permissions required.');
+        // The pools, the open drawer with its actions and the pool count go with the permissions they carried.
+        expect(screen.queryByRole('heading', {name: 'build'})).not.toBeInTheDocument();
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        expect(screen.queryByText('1 pool')).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', {name: 'Drain'})).not.toBeInTheDocument();
+        // The page loaded once and asked again once; a caller it refuses to serve is not asked for again.
+        expect(getFleet).toHaveBeenCalledTimes(2);
+        expect(listCredentials).toHaveBeenCalledTimes(1);
     });
 });
 

@@ -88,7 +88,10 @@ async function mockApi(page: Page, options: MockOptions): Promise<Request[]> {
         else if (path.includes('/workflow-events/')) return route.fulfill({status: 200, contentType: 'text/event-stream', body: ': mock\n\n'});
         else if (path === FLEET_PATH) {
             requests.push({method, path});
-            return json(200, options.fleets[url.searchParams.get('namespace') ?? ''] ?? {configured: true, pools: []});
+            // The page scopes its request with a list field selector, listOptions.fieldSelector=metadata.namespace=<ns>.
+            const selector = url.searchParams.get('listOptions.fieldSelector') ?? '';
+            const namespace = url.searchParams.get('namespace') ?? /(?:^|,)metadata\.namespace=([^,]*)/.exec(selector)?.[1] ?? '';
+            return json(200, options.fleets[namespace] ?? {configured: true, pools: []});
         } else if (path.startsWith(`${FLEET_PATH}/pools/`)) {
             requests.push({method, path});
             if (method !== 'GET' && options.refusal) return json(options.refusal.status, {message: options.refusal.message});
@@ -150,7 +153,7 @@ test('a job delayed for its credentials shows the fixed reason and when the brok
     // A reason outside the broker's two fixed ones reads as a general wait and is never echoed.
     await expect(table.getByText('Waiting for its credentials')).toBeVisible();
     await expect(page.getByText(/token=SECRET/)).toHaveCount(0);
-    const card = page.getByRole('heading', {name: 'build', exact: true}).locator('..').locator('..');
+    const card = page.locator('.runner-fleet__pool-card').filter({has: page.getByRole('heading', {name: 'build', exact: true})});
     await expect(card.getByText(/2 waiting for credentials/)).toBeVisible();
 });
 

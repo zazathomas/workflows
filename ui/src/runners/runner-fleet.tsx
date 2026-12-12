@@ -160,6 +160,10 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
     // Each load is numbered. A reply that a newer load or a change of namespace has outraced is
     // dropped, so a slow answer for one namespace never lands on the page of another.
     const loadSeq = useRef(0);
+    // Numbered once per namespace and once more when the page goes away. A worker change
+    // remembers the number when it starts and gives up once it has moved on, so a change that
+    // ends after the page has moved to another namespace, or unmounted, shows and loads nothing.
+    const pageSeq = useRef(0);
 
     const loadFleet = useCallback(async () => {
         const request = ++loadSeq.current;
@@ -176,6 +180,11 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                 return;
             }
             if (isForbiddenError(err)) {
+                // The server no longer lets the caller see this namespace's pools. What was
+                // shown is dropped with it, and with it the permissions its controls rested on.
+                setFleet(null);
+                setBusyWorker(null);
+                setSelectedWorkerKey(null);
                 setForbidden(true);
                 setError(null);
             } else {
@@ -192,6 +201,7 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
     // previous one is dropped before the new fleet loads, controls its permissions allowed
     // included.
     useEffect(() => {
+        pageSeq.current++;
         setFleet(null);
         setError(null);
         setForbidden(false);
@@ -200,6 +210,9 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
         setSelectedWorkerKey(null);
         setSelectedPool('all');
         loadFleet();
+        return () => {
+            pageSeq.current++;
+        };
     }, [loadFleet]);
 
     useEffect(() => {
@@ -287,20 +300,31 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
 
     // Applies one worker change, reports how it ended, and loads the fleet again: after a
     // change, so the page shows it, and after a refusal, so the controls follow what the
-    // server answers now rather than the permissions the page showed.
+    // server answers now rather than the permissions the page showed. The change belongs to the
+    // page it started on: once the namespace has changed or the page has gone away, its ending
+    // is no longer shown and nothing is loaded for that page.
     async function applyWorkerChange(row: WorkerRow, failure: string, success: string, change: () => Promise<unknown>) {
+        const page = pageSeq.current;
         setBusyWorker(row.worker.id);
         try {
             await change();
+            if (page !== pageSeq.current) {
+                return;
+            }
             notifications.show({content: success, type: NotificationType.Success});
             await loadFleet();
         } catch (err: any) {
+            if (page !== pageSeq.current) {
+                return;
+            }
             notifications.show({content: `${failure}: ${fleetErrorMessage(err) || 'Unknown error'}`, type: NotificationType.Error});
             if (isForbiddenError(err)) {
                 await loadFleet();
             }
         } finally {
-            setBusyWorker(null);
+            if (page === pageSeq.current) {
+                setBusyWorker(null);
+            }
         }
     }
 
@@ -313,11 +337,13 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
     }
 
     async function handleRevoke(row: WorkerRow) {
+        const page = pageSeq.current;
         const confirmed = await popup.confirm(
             'Revoke remote runner',
             `Permanently revoke worker ${workerLabel(row.worker)}? It will stop heartbeating and cannot claim new jobs until re-enrolled.`
         );
-        if (!confirmed) {
+        // A confirmation answered on another page, or after this one went away, revokes nothing.
+        if (!confirmed || page !== pageSeq.current) {
             return;
         }
         const label = workerLabel(row.worker);

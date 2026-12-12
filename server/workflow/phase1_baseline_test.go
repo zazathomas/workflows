@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"os"
+	"sort"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -322,13 +323,14 @@ func newBaselineRig(t *testing.T, fixture *harness.Fixture) *baselineRig {
 	wfClient.PrependWatchReactor("workflows", func(action ktesting.Action) (bool, watch.Interface, error) {
 		return true, native.open(action), nil
 	})
+	offloads := &baselineOffloads{records: fixture.Offloads}
 	ctx := baselineCaller(t, wfClient)
 	hub := newWorkflowWatchHub(ctx, wfStore, baselineLister{wfStore, calls}, baselineReader{wfStore, calls}, instanceID)
 	require.NoError(t, hub.Replace(fixture.Objects(), baselineVersion))
 	r := &baselineRig{
-		server: NewServer(ctx, instanceID, &baselineOffloads{records: fixture.Offloads}, newBaselineArchive(), wfClient, nil, nil,
+		server: NewServer(ctx, instanceID, offloads, newBaselineArchive(), wfClient, nil, nil,
 			workflowtemplate.NewClientStore(), clusterworkflowtemplate.NewClientStore(), nil, nil, nil).(*workflowServer),
-		hub: hub, ctx: ctx, fixture: fixture, calls: calls, archive: nil, native: native,
+		hub: hub, ctx: ctx, fixture: fixture, calls: calls, archive: nil, native: native, offloads: offloads,
 		byNamespace: map[string][]*wfv1.Workflow{},
 	}
 	r.server.wfLister, r.server.watchHub = hub, hub
@@ -422,7 +424,7 @@ func (r *baselineRig) measureListPage(t *testing.T, s *harness.Session, dimensio
 	request := &workflowpkg.WorkflowListRequest{Namespace: namespace, ListOptions: &options}
 	if fields == "summary" {
 		// What a list view asks for: no nodes, so nothing is hydrated.
-		request.Fields = "items.metadata,items.status.phase,items.id"
+		request.Fields = "metadata,items.metadata,items.status.phase,items.id"
 	}
 	offloaded := 0
 	for _, record := range r.fixture.Offloads {
@@ -455,28 +457,50 @@ func (r *baselineRig) measureListPage(t *testing.T, s *harness.Session, dimensio
 		}
 		responseBytes.Add(int64(len(raw)))
 		returned.Add(int64(len(list.Items)))
-		withNodes := 0
+		// An offloaded workflow is hydrated when it carries the nodes of its record.
+		hydratedOffload, missing, inline := 0, 0, 0
 		for i := range list.Items {
-			if len(list.Items[i].Status.Nodes) > 0 {
-				withNodes++
+			item := &list.Items[i]
+			if item.Status.OffloadNodeStatusVersion == "" {
+				if len(item.Status.Nodes) > 0 {
+					inline++
+				}
+				continue
+			}
+			if len(item.Status.Nodes) > 0 {
+				hydratedOffload++
+			} else {
+				missing++
 			}
 		}
-		hydrated.Add(int64(withNodes))
-		first, last := expected[offset], expected[offset+pageSize-1]
+		hydrated.Add(int64(hydratedOffload))
+		first, last := servedPage(expected[offset : offset+pageSize])[0].UID, servedPage(expected[offset : offset+pageSize])[pageSize-1].UID
 		switch {
 		case list.ResourceVersion != baselineVersion:
 			return fmt.Errorf("the page is labelled %q, want the version the hub holds", list.ResourceVersion)
-		case len(list.Items) != pageSize || list.Items[0].UID != first.UID || list.Items[pageSize-1].UID != last.UID:
-			return fmt.Errorf("the page holds %d workflows from %s to %s, want %d from %s to %s", len(list.Items), list.Items[0].Name, list.Items[len(list.Items)-1].Name, pageSize, first.Name, last.Name)
-		case fields == "summary" && withNodes != 0:
-			return fmt.Errorf("a summary page carries nodes for %d workflows", withNodes)
-		case fields == "full" && withNodes != expectedOffloaded(expected[offset:offset+pageSize]):
-			return fmt.Errorf("%d workflows of the page carry nodes, want %d offloaded ones", withNodes, expectedOffloaded(expected[offset:offset+pageSize]))
+		case len(list.Items) != pageSize || list.Items[0].UID != first || list.Items[pageSize-1].UID != last:
+			return fmt.Errorf("the page holds %d workflows from %s to %s, want %d from %s to %s", len(list.Items), list.Items[0].UID, list.Items[len(list.Items)-1].UID, pageSize, first, last)
+		case fields == "summary" && (inline != 0 || hydratedOffload != 0):
+			return fmt.Errorf("a summary page carries nodes for %d workflows", inline+hydratedOffload)
+		case fields == "full" && missing != 0:
+			return fmt.Errorf("%d offloaded workflows of the page were not hydrated", missing)
+		case fields == "full" && hydratedOffload != expectedOffloaded(expected[offset:offset+pageSize]):
+			return fmt.Errorf("%d workflows of the page were hydrated, want %d offloaded ones", hydratedOffload, expectedOffloaded(expected[offset:offset+pageSize]))
 		}
 		return nil
 	}})
 	w.Check("page_is_served_at_the_hub_version_hydrated_and_in_order", err == nil, "%v", err)
 	require.NoError(t, err)
+}
+
+// servedPage is a page as the server returns it: sorted as the server sorts each page.
+func servedPage(page []*wfv1.Workflow) wfv1.Workflows {
+	sorted := make(wfv1.Workflows, len(page))
+	for i := range page {
+		sorted[i] = *page[i]
+	}
+	sort.Sort(sorted)
+	return sorted
 }
 
 // expectedOffloaded is how many of the workflows have offloaded nodes.
@@ -535,7 +559,7 @@ func (r *baselineRig) measureHub(t *testing.T, s *harness.Session, dimension str
 			unsub()
 		}
 		require.NoError(t, err)
-		require.Equal(t, viewers, r.subscribers())
+		require.Zero(t, r.subscribers())
 	}
 
 	w := r.begin(s, "hub_subscribe", "starts a watch from the present, which reads every workflow of the scope the hub holds for the new subscriber",
@@ -573,6 +597,7 @@ func (r *baselineRig) measureWatches(t *testing.T, s *harness.Session, dimension
 
 func (r *baselineRig) measureWatch(t *testing.T, s *harness.Session, dimension string, loadSeconds float64, name string, clients, gap int) {
 	t.Helper()
+	before := r.native.count()
 	listRequest := func(namespace string) *workflowpkg.WorkflowListRequest {
 		return &workflowpkg.WorkflowListRequest{Namespace: namespace, ListOptions: &metav1.ListOptions{}}
 	}
@@ -631,7 +656,11 @@ func (r *baselineRig) measureWatch(t *testing.T, s *harness.Session, dimension s
 		if gap == 0 {
 			// The hub serves the stream; the change that follows is delivered by it.
 			require.Eventually(t, func() bool { return r.subscribers() == 1 }, 10*time.Second, 5*time.Millisecond)
-			if err := r.hub.Update(changed[0]); err != nil {
+			wf := r.byNamespace[namespace][i%len(r.byNamespace[namespace])].DeepCopy()
+			wf.ResourceVersion = fmt.Sprintf("%s-%d", name, i)
+			wf.Status.Message = "changed after the watch"
+			changed = append(changed, wf)
+			if err := r.hub.Update(wf); err != nil {
 				return err
 			}
 		} else {
@@ -669,17 +698,17 @@ func (r *baselineRig) measureWatch(t *testing.T, s *harness.Session, dimension s
 		}
 		return nil
 	}})
-	w.Fact("native_watch_requests_total", strconv.Itoa(r.native.count()), "count")
+	w.Fact("native_watch_requests_total", strconv.Itoa(r.native.count()-before), "count")
 	w.Fact("watches_started_total", strconv.Itoa(int(watches.Load())), "count")
 	expectedFallbacks := 0
 	if gap > 0 {
 		expectedFallbacks = clients * 2 * w.Repetitions
 	}
 	w.Check("the_client_set_matches_a_fresh_list", err == nil, "%v", err)
-	w.Check("native_fallbacks_are_counted", r.native.count() == expectedFallbacks, "%d Kubernetes watches for %d watches started, want %d", r.native.count(), watches.Load(), expectedFallbacks)
+	w.Check("native_fallbacks_are_counted", r.native.count()-before == expectedFallbacks, "%d Kubernetes watches for %d watches started, want %d", r.native.count()-before, watches.Load(), expectedFallbacks)
 	w.Check("no_stream_is_left_open", r.subscribers() == 0, "%d subscribers remain", r.subscribers())
 	require.NoError(t, err)
-	require.Equal(t, expectedFallbacks, r.native.count())
+	require.Equal(t, expectedFallbacks, r.native.count()-before)
 	require.Zero(t, r.subscribers())
 }
 

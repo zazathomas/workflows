@@ -109,13 +109,10 @@ eval "$(revision)"
 status=0
 go_container "$go" sh -c '
 	set -eu
-	go test -count=1 -p 1 -timeout "${PHASE1_BASELINE_RUN_LIMIT}s" -run "^TestPhase1Baseline$" \
-		./server/workflow/store ./runner/broker ./server/workflow > /tmp/workloads.log 2>&1 || {
-		cat /tmp/workloads.log >&2
-		exit 1
-	}
-	grep -E "^(ok|FAIL|---)" /tmp/workloads.log || true
-	go run ./hack/phase1-baseline/tool validate "$PHASE1_BASELINE_OUT" --profile "$PHASE1_BASELINE_PROFILE"
+	# Verbose output streams each workload as it is measured, so a long run can be followed.
+	go test -count=1 -p 1 -v -timeout "${PHASE1_BASELINE_RUN_LIMIT}s" -run "^TestPhase1Baseline$" \
+		./server/workflow/store ./runner/broker ./server/workflow || exit 1
+	go run ./hack/phase1-baseline/tool validate --profile "$PHASE1_BASELINE_PROFILE" "$PHASE1_BASELINE_OUT"
 ' &
 pid=$!
 i=0

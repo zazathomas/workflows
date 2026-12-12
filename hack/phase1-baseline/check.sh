@@ -13,6 +13,6 @@ go_container phase1-baseline-check sh -c '
 	set -eu
 	go test -count=1 ./hack/phase1-baseline/...
 	for profile in full smoke; do
-		go run ./hack/phase1-baseline/tool validate "hack/phase1-baseline/results/$profile" --profile "$profile"
+		go run ./hack/phase1-baseline/tool validate --profile "$profile" "hack/phase1-baseline/results/$profile"
 	done
 '

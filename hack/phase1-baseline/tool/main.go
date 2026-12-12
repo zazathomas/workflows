@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/argoproj/argo-workflows/v4/hack/phase1-baseline/harness"
 )
@@ -47,6 +48,26 @@ func run(args []string) error {
 	}
 }
 
+// valueOptions are the options that take a value; every other option stands alone.
+var valueOptions = map[string]bool{"--profile": true, "--json": true}
+
+// split separates the options from the positional arguments, so an option may
+// follow the directory it applies to: go run passes the arguments as given.
+func split(args []string) (options, positional []string) {
+	for i := 0; i < len(args); i++ {
+		if !strings.HasPrefix(args[i], "-") {
+			positional = append(positional, args[i])
+			continue
+		}
+		options = append(options, args[i])
+		if valueOptions[args[i]] && i+1 < len(args) {
+			i++
+			options = append(options, args[i])
+		}
+	}
+	return options, positional
+}
+
 func usage() error {
 	return fmt.Errorf("usage: phase1-baseline validate <results-dir> [--profile smoke|full]\n" +
 		"       phase1-baseline compare <baseline-dir> <candidate-dir> [--json <file>] [--strict]")
@@ -55,16 +76,17 @@ func usage() error {
 func validate(args []string) error {
 	flags := flag.NewFlagSet("validate", flag.ContinueOnError)
 	profile := flags.String("profile", harness.Smoke, "profile the results must have measured: smoke or full")
-	if err := flags.Parse(args); err != nil {
+	options, positional := split(args)
+	if err := flags.Parse(options); err != nil {
 		return err
 	}
-	if flags.NArg() != 1 {
+	if len(positional) != 1 {
 		return usage()
 	}
 	if *profile != harness.Smoke && *profile != harness.Full {
 		return fmt.Errorf("--profile must be %s or %s", harness.Smoke, harness.Full)
 	}
-	dir := flags.Arg(0)
+	dir := positional[0]
 	if err := harness.ValidateDir(dir, *profile); err != nil {
 		return err
 	}
@@ -87,13 +109,14 @@ func compare(args []string) error {
 	flags := flag.NewFlagSet("compare", flag.ContinueOnError)
 	out := flags.String("json", "", "also write the comparison to this file")
 	strict := flags.Bool("strict", false, "exit 1 when a comparable comparison flags anything, or when the runs are not comparable")
-	if err := flags.Parse(args); err != nil {
+	options, positional := split(args)
+	if err := flags.Parse(options); err != nil {
 		return err
 	}
-	if flags.NArg() != 2 {
+	if len(positional) != 2 {
 		return usage()
 	}
-	c, err := harness.Compare(flags.Arg(0), flags.Arg(1))
+	c, err := harness.Compare(positional[0], positional[1])
 	if err != nil {
 		return err
 	}

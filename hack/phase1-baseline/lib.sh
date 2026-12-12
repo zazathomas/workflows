@@ -29,17 +29,27 @@ build_volume=${PHASE1_BASELINE_GO_BUILD_CACHE:-workflows-go-cache}
 # revision records what the workloads measure: the commit, whether the tree
 # differs from it, and a digest of the production code under test, so two
 # results are known to have measured the same code whatever their commits say.
+# The variables are exported: the container receives them by name.
 revision() {
-	echo "PHASE1_BASELINE_REVISION=$(git -C "$repo" rev-parse HEAD 2>/dev/null || echo unknown)"
+	echo "export PHASE1_BASELINE_REVISION='$(git -C "$repo" rev-parse HEAD 2>/dev/null || echo unknown)'"
 	if [ -z "$(git -C "$repo" status --porcelain 2>/dev/null)" ]; then
-		echo 'PHASE1_BASELINE_TREE=clean'
+		echo "export PHASE1_BASELINE_TREE='clean'"
 	else
-		echo 'PHASE1_BASELINE_TREE=dirty'
+		echo "export PHASE1_BASELINE_TREE='dirty'"
 	fi
 	subject='server/workflow runner/broker persist/sqldb workflow/hydrator workflow/packer'
-	digest=$(cd "$repo" && find $subject -name '*.go' ! -name '*_test.go' | sort | xargs sha256sum | sha256sum | cut -d' ' -f1)
-	echo "PHASE1_BASELINE_SUBJECT='$subject'"
-	echo "PHASE1_BASELINE_SUBJECT_DIGEST=sha256:$digest"
+	# The digest covers the production Go sources alone, listed in a fixed
+	# byte order with repository-relative paths, so it is the same on every
+	# machine and shell. sha256sum is the Linux name, shasum the macOS one.
+	digest=$(cd "$repo" && { LC_ALL=C find $subject -name '*.go' ! -name '*_test.go' -print || true; } | LC_ALL=C sort | {
+		if command -v sha256sum >/dev/null 2>&1; then
+			sha256sum
+		else
+			shasum -a 256
+		fi
+	} | { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; } | cut -d' ' -f1)
+	echo "export PHASE1_BASELINE_SUBJECT='$subject'"
+	echo "export PHASE1_BASELINE_SUBJECT_DIGEST='sha256:$digest'"
 }
 
 # go_container runs the arguments inside the Go container, with the repository

@@ -101,7 +101,26 @@ CREATE TABLE IF NOT EXISTS runner_broker_log_chunks (
   job_id text NOT NULL REFERENCES runner_broker_jobs(id) ON DELETE CASCADE,
   attempt int NOT NULL, offset_bytes bigint NOT NULL, data bytea NOT NULL,
   PRIMARY KEY(job_id, attempt, offset_bytes)
-);`
+);
+CREATE TABLE IF NOT EXISTS runner_broker_events (
+  seq bigserial PRIMARY KEY, scope text NOT NULL,
+  created timestamptz NOT NULL DEFAULT clock_timestamp(),
+  operation text NOT NULL, outcome text NOT NULL,
+  identity text NOT NULL DEFAULT '', actor text NOT NULL DEFAULT '',
+  target text NOT NULL DEFAULT '', correlation text NOT NULL DEFAULT '',
+  reason text NOT NULL DEFAULT '', detail text NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS runner_broker_events_scope_seq ON runner_broker_events(scope, seq DESC);
+CREATE INDEX IF NOT EXISTS runner_broker_events_scope_created ON runner_broker_events(scope, created);
+CREATE TABLE IF NOT EXISTS runner_broker_attempts (
+  seq bigserial UNIQUE NOT NULL, job text NOT NULL, scope text NOT NULL,
+  attempt int NOT NULL, worker text NOT NULL DEFAULT '',
+  started timestamptz NOT NULL DEFAULT clock_timestamp(), ended timestamptz,
+  outcome text NOT NULL DEFAULT '',
+  PRIMARY KEY(job, attempt)
+);
+CREATE INDEX IF NOT EXISTS runner_broker_attempts_scope_seq ON runner_broker_attempts(scope, seq DESC);
+CREATE INDEX IF NOT EXISTS runner_broker_attempts_scope_started ON runner_broker_attempts(scope, started);`
 
 // Migrate initializes the broker tables in a dedicated PostgreSQL database.
 func Migrate(ctx context.Context, db *sql.DB) error {
@@ -160,6 +179,13 @@ func (s *Server) expire(ctx context.Context, tx *sql.Tx) (int64, error) {
 		return 0, err
 	}
 	n, _ := r.RowsAffected()
+	// An attempt whose job ended without reporting a result is closed as
+	// expired, so its history never reads as still running.
+	if _, err := tx.ExecContext(ctx, `UPDATE runner_broker_attempts a SET ended=clock_timestamp(), outcome=$2
+		FROM runner_broker_jobs j
+		WHERE a.scope=$1 AND a.job=j.id AND a.ended IS NULL AND j.result IS NOT NULL`, s.scope, attemptExpired); err != nil {
+		return 0, err
+	}
 	return n, nil
 }
 
@@ -447,6 +473,11 @@ func (s *Server) claimPass(ctx context.Context, worker string) (job *api.JobSpec
 	if _, err := tx.ExecContext(ctx, `DELETE FROM runner_broker_log_chunks WHERE job_id=$1 AND attempt<$2`, job.ID, job.Attempt); err != nil {
 		return nil, false, err
 	}
+	// The claim is one attempt in the job's history, recorded in the same
+	// transaction, so a rolled-back claim leaves no attempt behind.
+	if err := startAttempt(ctx, tx, s.scope, job.ID, job.Attempt, worker); err != nil {
+		return nil, false, err
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, false, err
 	}
@@ -507,6 +538,11 @@ func (s *Server) failQueued(ctx context.Context, tx *sql.Tx, jobID, message stri
 		return err
 	} else if n != 1 {
 		return errConflict
+	}
+	// Nothing ran for the job, so it adds no attempt; an attempt that was
+	// already open when its lease ran out is closed rather than left running.
+	if err := closeOpenAttempts(ctx, tx, jobID, 0, attemptAbandoned); err != nil {
+		return err
 	}
 	return tx.Commit()
 }
@@ -712,6 +748,9 @@ func (s *Server) complete(ctx context.Context, worker string, in api.ResultReque
 	}
 	if n != 1 {
 		return errConflict
+	}
+	if err := finishAttempt(ctx, tx, in.JobID, attempt, in.Result.Phase); err != nil {
+		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return err

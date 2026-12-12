@@ -69,12 +69,17 @@ type Config struct {
 	// RetentionHours prunes finished jobs older than this many hours during
 	// Maintain. Zero disables pruning.
 	RetentionHours int
+	// AuditRetentionDays retains administrative events and attempt metadata
+	// for this many days during Maintain. Zero or less selects
+	// DefaultAuditRetentionDays. It is independent of RetentionHours.
+	AuditRetentionDays int
 }
 
 // Server is one broker pool. The credential cipher is nil when the broker
 // runs without a key.
 type Server struct {
 	db                                  *sql.DB
+	auditSink                           auditWriter
 	scope, namespace, pool, pluginToken string
 	notifyChannel                       string
 	admin                               *AdminAuthorizer
@@ -83,6 +88,7 @@ type Server struct {
 	interestSeconds                     int
 	maxQueued                           int
 	retentionHours                      int
+	auditRetentionDays                  int
 	slots                               chan struct{}
 	claimSlots                          chan struct{}
 	adminSlots                          chan struct{}
@@ -112,20 +118,26 @@ func NewServer(db *sql.DB, cfg Config) (*Server, error) {
 		claimWaiters = defaultMaxClaimWaiters
 	}
 	scope := cfg.Namespace + "/" + cfg.Pool
+	auditDays := cfg.AuditRetentionDays
+	if auditDays <= 0 {
+		auditDays = DefaultAuditRetentionDays
+	}
 	s := &Server{
-		db:              db,
-		scope:           scope,
-		namespace:       cfg.Namespace,
-		pool:            cfg.Pool,
-		notifyChannel:   "runner_broker_work_" + api.HashToken(scope)[:16],
-		pluginToken:     cfg.PluginToken,
-		admin:           cfg.Admin,
-		concurrency:     cfg.Concurrency,
-		interestSeconds: interestSeconds(cfg.InterestSeconds),
-		maxQueued:       maxQ,
-		retentionHours:  max(cfg.RetentionHours, 0),
-		slots:           make(chan struct{}, 128),
-		claimSlots:      make(chan struct{}, claimWaiters),
+		db:                 db,
+		auditSink:          auditSinkFor(db),
+		scope:              scope,
+		namespace:          cfg.Namespace,
+		pool:               cfg.Pool,
+		notifyChannel:      "runner_broker_work_" + api.HashToken(scope)[:16],
+		pluginToken:        cfg.PluginToken,
+		admin:              cfg.Admin,
+		concurrency:        cfg.Concurrency,
+		interestSeconds:    interestSeconds(cfg.InterestSeconds),
+		maxQueued:          maxQ,
+		retentionHours:     max(cfg.RetentionHours, 0),
+		auditRetentionDays: auditDays,
+		slots:              make(chan struct{}, 128),
+		claimSlots:         make(chan struct{}, claimWaiters),
 		// Admin requests (fleet views and log tails) have their own slots, so
 		// viewers can never crowd out worker heartbeats, claims and results.
 		adminSlots: make(chan struct{}, 64),
@@ -299,6 +311,13 @@ func (s *Server) Mint(ctx context.Context, ttl time.Duration) (string, error) {
 		return "", errCapacity
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO runner_broker_tokens(hash,scope,expires) VALUES($1,$2,clock_timestamp()+make_interval(secs=>$3))`, api.HashToken(token), s.scope, ttl.Seconds()); err != nil {
+		return "", err
+	}
+	attr := auditAttributionFrom(ctx)
+	if err = recordAuditEvent(ctx, tx, s.scope, auditEvent{
+		operation: opTokenMint, outcome: outcomeSuccess, identity: identityBrokerAdmin,
+		actor: attr.actor, correlation: attr.correlation, target: api.HashToken(token),
+	}); err != nil {
 		return "", err
 	}
 	return token, tx.Commit()
@@ -666,6 +685,14 @@ func (s *Server) enrol(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	// Enrollment is authenticated by the join token alone, so the identity is
+	// the token and no operator attribution applies.
+	if err = recordAuditEvent(r.Context(), tx, s.scope, auditEvent{
+		operation: opWorkerEnrol, outcome: outcomeSuccess, identity: identityJoinToken, target: id,
+	}); err != nil {
+		writeError(w, err)
+		return
+	}
 	if err = tx.Commit(); err != nil {
 		writeError(w, err)
 		return
@@ -927,5 +954,7 @@ func (s *Server) Maintain(ctx context.Context) error {
 			}
 		}
 	}
-	return nil
+	// Audit retention runs after the job retention and independently of it:
+	// attempt history is kept even when the jobs and logs it describes are gone.
+	return s.pruneAudit(ctx)
 }

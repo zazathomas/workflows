@@ -235,13 +235,13 @@ func TestReloaderReload(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := reloader{broker: b, admin: admin, keyFile: keyFile}
-	if err := r.reload(); err != nil {
+	if err := r.reload(t.Context()); err != nil {
 		t.Fatalf("reload with unchanged files: %v", err)
 	}
 	// A rotated keyring and a widened token set both take effect.
 	write(keyFile, `{"current":"k8","keys":{"k8":"`+k8+`","default":"`+k7+`"}}`)
 	write(tokenFile, `[{"token":"`+strings.Repeat("a", 40)+`","scopes":["fleet:read","logs:read"]}]`)
-	if err := r.reload(); err != nil {
+	if err := r.reload(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	req := httptest.NewRequest(http.MethodGet, broker.AdminPathPrefix+"fleet", nil)
@@ -257,7 +257,7 @@ func TestReloaderReload(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			write(tc.path, tc.content)
-			err := r.reload()
+			err := r.reload(t.Context())
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("error = %v, want it to mention %q", err, tc.want)
 			}
@@ -275,14 +275,14 @@ func TestReloaderReload(t *testing.T) {
 	// Both files broken: one error names both, and both keep their last good state.
 	write(keyFile, "")
 	write(tokenFile, "not json")
-	err = r.reload()
+	err = r.reload(t.Context())
 	if err == nil || !strings.Contains(err.Error(), "admin tokens unchanged") || !strings.Contains(err.Error(), "credential keys unchanged") {
 		t.Fatalf("error = %v, want both failures", err)
 	}
 	// A missing keyring file is reported, and a reloader without a key file
 	// or admin authorizer has nothing to do.
 	write(keyFile, k7)
-	if err := (reloader{broker: b}).reload(); err != nil {
+	if err := (reloader{broker: b}).reload(t.Context()); err != nil {
 		t.Fatalf("nothing to reload: %v", err)
 	}
 }

@@ -35,10 +35,13 @@ const (
 	ScopeLogsRead Scope = "logs:read"
 	// ScopeTokensWrite manages join tokens independently of worker lifecycle actions.
 	ScopeTokensWrite Scope = "tokens:write"
+	// ScopeAuditRead exports this pool's administrative events and attempt
+	// history: GET /v1/admin/audit and GET /v1/admin/audit/attempts.
+	ScopeAuditRead Scope = "audit:read"
 )
 
 // AdminScopes lists every scope, in the order the token file documents them.
-var AdminScopes = []Scope{ScopeFleetRead, ScopeFleetWrite, ScopeCredentialsRead, ScopeCredentialsWrite, ScopeLogsRead, ScopeTokensWrite}
+var AdminScopes = []Scope{ScopeFleetRead, ScopeFleetWrite, ScopeCredentialsRead, ScopeCredentialsWrite, ScopeLogsRead, ScopeTokensWrite, ScopeAuditRead}
 
 // AdminTokenEntry is one entry of BROKER_ADMIN_TOKENS_FILE, a JSON array such
 // as [{"token":"...","scopes":["fleet:read","logs:read"]}].

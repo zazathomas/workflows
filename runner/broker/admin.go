@@ -161,6 +161,14 @@ func adminRoute(rest, method string) (Scope, int) {
 			return ScopeLogsRead, 0
 		}
 		return ScopeFleetRead, 0
+	case rest == "audit", strings.HasPrefix(rest, "audit/"):
+		if method != http.MethodGet {
+			return "", http.StatusMethodNotAllowed
+		}
+		if rest != "audit" && rest != "audit/events" && rest != "audit/attempts" {
+			return "", http.StatusNotFound
+		}
+		return ScopeAuditRead, 0
 	case rest == "credentials" || strings.HasPrefix(rest, "credentials/"):
 		switch method {
 		case http.MethodGet:
@@ -196,6 +204,9 @@ func (s *Server) serveAdmin(w http.ResponseWriter, r *http.Request) {
 		writeAdminAuthError(w, err)
 		return
 	}
+	// The sanitized actor and correlation travel with the request from here
+	// on, so an event and a denial both read the same attribution.
+	r = r.WithContext(withAuditAttribution(r.Context(), r))
 	scope, status := adminRoute(rest, r.Method)
 	if status == http.StatusNotFound {
 		http.NotFound(w, r)
@@ -206,6 +217,9 @@ func (s *Server) serveAdmin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err = scopes.require(scope); err != nil {
+		// A denial is kept apart from the mutation it refused, and never
+		// changes the answer the caller receives.
+		s.recordDenial(r.Context(), r, scope)
 		writeAdminAuthError(w, err)
 		return
 	}
@@ -230,6 +244,8 @@ func (s *Server) serveAdmin(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(raw)
 	case rest == "logs":
 		s.serveAdminLogs(w, r)
+	case rest == "audit" || strings.HasPrefix(rest, "audit/"):
+		s.serveAdminAudit(w, r, strings.TrimPrefix(rest, "audit"))
 	case rest == "credentials" || strings.HasPrefix(rest, "credentials/"):
 		s.serveAdminCredentials(w, r, strings.TrimPrefix(rest, "credentials"))
 	case strings.HasPrefix(rest, "workers/"):
@@ -662,11 +678,17 @@ func (s *Server) setWorkerDraining(ctx context.Context, id string, draining bool
 		enrolled time.Time
 		lastSeen sql.NullTime
 	)
-	err := s.db.QueryRowContext(ctx, `UPDATE runner_broker_workers SET draining=$3
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return ws, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	err = tx.QueryRowContext(ctx, `UPDATE runner_broker_workers SET draining=$3
 		WHERE id=$1 AND scope=$2 AND active
 		RETURNING id, labels, active, draining, hostname, version, flavour, enrolled, last_seen`, id, s.scope, draining).
 		Scan(&ws.ID, &labels, &ws.Active, &ws.Draining, &ws.Hostname, &ws.Version, &ws.Flavour, &enrolled, &lastSeen)
 	if errors.Is(err, sql.ErrNoRows) {
+		_ = tx.Rollback()
 		var exists bool
 		if qErr := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM runner_broker_workers WHERE id=$1 AND scope=$2)`, id, s.scope).Scan(&exists); qErr != nil {
 			return ws, qErr
@@ -677,6 +699,22 @@ func (s *Server) setWorkerDraining(ctx context.Context, id string, draining bool
 		return ws, errNotFound
 	}
 	if err != nil {
+		return ws, err
+	}
+	// The state change and the event that records it commit together, so a
+	// rolled-back drain leaves neither a draining worker nor a success.
+	op := opWorkerResume
+	if draining {
+		op = opWorkerDrain
+	}
+	attr := auditAttributionFrom(ctx)
+	if err := recordAuditEvent(ctx, tx, s.scope, auditEvent{
+		operation: op, outcome: outcomeSuccess, identity: identityBrokerAdmin,
+		actor: attr.actor, correlation: attr.correlation, target: id,
+	}); err != nil {
+		return ws, err
+	}
+	if err := tx.Commit(); err != nil {
 		return ws, err
 	}
 	ws.Labels = []string(labels)
@@ -700,7 +738,12 @@ func (s *Server) revokeWorker(ctx context.Context, id string) (WorkerStatus, err
 		enrolled time.Time
 		lastSeen sql.NullTime
 	)
-	err := s.db.QueryRowContext(ctx, `UPDATE runner_broker_workers SET active=false, draining=false
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return ws, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	err = tx.QueryRowContext(ctx, `UPDATE runner_broker_workers SET active=false, draining=false
 		WHERE id=$1 AND scope=$2
 		RETURNING id, labels, active, draining, hostname, version, flavour, enrolled, last_seen`, id, s.scope).
 		Scan(&ws.ID, &labels, &ws.Active, &ws.Draining, &ws.Hostname, &ws.Version, &ws.Flavour, &enrolled, &lastSeen)
@@ -708,6 +751,16 @@ func (s *Server) revokeWorker(ctx context.Context, id string) (WorkerStatus, err
 		return ws, errNotFound
 	}
 	if err != nil {
+		return ws, err
+	}
+	attr := auditAttributionFrom(ctx)
+	if err := recordAuditEvent(ctx, tx, s.scope, auditEvent{
+		operation: opWorkerRevoke, outcome: outcomeSuccess, identity: identityBrokerAdmin,
+		actor: attr.actor, correlation: attr.correlation, target: id,
+	}); err != nil {
+		return ws, err
+	}
+	if err := tx.Commit(); err != nil {
 		return ws, err
 	}
 	ws.Labels = []string(labels)

@@ -37,7 +37,8 @@ Each component follows the same steps, and a failure in any one of them leaves t
 2. For each platform digest, `hack/verify-release-image.sh` pulls the exact digest, confirms the pulled image reports that platform and digest, and scans it for `HIGH` or `CRITICAL` vulnerabilities.
 3. The script generates the digest's CycloneDX SBOM, signs the digest, and attaches the SBOM as an attestation.
 4. It then verifies the signature and the attestation against the expected identity, the workflow file for this release tag, and the GitHub OIDC issuer, and checks that each verified payload names the same digest as its subject.
-   The attested predicate must equal the SBOM that was just generated, so an older or foreign SBOM stored beside the digest does not count.
+   At least one attested predicate must equal the SBOM that was just generated, so an older or foreign SBOM stored beside the digest does not count.
+   A rerun leaves the previous attestation for the same digest in place; it does not block promotion, while an attestation for another digest does.
 5. Only after all of these pass does it write the platform's evidence record: digest, platform, scanner, SBOM checksum, identity, issuer, and verified subjects.
    The run keeps the evidence records and SBOMs of every platform as the `release-evidence-<component>` artifact.
 6. `hack/promote-release-index.sh` reads the two evidence records, rejects a missing or incomplete record, a record verified for another signing identity, and an SBOM that no longer matches its checksum, and requires a dry run of the index to hold exactly those two digests with their platforms.

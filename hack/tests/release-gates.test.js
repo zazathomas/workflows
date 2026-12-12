@@ -52,8 +52,9 @@ case "$*" in
       arch=$(cat "$RELEASE_GATE_STATE.pulled" 2>/dev/null || echo "$RELEASE_GATE_ARCH")
       echo "\${platform:-linux/$arch}"
     else
+      for target; do :; done
       pulled=$(state '.pulled // empty')
-      jq -n --arg p "\${pulled:-$image@$RELEASE_GATE_DIGEST}" '[$p]'
+      jq -n --arg p "\${pulled:-$target}" '[$p]'
     fi ;;
   'run '*)
     log "$*"
@@ -64,7 +65,7 @@ case "$*" in
       [[ $1 == *:/artifacts ]] && artifacts=$(printf '%s' "$1" | sed 's#:/artifacts$##')
       shift
     done
-    [[ -z $out || -z $artifacts || "$(state '.sbomWrite // true')" == false ]] \
+    [[ -z $out || -z $artifacts || "$(state '.sbomWrite == false')" == true ]] \
       || printf '{"bomFormat":"CycloneDX"}\n' > "$artifacts/$(basename "$out")" ;;
   *) echo "unexpected docker call: $*" >&2; exit 99 ;;
 esac
@@ -95,13 +96,25 @@ case "$1" in
     # carries a different document, as the state file requests.
     mode=$(state '.attestationPredicate // empty')
     args=(--arg d "\${subject:-$digest}" --arg t "$type" --arg mode "$mode")
-    [[ -n $mode ]] || args+=(--slurpfile p "$(cat "$RELEASE_GATE_STATE.predicate")")
-    stmt=$(jq -cn "\${args[@]}" '
+    args+=(--slurpfile p "$(cat "$RELEASE_GATE_STATE.predicate")")
+    envelope() {
+      jq -cn --arg p "$1" \
+        '{payload: ($p | @base64), payloadType: "application/vnd.in-toto+json", signatures: []}'
+    }
+    envelope "$(jq -cn "\${args[@]}" '
       {subject: [{digest: {sha256: $d}}], predicateType: $t}
-      + if ($mode // "") == "missing" then {}
-        elif ($mode // "") == "mismatch" then {predicate: {bomFormat: "CycloneDX", version: 1}}
-        else {predicate: $p[0]} end')
-    jq -cn --arg p "$stmt" '{payload: ($p | @base64), payloadType: "application/vnd.in-toto+json", signatures: []}' ;;
+      + if $mode == "missing" then {}
+        elif $mode == "mismatch" then {predicate: {bomFormat: "CycloneDX", version: 1}}
+        else {predicate: $p[0]} end')"
+    # A rerun leaves an older attestation for the same digest in the registry,
+    # and a foreign one names another digest.
+    [[ "$(state '.attestationOlder == true')" == true ]] || exit 0
+    envelope "$(jq -cn --arg d "$digest" --arg t "$type" \
+      '{subject: [{digest: {sha256: $d}}], predicateType: $t,
+        predicate: {bomFormat: "CycloneDX", version: 1}}')"
+    [[ "$(state '.attestationForeign == true')" == true ]] || exit 0
+    envelope "$(jq -cn --arg d "$(hex "$arm64")" --arg t "$type" \
+      '{subject: [{digest: {sha256: $d}}], predicateType: $t, predicate: {}}')" ;;
   *) echo "unexpected cosign call: $*" >&2; exit 99 ;;
 esac
 `;
@@ -324,10 +337,11 @@ test('a relative evidence directory still receives the SBOM, which must exist an
   assert.equal(f.calls().some(call => / -v (artifacts|scan-cache):/.test(call)), false);
 
   f.state({sbomWrite: false});
+  const beforeFaults = f.calls().length;
   let result = f.verify();
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /no CycloneDX SBOM for/);
-  assert.equal(f.calls().some(call => call.startsWith('sign')), false);
+  assert.equal(f.calls().slice(beforeFaults).some(call => call.startsWith('sign')), false);
   for (const fault of ['missing', 'mismatch']) {
     f.state({attestationPredicate: fault});
     result = f.verify();
@@ -387,6 +401,8 @@ test('the workflow scan and promotion steps run as written against the stubs', t
   const run = (script, env) => spawnSync('bash', ['-ec', script], {cwd: workspace, env, encoding: 'utf8'});
   for (const component of ['server', 'runner', 'broker']) {
     rmSync(path.join(workspace, 'artifacts'), {recursive: true, force: true});
+    // Each component is judged by the tool calls it makes itself.
+    const first = f.calls().length;
     const scan = run(scanStep, stepEnv(component));
     assert.equal(scan.status, 0, `${component} scan step: ${scan.stderr}`);
     for (const [arch, digest] of [['amd64', amd64], ['arm64', arm64]]) {
@@ -394,13 +410,15 @@ test('the workflow scan and promotion steps run as written against the stubs', t
       assert.equal(record.digest, digest, `${component} ${arch} digest`);
       assert.equal(record.signature.identity, identity, `${component} ${arch} identity`);
     }
-    const smoke = f.calls().filter(call => call.includes(`--entrypoint argo-runner ${image}@${amd64} version`));
+    const smoke = f.calls().slice(first)
+      .filter(call => call.includes(`--entrypoint argo-runner ${image}@${amd64} version`));
     assert.equal(smoke.length, component === 'runner' ? 1 : 0, `${component} runner version smoke test`);
     const promote = run(promoteStep, stepEnv(component));
     assert.equal(promote.status, 0, `${component} promotion step: ${promote.stderr}`);
     assert.ok(promote.stdout.includes(`Published ${image}:4.1.6@${index}`), promote.stdout);
-    assert.ok(f.calls().includes(`sign --yes ${image}@${index}`), `${component} index signature`);
-    assert.ok(f.calls().some(call => call.includes(`verify --certificate-identity ${identity}`) && call.endsWith(` ${image}@${index}`)),
+    const own = f.calls().slice(first);
+    assert.ok(own.includes(`sign --yes ${image}@${index}`), `${component} index signature`);
+    assert.ok(own.some(call => call.includes(`verify --certificate-identity ${identity}`) && call.endsWith(` ${image}@${index}`)),
       `${component} index signature verification`);
   }
   // An unset platform digest stops the loop before any tool runs.
@@ -412,4 +430,21 @@ test('the workflow scan and promotion steps run as written against the stubs', t
   assert.match(missing.stderr, /AMD64: unbound variable/);
   assert.equal(existsSync(path.join(workspace, 'artifacts', 'server-amd64.json')), false);
   assert.deepEqual(f.calls().slice(before), []);
+});
+
+test('a rerun tolerates an older attestation but not one for another digest', t => {
+  const f = fixture(t);
+  f.state({attestationOlder: true});
+  let result = f.verify();
+  assert.equal(result.status, 0, result.stderr);
+  // Only an older attestation, with no attestation of the current SBOM.
+  f.state({attestationOlder: true, attestationPredicate: 'mismatch'});
+  result = f.verify();
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /no verified CycloneDX attestation of this SBOM/);
+  f.state({attestationOlder: true, attestationForeign: true});
+  result = f.verify();
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /no verified CycloneDX attestation of this SBOM/);
+  assert.equal(existsSync(path.join(f.evidence, 'server-amd64.json')), false);
 });

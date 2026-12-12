@@ -91,8 +91,10 @@ signature=$(cosign verify -o json \
 [[ $(jq -r --arg d "$digest" 'all(. == $d)' <<<"$signature") == true ]] \
   || die "no verified signature for $digest"
 
-# The attested predicate must be the SBOM that was just generated for this
-# digest, not an older or foreign document stored beside it.
+# At least one attestation must carry the SBOM that was just generated for
+# this digest. A rerun leaves older valid attestations for the same digest in
+# the registry, which do not block promotion, while any verified attestation
+# for another digest or predicate type does.
 attestations=$(cosign verify-attestation -o json --type cyclonedx \
   --certificate-identity "$identity" --certificate-oidc-issuer "$issuer" \
   "$target" 2>/dev/null | jq -cs --arg d "${digest#sha256:}" --slurpfile sbom "$sbom" '
@@ -101,7 +103,7 @@ attestations=$(cosign verify-attestation -o json --type cyclonedx \
         sbom: ((.predicate | type) == "object" and .predicate == $sbom[0])}]
     | select(length > 0)')
 [[ $(jq -r --arg d "${digest#sha256:}" \
-  'all(.predicateType == "https://cyclonedx.org/bom" and .digest == $d and .sbom)' \
+  'all(.predicateType == "https://cyclonedx.org/bom" and .digest == $d) and any(.sbom)' \
   <<<"$attestations") == true ]] \
   || die "no verified CycloneDX attestation of this SBOM for $digest"
 

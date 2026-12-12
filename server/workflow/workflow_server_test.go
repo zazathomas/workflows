@@ -2544,9 +2544,10 @@ func TestListWorkflowsProjectionPreservesTotals(t *testing.T) {
 	assert.Equal(t, int64(1), counting.projections.Load())
 }
 
-// TestListWorkflowsArchivePageUsesFullRows checks the source fallback: an archived row has no compact
-// read, so a page that reaches the archive is read in full, even for a supported mask.
-func TestListWorkflowsArchivePageUsesFullRows(t *testing.T) {
+// TestListWorkflowsArchivePageProjectsLiveRows checks the mixed source of a page that reaches the
+// archive: its live rows are still read compactly, while the archived rows it appends are read in
+// full, because the archive has no compact read. The page a supported mask selects is unchanged.
+func TestListWorkflowsArchivePageProjectsLiveRows(t *testing.T) {
 	archived := &v1alpha1.Workflow{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:              "run-archived",
@@ -2577,8 +2578,8 @@ func TestListWorkflowsArchivePageUsesFullRows(t *testing.T) {
 
 	assert.Equal(t, want, got)
 	assert.Len(t, got.Items, 5)
-	assert.Zero(t, counting.projections.Load(), "a page reaching the archive must be read in full")
-	assert.Equal(t, int64(1), counting.fullLists.Load())
+	assert.Equal(t, int64(1), counting.projections.Load(), "the live rows of a page reaching the archive are still projected")
+	assert.Zero(t, counting.fullLists.Load(), "the stored live workflows are never decoded for a supported mask")
 }
 
 // TestListWorkflowsUnsupportedFieldsUseFullRows checks the mask fallback: a mask that selects the
@@ -2610,4 +2611,516 @@ func TestListWorkflowsUnsupportedFieldsUseFullRows(t *testing.T) {
 			}
 		})
 	}
+}
+
+const countBudgetInstanceID = "count-budget-instanceid"
+
+// countBudgetLister is the store a list request reads. It counts the full reads, the projection
+// reads and the counts, so a test can state exactly which reads a page costs.
+type countBudgetLister struct {
+	*store.SQLiteStore
+	lists, projections, counts int
+}
+
+func (l *countBudgetLister) ListWorkflows(ctx context.Context, namespace, nameFilter, createdAfter, finishedBefore string, listOptions metav1.ListOptions) (*v1alpha1.WorkflowList, error) {
+	l.lists++
+	return l.SQLiteStore.ListWorkflows(ctx, namespace, nameFilter, createdAfter, finishedBefore, listOptions)
+}
+
+func (l *countBudgetLister) ListWorkflowProjections(ctx context.Context, namespace, nameFilter, createdAfter, finishedBefore string, listOptions metav1.ListOptions) (v1alpha1.Workflows, error) {
+	l.projections++
+	return l.SQLiteStore.ListWorkflowProjections(ctx, namespace, nameFilter, createdAfter, finishedBefore, listOptions)
+}
+
+func (l *countBudgetLister) CountWorkflows(ctx context.Context, namespace, nameFilter, createdAfter, finishedBefore string, listOptions metav1.ListOptions) (int64, error) {
+	l.counts++
+	return l.SQLiteStore.CountWorkflows(ctx, namespace, nameFilter, createdAfter, finishedBefore, listOptions)
+}
+
+// countBudgetArchive answers the archive reads a list request makes and records each request, so a
+// test can tell a requested total from an unnecessary count.
+type countBudgetArchive struct {
+	*mocks.WorkflowArchive
+	mu            sync.Mutex
+	counts        int
+	lists         int
+	hasMores      int
+	countRequests []sutils.ListOptions
+	listRequests  []sutils.ListOptions
+	rows          v1alpha1.Workflows
+}
+
+func newCountBudgetArchive(rows v1alpha1.Workflows) *countBudgetArchive {
+	a := &countBudgetArchive{WorkflowArchive: &mocks.WorkflowArchive{}, rows: rows}
+	a.On("IsEnabled").Return(true)
+	return a
+}
+
+// matching is the archive rows the request's label selector selects, as the SQL archive applies
+// it. The instance ID is part of the selector the server adds, and archived rows carry it too.
+func (a *countBudgetArchive) matching(options sutils.ListOptions) v1alpha1.Workflows {
+	matched := make(v1alpha1.Workflows, 0, len(a.rows))
+	for _, wf := range a.rows {
+		set := labels.Set(wf.Labels)
+		matches := true
+		for _, requirement := range options.LabelRequirements {
+			if !requirement.Matches(set) {
+				matches = false
+				break
+			}
+		}
+		if matches {
+			matched = append(matched, wf)
+		}
+	}
+	return matched
+}
+
+func (a *countBudgetArchive) CountWorkflows(_ context.Context, options sutils.ListOptions) (int64, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.counts++
+	a.countRequests = append(a.countRequests, options)
+	return int64(len(a.matching(options))), nil
+}
+
+// ListWorkflows answers like the SQL archive: a non-positive limit reads to the end, and the
+// offset is a numeric row offset into the rows the selector matches.
+func (a *countBudgetArchive) ListWorkflows(_ context.Context, options sutils.ListOptions) (v1alpha1.Workflows, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.lists++
+	a.listRequests = append(a.listRequests, options)
+	rows := a.matching(options)
+	offset := max(options.Offset, 0)
+	if offset >= len(rows) {
+		return nil, nil
+	}
+	rows = rows[offset:]
+	if options.Limit > 0 && len(rows) > options.Limit {
+		rows = rows[:options.Limit]
+	}
+	return append(v1alpha1.Workflows(nil), rows...), nil
+}
+
+func (a *countBudgetArchive) HasMoreWorkflows(_ context.Context, options sutils.ListOptions) (bool, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.hasMores++
+	return len(a.matching(options)) > max(options.Offset, 0)+max(options.Limit, 0), nil
+}
+
+func (a *countBudgetArchive) lastRequest(t *testing.T) sutils.ListOptions {
+	t.Helper()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	require.NotEmpty(t, a.listRequests)
+	return a.listRequests[len(a.listRequests)-1]
+}
+
+func (a *countBudgetArchive) lastCountRequest(t *testing.T) sutils.ListOptions {
+	t.Helper()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	require.NotEmpty(t, a.countRequests)
+	return a.countRequests[len(a.countRequests)-1]
+}
+
+// haveMores is how many continuation probes the archive served. A page that reads its archive rows
+// learns its continuation from them, so only a live page full at the live boundary probes the
+// archive on its own.
+func (a *countBudgetArchive) haveMores() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.hasMores
+}
+
+// countBudgetFixture holds live workflows in one namespace and a store that counts its reads.
+type countBudgetFixture struct {
+	instanceIDService instanceid.Service
+	store             *store.SQLiteStore
+	lister            *countBudgetLister
+	wfClient          *v1alpha.Clientset
+	ctx               context.Context
+	offloads          *mocks.OffloadNodeStatusRepo
+	workflows         []*v1alpha1.Workflow
+}
+
+func newCountBudgetFixture(t *testing.T, live int) *countBudgetFixture {
+	t.Helper()
+	instanceIDService := instanceid.NewService(countBudgetInstanceID)
+	inner, err := store.NewSQLiteStore(instanceIDService)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = inner.Close() })
+	base := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
+	workflows := make([]*v1alpha1.Workflow, 0, live)
+	for i := range live {
+		started := metav1.NewTime(base.Add(-time.Duration(i) * time.Minute))
+		wf := &v1alpha1.Workflow{
+			ObjectMeta: metav1.ObjectMeta{
+				UID:               k8stypes.UID(fmt.Sprintf("uid-%02d", i)),
+				Name:              fmt.Sprintf("run-%02d", i),
+				Namespace:         "team-00",
+				ResourceVersion:   fmt.Sprintf("rv-%02d", i),
+				CreationTimestamp: started,
+				Labels:            map[string]string{common.LabelKeyControllerInstanceID: countBudgetInstanceID},
+			},
+			Status: v1alpha1.WorkflowStatus{Phase: v1alpha1.WorkflowSucceeded, StartedAt: started},
+		}
+		require.NoError(t, inner.Add(wf))
+		workflows = append(workflows, wf)
+	}
+	wfClient := v1alpha.NewClientset()
+	offloads := &mocks.OffloadNodeStatusRepo{}
+	offloads.On("IsEnabled").Return(false)
+	return &countBudgetFixture{
+		instanceIDService: instanceIDService,
+		store:             inner,
+		lister:            &countBudgetLister{SQLiteStore: inner},
+		wfClient:          wfClient,
+		ctx:               baselineCaller(t, wfClient),
+		offloads:          offloads,
+		workflows:         workflows,
+	}
+}
+
+func (f *countBudgetFixture) server(archive sqldb.WorkflowArchive, lister store.WorkflowLister, wfStore store.WorkflowStore) *workflowServer {
+	namespaceAll := metav1.NamespaceAll
+	return NewServer(f.ctx, f.instanceIDService, f.offloads, archive, f.wfClient, lister, wfStore,
+		workflowtemplate.NewClientStore(), clusterworkflowtemplate.NewClientStore(), nil, &namespaceAll, nil).(*workflowServer)
+}
+
+// labelLive sets a label on every live workflow, so a list can be scoped by a selector.
+func (f *countBudgetFixture) labelLive(t *testing.T, key, value string) {
+	t.Helper()
+	for _, wf := range f.workflows {
+		wf.Labels[key] = value
+		require.NoError(t, f.store.Update(wf))
+	}
+}
+
+func countBudgetArchivedRows() v1alpha1.Workflows {
+	base := time.Date(2026, 5, 1, 9, 0, 0, 0, time.UTC)
+	rows := make(v1alpha1.Workflows, 0, 3)
+	for i := range 3 {
+		started := metav1.NewTime(base.Add(-time.Duration(i) * time.Minute))
+		rows = append(rows, v1alpha1.Workflow{
+			ObjectMeta: metav1.ObjectMeta{
+				UID:               k8stypes.UID(fmt.Sprintf("archived-uid-%d", i)),
+				Name:              fmt.Sprintf("archived-%d", i),
+				Namespace:         "team-00",
+				CreationTimestamp: started,
+				Labels:            map[string]string{common.LabelKeyControllerInstanceID: countBudgetInstanceID},
+			},
+			Status: v1alpha1.WorkflowStatus{Phase: v1alpha1.WorkflowSucceeded, StartedAt: started},
+		})
+	}
+	return rows
+}
+
+func listPageRequest(limit int64, continueToken string) *workflowpkg.WorkflowListRequest {
+	return &workflowpkg.WorkflowListRequest{
+		Namespace:   "team-00",
+		ListOptions: &metav1.ListOptions{Limit: limit, Continue: continueToken},
+	}
+}
+
+// TestListWorkflowsPagesWithoutCounts checks the page budget: a page that lies within the live
+// workflows, and a page that ends exactly at their last one, are read without counting the scope or
+// touching the archive. Only an offset past every live workflow, which has to be translated into
+// the archive's numeric offset, is counted.
+func TestListWorkflowsPagesWithoutCounts(t *testing.T) {
+	f := newCountBudgetFixture(t, 5)
+	archive := newCountBudgetArchive(nil)
+	server := f.server(archive, f.lister, nil)
+
+	first, err := server.ListWorkflows(f.ctx, listPageRequest(2, ""))
+	require.NoError(t, err)
+	require.Len(t, first.Items, 2)
+	assert.Equal(t, "run-00", first.Items[0].Name)
+	assert.Equal(t, "run-01", first.Items[1].Name)
+	assert.Equal(t, "2", first.Continue)
+	assert.Nil(t, first.RemainingItemCount)
+	assert.Zero(t, f.lister.counts, "a page within the live workflows is not counted")
+	assert.Equal(t, 1, f.lister.lists, "the page is read with one row beyond its limit")
+	assert.Zero(t, archive.counts+archive.lists+archive.haveMores())
+
+	second, err := server.ListWorkflows(f.ctx, listPageRequest(2, "2"))
+	require.NoError(t, err)
+	require.Len(t, second.Items, 2)
+	assert.Equal(t, "run-02", second.Items[0].Name)
+	assert.Equal(t, "run-03", second.Items[1].Name)
+	assert.Equal(t, "4", second.Continue)
+	assert.Zero(t, f.lister.counts)
+	assert.Equal(t, 2, f.lister.lists)
+
+	// A short live page ends at the last live workflow: the archive offset is zero, so its numeric
+	// offset needs no count either, and an empty archive has no continuation.
+	last, err := server.ListWorkflows(f.ctx, listPageRequest(2, "4"))
+	require.NoError(t, err)
+	require.Len(t, last.Items, 1)
+	assert.Equal(t, "run-04", last.Items[0].Name)
+	assert.Empty(t, last.Continue)
+	assert.Zero(t, f.lister.counts)
+	assert.Equal(t, 3, f.lister.lists)
+	assert.Equal(t, 1, archive.lists)
+	assert.Zero(t, archive.counts)
+
+	// An empty live page at a later offset cannot say how many live workflows it skipped, so it is
+	// counted once to translate the offset.
+	beyond, err := server.ListWorkflows(f.ctx, listPageRequest(2, "8"))
+	require.NoError(t, err)
+	assert.Empty(t, beyond.Items)
+	assert.Empty(t, beyond.Continue)
+	assert.Equal(t, 1, f.lister.counts, "only the live/archive offset translation is counted")
+	assert.Equal(t, 2, archive.lists)
+	assert.Zero(t, archive.counts)
+	assert.Zero(t, archive.haveMores())
+}
+
+// TestListWorkflowsArchivePageWithoutCounts checks a page that reaches the archive: the live page
+// is read with one row beyond its limit, the archive with one row beyond its limit, and the
+// continuation column is the numeric offset the next page starts at.
+func TestListWorkflowsArchivePageWithoutCounts(t *testing.T) {
+	f := newCountBudgetFixture(t, 5)
+	archive := newCountBudgetArchive(countBudgetArchivedRows())
+	server := f.server(archive, f.lister, nil)
+
+	page, err := server.ListWorkflows(f.ctx, listPageRequest(2, "5"))
+	require.NoError(t, err)
+	require.Len(t, page.Items, 2)
+	assert.Equal(t, "archived-0", page.Items[0].Name)
+	assert.Equal(t, "archived-1", page.Items[1].Name)
+	assert.Equal(t, "7", page.Continue)
+	assert.Equal(t, 1, f.lister.counts, "the empty live page is counted to translate the offset")
+	request := archive.lastRequest(t)
+	assert.Equal(t, 0, request.Offset)
+	assert.Equal(t, 3, request.Limit, "the archive is read with one row beyond the page")
+	assert.Equal(t, 1, archive.lists)
+	assert.Zero(t, archive.haveMores())
+
+	// The last archived row fills the page without another one following it.
+	tail, err := server.ListWorkflows(f.ctx, listPageRequest(2, "7"))
+	require.NoError(t, err)
+	require.Len(t, tail.Items, 1)
+	assert.Equal(t, "archived-2", tail.Items[0].Name)
+	assert.Empty(t, tail.Continue)
+	assert.Equal(t, 2, f.lister.counts)
+	request = archive.lastRequest(t)
+	assert.Equal(t, 2, request.Offset)
+	assert.Equal(t, 3, request.Limit)
+	assert.Equal(t, 2, archive.lists)
+}
+
+// TestListWorkflowsFullLivePageProbesTheArchiveForContinuation covers the live boundary a page can
+// land on exactly: the live rows fill the page and none follows them, so the continuation is the
+// archive's first row, learned by a probe rather than a count of either source.
+func TestListWorkflowsFullLivePageProbesTheArchiveForContinuation(t *testing.T) {
+	f := newCountBudgetFixture(t, 2)
+	archive := newCountBudgetArchive(countBudgetArchivedRows())
+	server := f.server(archive, f.lister, nil)
+
+	page, err := server.ListWorkflows(f.ctx, listPageRequest(2, ""))
+	require.NoError(t, err)
+	require.Len(t, page.Items, 2)
+	assert.Equal(t, "2", page.Continue)
+	assert.Zero(t, f.lister.counts)
+	assert.Zero(t, archive.counts)
+	assert.Zero(t, archive.lists, "the page itself holds no archived row")
+	assert.Equal(t, 1, archive.haveMores(), "only the continuation probes the archive")
+
+	next, err := server.ListWorkflows(f.ctx, listPageRequest(2, "2"))
+	require.NoError(t, err)
+	require.Len(t, next.Items, 2)
+	assert.Equal(t, "archived-0", next.Items[0].Name)
+	assert.Equal(t, "archived-1", next.Items[1].Name)
+	assert.Equal(t, "4", next.Continue)
+	assert.Equal(t, 1, f.lister.counts)
+	assert.Equal(t, 1, archive.lists)
+}
+
+// TestListWorkflowsRemainingCountKeepsExactTotals checks that a requested total still covers both
+// sources exactly, while the page and archive reads do not ask for an extra row they do not need.
+func TestListWorkflowsRemainingCountKeepsExactTotals(t *testing.T) {
+	f := newCountBudgetFixture(t, 5)
+	archive := newCountBudgetArchive(countBudgetArchivedRows())
+	server := f.server(archive, f.lister, nil)
+	request := func(limit int64, continueToken string) *workflowpkg.WorkflowListRequest {
+		r := listPageRequest(limit, continueToken)
+		r.ListOptions.FieldSelector = "ext.showRemainingItemCount=true"
+		return r
+	}
+
+	// The page lies within the live workflows: the exact total counts both sources, but the archive
+	// is not read and its count is the only archive call.
+	first, err := server.ListWorkflows(f.ctx, request(2, "1"))
+	require.NoError(t, err)
+	require.Len(t, first.Items, 2)
+	require.NotNil(t, first.RemainingItemCount)
+	assert.Equal(t, int64(5), *first.RemainingItemCount)
+	assert.Equal(t, "3", first.Continue)
+	assert.Equal(t, 1, f.lister.counts)
+	assert.Equal(t, 1, archive.counts)
+	assert.Zero(t, archive.lists, "a page within the live workflows does not read the archive")
+
+	// The page reaches the archive: the exact remaining count spans both sources, and the archived
+	// row is read with the exact limit the page needs.
+	across, err := server.ListWorkflows(f.ctx, request(2, "4"))
+	require.NoError(t, err)
+	require.Len(t, across.Items, 2)
+	require.NotNil(t, across.RemainingItemCount)
+	assert.Equal(t, int64(2), *across.RemainingItemCount)
+	assert.Equal(t, "6", across.Continue)
+	assert.Equal(t, 2, f.lister.counts)
+	assert.Equal(t, 2, archive.counts)
+	require.Equal(t, 1, archive.lists)
+	assert.Equal(t, 1, archive.lastRequest(t).Limit, "an exact total needs no extra archived row")
+	countRequest := archive.lastCountRequest(t)
+	assert.Zero(t, countRequest.Limit, "a requested total must not carry the page's limit")
+	assert.Zero(t, countRequest.Offset, "a requested total must not carry the page's offset, which the archive would estimate")
+}
+
+// TestListWorkflowsDeepFilteredTotalsAreExact checks a requested total at a deep offset: the count
+// is requested without the page's limit and offset, so the archive returns an exact number instead
+// of the estimate its deep-offset count would produce, and the label selector still scopes it.
+func TestListWorkflowsDeepFilteredTotalsAreExact(t *testing.T) {
+	f := newCountBudgetFixture(t, 5)
+	f.labelLive(t, "team", "core")
+	base := time.Date(2026, 5, 1, 9, 0, 0, 0, time.UTC)
+	archived := make(v1alpha1.Workflows, 0, 6)
+	for i := range 6 {
+		team := "core"
+		if i >= 4 {
+			team = "other"
+		}
+		started := metav1.NewTime(base.Add(-time.Duration(i) * time.Minute))
+		archived = append(archived, v1alpha1.Workflow{
+			ObjectMeta: metav1.ObjectMeta{
+				UID:               k8stypes.UID(fmt.Sprintf("archived-uid-%d", i)),
+				Name:              fmt.Sprintf("archived-%d", i),
+				Namespace:         "team-00",
+				CreationTimestamp: started,
+				Labels:            map[string]string{common.LabelKeyControllerInstanceID: countBudgetInstanceID, "team": team},
+			},
+			Status: v1alpha1.WorkflowStatus{Phase: v1alpha1.WorkflowSucceeded, StartedAt: started},
+		})
+	}
+	archive := newCountBudgetArchive(archived)
+	server := f.server(archive, f.lister, nil)
+	request := listPageRequest(2, "5")
+	request.ListOptions.FieldSelector = "ext.showRemainingItemCount=true"
+	request.ListOptions.LabelSelector = "team=core"
+
+	page, err := server.ListWorkflows(f.ctx, request)
+	require.NoError(t, err)
+	require.Len(t, page.Items, 2)
+	assert.Equal(t, "archived-0", page.Items[0].Name)
+	assert.Equal(t, "archived-1", page.Items[1].Name)
+	require.NotNil(t, page.RemainingItemCount)
+	// Five live workflows plus the four archived ones the selector matches, less the five skipped
+	// and the two on the page.
+	assert.Equal(t, int64(2), *page.RemainingItemCount)
+	assert.Equal(t, "7", page.Continue)
+	assert.Equal(t, 1, f.lister.counts)
+	assert.Equal(t, 1, archive.counts)
+	countRequest := archive.lastCountRequest(t)
+	assert.Zero(t, countRequest.Limit, "a requested total must not carry the page's limit")
+	assert.Zero(t, countRequest.Offset, "a requested total must not carry the page's offset")
+}
+
+// TestListWorkflowsBoundaryContinuationRespectsSelectors checks the archive probe a page makes when
+// the live rows fill it exactly: the probe is scoped by the request's label selector, so an
+// archived workflow the selector rejects does not invent a continuation.
+func TestListWorkflowsBoundaryContinuationRespectsSelectors(t *testing.T) {
+	for name, tc := range map[string]struct {
+		archiveTeam  string
+		wantContinue string
+	}{
+		"archived workflow does not match": {"other", ""},
+		"archived workflow matches":        {"core", "2"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newCountBudgetFixture(t, 2)
+			f.labelLive(t, "team", "core")
+			archived := countBudgetArchivedRows()
+			for i := range archived {
+				archived[i].Labels["team"] = tc.archiveTeam
+			}
+			archive := newCountBudgetArchive(archived)
+			server := f.server(archive, f.lister, nil)
+			request := listPageRequest(2, "")
+			request.ListOptions.LabelSelector = "team=core"
+
+			page, err := server.ListWorkflows(f.ctx, request)
+			require.NoError(t, err)
+			require.Len(t, page.Items, 2)
+			assert.Equal(t, tc.wantContinue, page.Continue)
+			assert.Zero(t, f.lister.counts, "a full live page is not counted")
+			assert.Zero(t, archive.lists, "the probe returns no rows")
+			assert.Equal(t, 1, archive.haveMores())
+		})
+	}
+}
+
+// TestListWorkflowsUncountedPageAtWatchHub checks the production read: the hub pairs the page with
+// the version it was read at, the live rows are projected for a supported mask, and the page costs
+// no count. An empty page still carries the hub's version, and only an offset past every live
+// workflow is counted to reach the archive.
+func TestListWorkflowsUncountedPageAtWatchHub(t *testing.T) {
+	f := newCountBudgetFixture(t, 5)
+	archive := newCountBudgetArchive(nil)
+	hub := newWorkflowWatchHub(f.ctx, f.store, f.lister, f.store, f.instanceIDService)
+	const version = "count-budget-version-1"
+	objects := make([]any, 0, len(f.workflows))
+	for _, wf := range f.workflows {
+		objects = append(objects, wf)
+	}
+	require.NoError(t, hub.Replace(objects, version))
+	server := f.server(archive, hub, nil)
+	request := func(limit int64, continueToken, selector string) *workflowpkg.WorkflowListRequest {
+		r := listPageRequest(limit, continueToken)
+		r.Fields = "metadata,items.metadata.name,items.status.phase"
+		r.ListOptions.LabelSelector = selector
+		return r
+	}
+
+	page, err := server.ListWorkflows(f.ctx, request(2, "", ""))
+	require.NoError(t, err)
+	require.Len(t, page.Items, 2)
+	assert.Equal(t, "run-00", page.Items[0].Name)
+	assert.Equal(t, "run-01", page.Items[1].Name)
+	assert.Equal(t, "2", page.Continue)
+	assert.Equal(t, version, page.ResourceVersion)
+	assert.Equal(t, 1, f.lister.projections, "the live rows are read from the compact projection")
+	assert.Zero(t, f.lister.counts)
+	assert.Zero(t, archive.counts+archive.lists+archive.haveMores())
+
+	// A page that matches nothing still carries the version it was read at.
+	empty, err := server.ListWorkflows(f.ctx, request(2, "", "team=missing"))
+	require.NoError(t, err)
+	assert.Empty(t, empty.Items)
+	assert.Empty(t, empty.Continue)
+	assert.Equal(t, version, empty.ResourceVersion)
+	assert.Zero(t, f.lister.counts)
+	assert.Equal(t, 1, archive.lists, "an empty page still asks the archive whether it holds the rest of the page")
+
+	// A page that ends exactly at the last live workflow is full from the live rows and is neither
+	// counted nor sent to the archive.
+	tail, err := server.ListWorkflows(f.ctx, request(2, "3", ""))
+	require.NoError(t, err)
+	require.Len(t, tail.Items, 2)
+	assert.Equal(t, "run-03", tail.Items[0].Name)
+	assert.Equal(t, "run-04", tail.Items[1].Name)
+	assert.Empty(t, tail.Continue)
+	assert.Zero(t, f.lister.counts)
+	assert.Equal(t, 1, archive.lists, "a page full of live rows does not read the archive")
+
+	// A page beyond every live workflow needs the live count to translate its offset.
+	beyond, err := server.ListWorkflows(f.ctx, request(2, "9", ""))
+	require.NoError(t, err)
+	assert.Empty(t, beyond.Items)
+	assert.Equal(t, version, beyond.ResourceVersion)
+	assert.Equal(t, 1, f.lister.counts)
+	require.Equal(t, 2, archive.lists)
+	assert.Equal(t, 4, archive.lastRequest(t).Offset)
 }

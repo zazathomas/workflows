@@ -281,6 +281,16 @@ func lookupDuration(name string, def time.Duration) (time.Duration, error) {
 	return d, nil
 }
 
+const (
+	// componentHealthProbeTimeout bounds one optional component probe.
+	componentHealthProbeTimeout = 2 * time.Second
+	// componentHealthCacheTTL is how long one report serves repeated viewers.
+	componentHealthCacheTTL = 15 * time.Second
+	// componentHealthRefreshInterval keeps the report and its metrics current
+	// without an operator polling.
+	componentHealthRefreshInterval = time.Minute
+)
+
 var backoff = wait.Backoff{
 	Steps:    5,
 	Duration: 500 * time.Millisecond,
@@ -409,7 +419,14 @@ func (as *argoServer) Run(ctx context.Context, port int, browserOpenFunc func(st
 	}
 	runView := workflow.NewRunView(wfStore)
 	runnerFleetHandler := runnerfleet.NewHandler(runnerBrokers, as.managedNamespace, wfHydrator, runnerfleet.WithMaxLogStreams(maxLogStreams))
-	httpServer := as.newHTTPServer(ctx, port, artifactServer, allowedHosts, actionHosts, runView, runnerFleetHandler)
+	// Component diagnostics are optional reporting: the checker runs only from
+	// its protected route and the refresh loop below, never on a live request
+	// path, and a failed component leaves the API serving.
+	componentHealth := workflow.NewComponentHealthChecker(componentHealthProbeTimeout, componentHealthCacheTTL)
+	componentHealth.Register("workflow-cache", workflow.CacheSyncProbe(wfStore))
+	componentHealth.Register("workflow-archive", workflow.ArchiveProbe(wfArchive))
+	go componentHealth.Run(ctx, componentHealthRefreshInterval)
+	httpServer := as.newHTTPServer(ctx, port, artifactServer, allowedHosts, actionHosts, runView, runnerFleetHandler, componentHealth)
 
 	// Start listener
 	var conn net.Listener
@@ -519,7 +536,7 @@ func (as *argoServer) newGRPCServer(ctx context.Context, instanceIDService insta
 
 // newHTTPServer returns the HTTP handler to serve HTTP/HTTPS requests. This is implemented
 // using grpc-gateway as a proxy to the gRPC server.
-func (as *argoServer) newHTTPServer(ctx context.Context, port int, artifactServer *artifacts.ArtifactServer, parameterSourceAllowHosts, runActionAllowHosts []string, runView, runnerFleetHandler http.Handler) http.Handler {
+func (as *argoServer) newHTTPServer(ctx context.Context, port int, artifactServer *artifacts.ArtifactServer, parameterSourceAllowHosts, runActionAllowHosts []string, runView, runnerFleetHandler, componentHealth http.Handler) http.Handler {
 	log := logging.RequireLoggerFromContext(ctx)
 	endpoint := fmt.Sprintf("localhost:%d", port)
 	ipKeyFunc := httplimit.IPKeyFunc()
@@ -585,6 +602,9 @@ func (as *argoServer) newHTTPServer(ctx context.Context, port int, artifactServe
 	})
 	mux.Handle("/api/v1/extensions/parameter-options", as.authenticatedHandler(parameterOptionsHandler))
 	mux.Handle("/api/v1/extensions/run-view", as.authenticatedHandler(runView))
+	if componentHealth != nil {
+		mux.Handle(workflow.ComponentHealthPath, as.authenticatedHandler(componentHealth))
+	}
 	mux.Handle("/api/v1/extensions/run-action-policy", as.authenticatedPolicyHandler(runaction.NewPolicyHandler(runActionAllowHosts)))
 	if runnerFleetHandler != nil {
 		resolveFleetNS := func(r *http.Request) string {

@@ -100,6 +100,10 @@ type Server struct {
 	fleetJSON                           []byte
 	fleetExpiry                         time.Time
 	fleetGroup                          singleflight.Group
+	healthMu                            sync.Mutex
+	healthSnap                          *ComponentHealthReport
+	healthExpiry                        time.Time
+	healthGroup                         singleflight.Group
 	workMu                              sync.Mutex
 	workCh                              chan struct{}
 	keyMu                               sync.RWMutex

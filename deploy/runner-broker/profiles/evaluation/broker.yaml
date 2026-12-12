@@ -1,0 +1,147 @@
+# Evaluation profile: one broker in a disposable cluster, for a first trial.
+# It permits image tags and network egress so a trial starts quickly.
+# Do not use it for production data; move to the standard or restricted profile.
+# Replace the image reference, Secrets and namespace before applying.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: runner-broker
+  namespace: runner-system
+  labels:
+    app: runner-broker
+    app.kubernetes.io/component: runner-broker
+  annotations:
+    runner-profiles.argoproj.io/profile: evaluation
+    runner-profiles.argoproj.io/ha: provisional
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: runner-broker
+  template:
+    metadata:
+      labels:
+        app: runner-broker
+        app.kubernetes.io/component: runner-broker
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: broker
+          image: registry.example.com/workflows-runner-broker:replace-me
+          imagePullPolicy: IfNotPresent
+          args: [serve]
+          ports:
+            - name: https
+              containerPort: 8443
+          readinessProbe:
+            tcpSocket:
+              port: https
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          livenessProbe:
+            tcpSocket:
+              port: https
+            initialDelaySeconds: 10
+            periodSeconds: 20
+            timeoutSeconds: 2
+            failureThreshold: 6
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+            seccompProfile:
+              type: RuntimeDefault
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          env:
+            - name: BROKER_NAMESPACE
+              value: builds
+            - name: BROKER_POOL
+              value: build
+            - name: BROKER_CONCURRENCY
+              value: "2"
+            - name: BROKER_DB_MAX_OPEN_CONNS
+              value: "8"
+            - name: BROKER_MAX_QUEUED
+              value: "256"
+            - name: BROKER_MAX_CLAIM_WAITERS
+              value: "128"
+            - name: BROKER_RETENTION_HOURS
+              value: "24"
+            - name: BROKER_INTEREST_SECONDS
+              value: "900"
+            - name: BROKER_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: runner-broker-database
+                  key: url
+            - name: BROKER_PLUGIN_TOKEN_FILE
+              value: /etc/broker-token/token
+            - name: BROKER_TLS_CERT
+              value: /etc/broker-tls/tls.crt
+            - name: BROKER_TLS_KEY
+              value: /etc/broker-tls/tls.key
+            - name: BROKER_ADMIN_TOKENS_FILE
+              value: /etc/broker-admin/tokens.json
+            - name: BROKER_CREDENTIAL_KEY_FILE
+              value: /etc/broker-credential-key/key
+          volumeMounts:
+            - name: broker-tls
+              mountPath: /etc/broker-tls
+              readOnly: true
+            - name: broker-admin
+              mountPath: /etc/broker-admin
+              readOnly: true
+            - name: broker-token
+              mountPath: /etc/broker-token
+              readOnly: true
+            - name: broker-credential-key
+              mountPath: /etc/broker-credential-key
+              readOnly: true
+      volumes:
+        - name: broker-tls
+          secret:
+            secretName: runner-broker-tls
+        - name: broker-admin
+          secret:
+            secretName: runner-broker-admin
+        - name: broker-token
+          secret:
+            secretName: runner-broker-plugin
+        - name: broker-credential-key
+          secret:
+            secretName: runner-broker-credential-key
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: runner-broker
+  namespace: runner-system
+  labels:
+    app: runner-broker
+    app.kubernetes.io/component: runner-broker
+spec:
+  type: ClusterIP
+  selector:
+    app: runner-broker
+  ports:
+    - name: https
+      port: 8443
+      targetPort: https

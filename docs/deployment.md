@@ -67,6 +67,13 @@ For GitOps, commit the patch and your manifest source instead of editing the clu
 Deploy the [standalone runner broker and stock executor plugin](runner-broker.md) for workflows that run on remote Linux hosts.
 The Argo server deployment does not need runner credentials, configuration, or extra RBAC.
 
+## Runner deployment profiles
+
+Start the broker and workers from the [evaluation, standard or restricted profile](runner-profiles.md) instead of the single example manifest.
+The profiles set broker limits, network policy, TLS, quotas, retention and the runner policy together; the guide documents backups, independent component health, provisional HA, upgrade and rollback.
+The evaluation profile is for a disposable cluster only.
+The profiles do not change the server Deployment or the upstream controller, executor and CRDs.
+
 ## Allowlists
 
 Both variables belong on the `argo-server` Deployment, never in the controller ConfigMap or workflow Pods.

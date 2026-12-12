@@ -1,0 +1,19 @@
+{
+    "allowedRegistries": ["ghcr.io"],
+    "requireDigest": true,
+    "allowRoot": false,
+    "allowEgress": false,
+    "runtime": "runsc",
+    "jobSigners": [],
+    "cosignKeys": [],
+    "cosignPath": "cosign",
+    "maxCPUMillis": 2000,
+    "maxMemoryMB": 4096,
+    "defaultCPUMillis": 500,
+    "defaultMemoryMB": 1024,
+    "workspaceMB": 1024,
+    "allowUnenforcedWorkspaceQuota": false,
+    "readOnlyMounts": [],
+    "writableMounts": [],
+    "credentials": []
+}

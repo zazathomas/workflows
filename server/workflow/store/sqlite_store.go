@@ -112,6 +112,10 @@ type SQLiteStore struct {
 
 var _ WorkflowStore = &SQLiteStore{}
 var _ WorkflowLister = &SQLiteStore{}
+var _ WorkflowReader = &SQLiteStore{}
+
+// workflowsByUIDChunk bounds the UIDs one statement binds at a time.
+const workflowsByUIDChunk = 500
 
 func NewSQLiteStore(instanceService instanceid.Service) (*SQLiteStore, error) {
 	pool, err := initDBPool()
@@ -360,6 +364,48 @@ where instanceid = ?
 		return 0, err
 	}
 	return total, nil
+}
+
+// WorkflowsByUID returns the stored workflows with the given UIDs. As in a list, a stored workflow
+// whose JSON does not decode is logged and left out rather than failing the read.
+func (s *SQLiteStore) WorkflowsByUID(ctx context.Context, uids []k8stypes.UID) (wfv1.Workflows, error) {
+	var rows []storedWorkflowRow
+	s.mtx.RLock()
+	defer s.mtx.RUnlock()
+	conn, err := s.pool.Take(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer s.pool.Put(conn)
+	for len(uids) > 0 {
+		chunk := uids
+		if len(chunk) > workflowsByUIDChunk {
+			chunk = chunk[:workflowsByUIDChunk]
+		}
+		uids = uids[len(chunk):]
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")
+		args := make([]any, len(chunk))
+		for i, uid := range chunk {
+			args[i] = string(uid)
+		}
+		// The identity columns are read alongside the JSON for the same reason as in ListWorkflows.
+		err = sqlitex.Execute(conn, `select workflow, uid, name, namespace from argo_workflows where uid in (`+placeholders+`)`, &sqlitex.ExecOptions{
+			Args: args,
+			ResultFunc: func(stmt *sqlite.Stmt) error {
+				rows = append(rows, storedWorkflowRow{
+					raw:       stmt.ColumnText(0),
+					uid:       stmt.ColumnText(1),
+					name:      stmt.ColumnText(2),
+					namespace: stmt.ColumnText(3),
+				})
+				return nil
+			},
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	return decodeWorkflows(ctx, rows), nil
 }
 
 func (s *SQLiteStore) Add(obj any) error {

@@ -86,11 +86,17 @@ func NewServer(ctx context.Context, instanceIDService instanceid.Service, offloa
 		artifactRepositories:  artifactRepositories,
 	}
 	if wfStore != nil && namespace != nil {
-		hub := newWorkflowWatchHub(wfStore)
-		lw := informerutil.WorkflowListWatch(wfClientSet.ArgoprojV1alpha1().Workflows(*namespace), instanceIDService, "api")
-		wfReflector := cache.NewReflector(lw, &wfv1.Workflow{}, hub, reSyncDuration)
-		ws.wfReflector = wfReflector
-		ws.watchHub = hub
+		lister, canList := wfStore.(store.WorkflowLister)
+		reader, canRead := wfStore.(store.WorkflowReader)
+		if canList && canRead {
+			hub := newWorkflowWatchHub(ctx, wfStore, lister, reader, instanceIDService)
+			lw := informerutil.WorkflowListWatch(wfClientSet.ArgoprojV1alpha1().Workflows(*namespace), instanceIDService, "api")
+			wfReflector := cache.NewReflector(lw, &wfv1.Workflow{}, hub, reSyncDuration)
+			ws.wfReflector = wfReflector
+			ws.watchHub = hub
+			// A list read through the hub carries the version the hub pairs with its rows.
+			ws.wfLister = hub
+		}
 	}
 	return ws
 }
@@ -222,11 +228,13 @@ func (s *workflowServer) ListWorkflows(ctx context.Context, req *workflowpkg.Wor
 		return nil, status.Error(codes.PermissionDenied, fmt.Sprintf("Permission denied, you are not allowed to list workflows in namespace \"%s\". Maybe you want to specify a namespace with query parameter `.namespace=%s`?", targetNamespace, targetNamespace))
 	}
 
-	var wfs wfv1.Workflows
-	liveWfCount, err := s.wfLister.CountWorkflows(ctx, req.Namespace, req.NameFilter, req.CreatedAfter, req.FinishedBefore, listOption)
+	liveWfList, liveWfCount, err := s.listLiveWorkflows(ctx, options, req.Namespace, req.NameFilter, req.CreatedAfter, req.FinishedBefore, listOption)
 	if err != nil {
 		return nil, sutils.ToStatusError(err, codes.Internal)
 	}
+	var wfs wfv1.Workflows
+	// first fetch live workflows
+	wfs = append(wfs, liveWfList.Items...)
 
 	// Only calculate archivedCount when it's actually needed
 	// This avoids expensive COUNT queries when not necessary
@@ -244,16 +252,6 @@ func (s *workflowServer) ListWorkflows(ctx context.Context, req *workflowpkg.Wor
 		totalCount = liveWfCount // Start with live count, will be updated if needed
 	}
 
-	// first fetch live workflows
-	liveWfList := &wfv1.WorkflowList{}
-	if liveWfCount > 0 && (options.Limit == 0 || options.Offset < int(liveWfCount)) {
-		liveWfList, err = s.wfLister.ListWorkflows(ctx, req.Namespace, req.NameFilter, req.CreatedAfter, req.FinishedBefore, listOption)
-		if err != nil {
-			return nil, sutils.ToStatusError(err, codes.Internal)
-		}
-		wfs = append(wfs, liveWfList.Items...)
-	}
-
 	// then fetch archived workflows
 	if options.Limit == 0 ||
 		int64(options.Offset+options.Limit) > liveWfCount {
@@ -269,10 +267,10 @@ func (s *workflowServer) ListWorkflows(ctx context.Context, req *workflowpkg.Wor
 		}
 		wfs = append(wfs, archivedWfList...)
 	}
+	// The version is the one the live rows, their count and this page were read together at, so a
+	// watch started from it neither misses nor repeats a change: a page found empty, or read past
+	// every live workflow, still carries the version at which that was so.
 	meta := metav1.ListMeta{ResourceVersion: liveWfList.ResourceVersion}
-	if s.wfReflector != nil {
-		meta.ResourceVersion = s.wfReflector.LastSyncResourceVersion()
-	}
 	var remainCount int64
 	if options.ShowRemainingItemCount {
 		// Calculate exact remaining count when requested
@@ -332,56 +330,109 @@ func (s *workflowServer) ListWorkflows(ctx context.Context, req *workflowpkg.Wor
 	return res, nil
 }
 
+// listLiveWorkflows reads the count of live workflows that match a list request and the page of
+// them the request selects, together with the resourceVersion both were read at where the lister
+// can couple them.
+func (s *workflowServer) listLiveWorkflows(ctx context.Context, options sutils.ListOptions, namespace, nameFilter, createdAfter, finishedBefore string, listOptions metav1.ListOptions) (*wfv1.WorkflowList, int64, error) {
+	if pages, ok := s.wfLister.(store.WorkflowPageLister); ok {
+		page, err := pages.ListWorkflowPage(ctx, namespace, nameFilter, createdAfter, finishedBefore, listOptions)
+		if err != nil {
+			return nil, 0, err
+		}
+		return &wfv1.WorkflowList{ListMeta: metav1.ListMeta{ResourceVersion: page.ResourceVersion}, Items: page.Items}, page.Count, nil
+	}
+	liveWfCount, err := s.wfLister.CountWorkflows(ctx, namespace, nameFilter, createdAfter, finishedBefore, listOptions)
+	if err != nil {
+		return nil, 0, err
+	}
+	liveWfList := &wfv1.WorkflowList{}
+	if liveWfCount > 0 && (options.Limit == 0 || options.Offset < int(liveWfCount)) {
+		if liveWfList, err = s.wfLister.ListWorkflows(ctx, namespace, nameFilter, createdAfter, finishedBefore, listOptions); err != nil {
+			return nil, 0, err
+		}
+	}
+	return liveWfList, liveWfCount, nil
+}
+
 func (s *workflowServer) WatchWorkflows(req *workflowpkg.WatchWorkflowsRequest, ws workflowpkg.WorkflowService_WatchWorkflowsServer) error {
 	ctx := ws.Context()
 	wfClient := auth.GetWfClient(ctx)
+	logger := logging.RequireLoggerFromContext(ctx)
 	opts := &metav1.ListOptions{}
-	var (
-		wfName    string
-		initialWf *wfv1.Workflow
-	)
 	if req.ListOptions != nil {
 		opts = req.ListOptions
-		wfName = argoutil.RecoverWorkflowNameFromSelectorStringIfAny(opts.FieldSelector)
-		if wfName != "" {
-			// If we are using an alias (such as `@latest`) we need to dereference it.
-			// s.getWorkflow does that for us
-			wf, err := s.getWorkflow(ctx, wfClient, req.Namespace, wfName, "", metav1.GetOptions{})
-			if err != nil {
-				return sutils.ToStatusError(err, codes.Internal)
-			}
-			wfName = wf.Name
-			initialWf = wf
+	}
+	// As at Kubernetes, a watch with no version, or with "0", opens with one ADDED event per
+	// existing matching workflow unless the caller sets sendInitialEvents to false. Any other
+	// version streams only the changes that follow it.
+	snapshot := (opts.ResourceVersion == "" || opts.ResourceVersion == "0") && opts.SendInitialEvents == nil
+	// A stream of initial events that a bookmark closes cannot come from the shared hub, which
+	// emits no bookmark.
+	bookmarkClosed := opts.SendInitialEvents != nil && *opts.SendInitialEvents
+	// One workflow name is the only field selector the shared hub evaluates, and only when it is
+	// the whole selector. A selector with more requirements keeps them all and goes to Kubernetes.
+	var (
+		wfName     string
+		archivedWf *wfv1.Workflow
+	)
+	if name := argoutil.RecoverWorkflowNameFromSelectorStringIfAny(opts.FieldSelector); name != "" && opts.FieldSelector == "metadata.name="+name {
+		wfName = name
+	}
+	if wfName == latestAlias || (wfName != "" && snapshot) {
+		// If we are using an alias (such as `@latest`) we need to dereference it. s.lookupWorkflow
+		// does that for us.
+		//
+		// A watch for one workflow that starts from the present fails now, rather than waiting,
+		// when the workflow is neither in the cluster nor in the archive. A watch from a version
+		// does not look the workflow up: the workflow may have been deleted since that version,
+		// and the watch must then deliver its DELETED event.
+		wf, live, err := s.lookupWorkflow(ctx, wfClient, req.Namespace, wfName, "", metav1.GetOptions{})
+		if err != nil {
+			return sutils.ToStatusError(err, codes.Internal)
+		}
+		if wfName == latestAlias {
+			// The alias resolved to a workflow the cluster returned: watch that one by name.
 			opts.FieldSelector = argoutil.GenerateFieldSelectorFromWorkflowName(wf.Name)
+		}
+		wfName = wf.Name
+		if !live {
+			// The cluster did not return the workflow; only the archive holds it.
+			archivedWf = wf
 		}
 	}
 	s.instanceIDService.With(opts)
+	selector, selErr := labels.Parse(opts.LabelSelector)
 
 	var (
 		resultCh <-chan watch.Event
 		stopFn   func()
 		fromHub  bool
+		initial  wfv1.Workflows
 	)
-	// Kubernetes Watch with resourceVersion "" or "0" must emit initial ADDED
-	// events for existing matching objects. Use the shared reflector hub for
-	// non-zero resourceVersion watches (ListWatch) and single-workflow watches
-	// (where we already have initialWf to emit as ADDED).
-	wantsInitialSnapshot := opts.ResourceVersion == "" || opts.ResourceVersion == "0"
-	if s.watchHub != nil && s.watchHub.IsSynced() &&
-		(opts.FieldSelector == "" || (wfName != "" && opts.FieldSelector == argoutil.GenerateFieldSelectorFromWorkflowName(wfName))) &&
-		(!wantsInitialSnapshot || initialWf != nil) {
-		if sel, selErr := labels.Parse(opts.LabelSelector); selErr == nil {
-			allowed, authErr := auth.CanI(ctx, "watch", workflow.WorkflowPlural, req.Namespace, wfName)
-			if authErr != nil {
-				return sutils.ToStatusError(authErr, codes.Internal)
+	// The shared hub serves a watch only when it can guarantee the caller every change after the
+	// version the caller holds: the hub is still at exactly that version, or the caller starts from
+	// the present. Otherwise the watch goes to Kubernetes from the version supplied, with the
+	// caller's own client: the hub keeps no history to replay the changes it has already applied.
+	if s.watchHub != nil && s.watchHub.IsSynced() && selErr == nil && !bookmarkClosed && (opts.FieldSelector == "" || wfName != "") {
+		allowed, authErr := auth.CanI(ctx, "watch", workflow.WorkflowPlural, req.Namespace, wfName)
+		if authErr != nil {
+			return sutils.ToStatusError(authErr, codes.Internal)
+		}
+		if !allowed {
+			return status.Error(codes.PermissionDenied, fmt.Sprintf("Permission denied, you are not allowed to watch workflows in namespace %q", req.Namespace))
+		}
+		if opts.ResourceVersion == "" || opts.ResourceVersion == "0" {
+			rows, sub, unsub, snapErr := s.watchHub.subscribeSnapshot(ctx, req.Namespace, wfName, selector)
+			if snapErr != nil {
+				logger.WithError(snapErr).Warn(ctx, "Falling back to a Kubernetes watch: the workflow cache could not be read")
+			} else if sub != nil {
+				if snapshot {
+					initial = rows
+				}
+				resultCh, stopFn, fromHub = sub.ch, unsub, true
 			}
-			if !allowed {
-				return status.Error(codes.PermissionDenied, fmt.Sprintf("Permission denied, you are not allowed to watch workflows in namespace %q", req.Namespace))
-			}
-			sub, unsub := s.watchHub.Subscribe(req.Namespace, wfName, sel)
-			resultCh = sub.ch
-			stopFn = unsub
-			fromHub = true
+		} else if sub, unsub, exact := s.watchHub.subscribeAt(opts.ResourceVersion, req.Namespace, wfName, selector); exact {
+			resultCh, stopFn, fromHub = sub.ch, unsub, true
 		}
 	}
 	if !fromHub {
@@ -405,7 +456,6 @@ func (s *workflowServer) WatchWorkflows(req *workflowpkg.WatchWorkflowsRequest, 
 		}
 		return x, nil
 	}
-	logger := logging.RequireLoggerFromContext(ctx)
 	logger.Debug(ctx, "Piping events to channel")
 	defer logger.Debug(ctx, "Result channel done")
 
@@ -437,9 +487,18 @@ func (s *workflowServer) WatchWorkflows(req *workflowpkg.WatchWorkflowsRequest, 
 		return nil
 	}
 
-	if fromHub && wantsInitialSnapshot && initialWf != nil {
-		if err := sendEvent(watch.Added, initialWf); err != nil {
-			return err
+	if fromHub && snapshot {
+		// The hub read these rows before anything that follows them, so each is announced once.
+		if len(initial) == 0 && archivedWf != nil && selector.Matches(labels.Set(archivedWf.Labels)) {
+			// The hub holds live workflows only. A named watch on a workflow the cluster did not
+			// return reports the archive's record of it once, when that record matches the request,
+			// and then waits for a workflow of that name to appear.
+			initial = wfv1.Workflows{*archivedWf}
+		}
+		for _, wf := range initial {
+			if err := sendEvent(watch.Added, &wf); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -844,14 +903,21 @@ func (s *workflowServer) WorkflowLogs(req *workflowpkg.WorkflowLogRequest, ws wo
 }
 
 func (s *workflowServer) getWorkflow(ctx context.Context, wfClient versioned.Interface, namespace string, name string, uid string, options metav1.GetOptions) (*wfv1.Workflow, error) {
+	wf, _, err := s.lookupWorkflow(ctx, wfClient, namespace, name, uid, options)
+	return wf, err
+}
+
+// lookupWorkflow returns a workflow from the cluster when the caller can get it there, and
+// otherwise from the archive. live reports that the cluster returned it.
+func (s *workflowServer) lookupWorkflow(ctx context.Context, wfClient versioned.Interface, namespace string, name string, uid string, options metav1.GetOptions) (wf *wfv1.Workflow, live bool, err error) {
 	logger := logging.RequireLoggerFromContext(ctx)
 	if name == latestAlias {
 		latest, err := getLatestWorkflow(ctx, wfClient, namespace)
 		if err != nil {
-			return nil, sutils.ToStatusError(err, codes.Internal)
+			return nil, false, sutils.ToStatusError(err, codes.Internal)
 		}
 		logger.WithFields(logging.Fields{"alias": latestAlias, "workflow": latest.Name}).Debug(ctx, "Resolved alias to workflow")
-		return latest, nil
+		return latest, true, nil
 	}
 
 	wf, origErr := wfClient.ArgoprojV1alpha1().Workflows(namespace).Get(ctx, name, options)
@@ -859,19 +925,20 @@ func (s *workflowServer) getWorkflow(ctx context.Context, wfClient versioned.Int
 	if wf == nil || origErr != nil || (uid != "" && string(wf.UID) != uid) {
 		allowed, err := auth.CanI(ctx, "get", workflow.WorkflowPlural, namespace, name)
 		if err != nil {
-			return nil, getWorkflowOrigErr(ctx, origErr, err)
+			return nil, false, getWorkflowOrigErr(ctx, origErr, err)
 		}
 		if !allowed {
 			err = status.Error(codes.PermissionDenied, "permission denied")
-			return nil, getWorkflowOrigErr(ctx, origErr, err)
+			return nil, false, getWorkflowOrigErr(ctx, origErr, err)
 		}
 
 		wf, err = s.wfArchive.GetWorkflow(ctx, uid, namespace, name)
 		if wf == nil || err != nil {
-			return nil, getWorkflowOrigErr(ctx, origErr, err)
+			return nil, false, getWorkflowOrigErr(ctx, origErr, err)
 		}
+		return wf, false, nil
 	}
-	return wf, nil
+	return wf, true, nil
 }
 
 // getWorkflowOrigErr only returns the original error to preserve the original status code

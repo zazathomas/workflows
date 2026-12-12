@@ -111,7 +111,9 @@ jobs:
           cache-dependency-path: ui/yarn.lock
       - run: yarn --cwd ui install --frozen-lockfile
       - name: Check CI coverage and artifact wiring
-        run: node --test hack/tests/ci-workflows.test.js
+        run: |
+          node --test hack/tests/ci-workflows.test.js \
+            hack/tests/release-gates.test.js
       - run: yarn --cwd ui test --maxWorkers=4
       - run: yarn --cwd ui lint
 

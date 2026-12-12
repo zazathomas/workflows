@@ -130,6 +130,9 @@ func compare(args []string) error {
 		}
 	}
 	printComparison(c)
+	if *strict && len(c.Unmatched) != 0 {
+		return fmt.Errorf("%d unmatched workloads", len(c.Unmatched))
+	}
 	switch {
 	case !c.Comparable:
 		fmt.Printf("\nnot comparable: %d reasons; nothing is flagged\n", len(c.Reasons))

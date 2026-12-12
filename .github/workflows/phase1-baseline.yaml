@@ -1,0 +1,48 @@
+name: Phase 1 baseline
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/phase1-baseline.yaml'
+      - 'hack/phase1-baseline/**'
+      - 'server/workflow/**'
+      - 'runner/broker/**'
+      - 'persist/sqldb/**'
+      - 'workflow/hydrator/**'
+      - 'workflow/packer/**'
+      - 'Dockerfile'
+      - 'go.mod'
+      - 'go.sum'
+  schedule:
+    - cron: '23 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      PROFILE: ${{ github.event_name == 'pull_request' && 'smoke' || 'full' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Measure first: this step can populate the Go volumes on a fresh runner.
+      - name: Measure and check correctness
+        run: bash hack/phase1-baseline/run.sh "$PROFILE" dist/phase1
+      - name: Test the harness and validate reference reports
+        run: bash hack/phase1-baseline/check.sh
+      - name: Report changes without gating on timing
+        shell: bash
+        run: |
+          reference="hack/phase1-baseline/results/$PROFILE"
+          bash hack/phase1-baseline/run.sh compare "$reference" dist/phase1 |
+            tee dist/phase1/comparison.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: phase1-${{ env.PROFILE }}-${{ github.run_id }}
+          path: dist/phase1/
+          if-no-files-found: error

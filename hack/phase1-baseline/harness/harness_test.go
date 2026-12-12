@@ -331,6 +331,11 @@ func TestCompareIgnoresNoiseAndIncomparableRuns(t *testing.T) {
 	}
 	// Another environment, seed or fixture makes the runs incomparable.
 	for name, edit := range map[string]func(component string, r *Report){
+		"database": func(component string, r *Report) {
+			if component == Broker {
+				r.Environment.Database = &Database{Version: "different", CPULimit: "1"}
+			}
+		},
 		"environment":  func(component string, r *Report) { r.Environment.CPULimit = "8.0" },
 		"seed":         func(component string, r *Report) { r.Seed++ },
 		"profile":      func(component string, r *Report) { r.Profile = Full },

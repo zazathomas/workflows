@@ -3,6 +3,7 @@ package harness
 import (
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 )
 
@@ -103,8 +104,11 @@ func Compare(baselineDir, candidateDir string) (*Comparison, error) {
 	if c.Baseline.Seed != c.Candidate.Seed {
 		c.Reasons = append(c.Reasons, fmt.Sprintf("seeds differ: %d and %d", c.Baseline.Seed, c.Candidate.Seed))
 	}
-	if e, f := c.Baseline.Environment.key(), c.Candidate.Environment.key(); e != f || c.Baseline.Environment.databaseKey() != c.Candidate.Environment.databaseKey() {
-		c.Reasons = append(c.Reasons, fmt.Sprintf("environments differ: %s and %s", describe(e, c.Baseline.Environment.databaseKey()), describe(f, c.Candidate.Environment.databaseKey())))
+	for _, component := range Components {
+		b, a := baseline[component].Environment, candidate[component].Environment
+		if b.key() != a.key() || b.Image != a.Image || !reflect.DeepEqual(b.Database, a.Database) {
+			c.Reasons = append(c.Reasons, fmt.Sprintf("%s environments differ: %s and %s", component, describe(b.key(), b.databaseKey()), describe(a.key(), a.databaseKey())))
+		}
 	}
 	c.Comparable = len(c.Reasons) == 0
 	for _, component := range Components {

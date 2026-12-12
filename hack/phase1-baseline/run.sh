@@ -18,9 +18,7 @@
 # compare reports two measured runs against each other and fails only with
 # --strict (see docs/phase1-baseline.md); it needs no database.
 #
-# Needs Docker. PHASE1_BASELINE_KEEP=1 keeps the database container and the
-# results for inspection (remove them by hand afterwards). Every wait is
-# bounded.
+# Needs Docker. PHASE1_BASELINE_KEEP=1 keeps temporary results for inspection.
 
 set -eu
 
@@ -103,13 +101,17 @@ phase 'PostgreSQL is ready'
 # for the CPU the container is limited to.
 export BROKER_TEST_DATABASE_URL="postgres://broker:$password@$pg:5432/broker?sslmode=disable"
 export PHASE1_BASELINE_PROFILE=$mode
-export PHASE1_BASELINE_OUT=$out_dir
+export PHASE1_BASELINE_OUT=/results
 export PHASE1_BASELINE_SEED=${PHASE1_BASELINE_SEED:-20261212}
-eval "$(revision)"
+revision
 
 status=0
 go_container "$go" sh -c '
-	set -eu
+	set -eu -o pipefail
+	# Include each file’s contents and repository-relative path, not just the names.
+	PHASE1_BASELINE_SUBJECT_DIGEST=sha256:$(find $PHASE1_BASELINE_SUBJECT -name "*.go" ! -name "*_test.go" -print0 |
+		LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d" " -f1)
+	export PHASE1_BASELINE_SUBJECT_DIGEST
 	# Verbose output streams each workload as it is measured, so a long run can be followed.
 	go test -count=1 -p 1 -v -timeout "${PHASE1_BASELINE_RUN_LIMIT}s" -run "^TestPhase1Baseline$" \
 		./server/workflow/store ./runner/broker ./server/workflow || exit 1

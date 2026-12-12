@@ -8,7 +8,6 @@ set -eu
 
 . "$(cd -- "$(dirname -- "$0")" && pwd)/lib.sh"
 
-eval "$(revision)"
 go_container phase1-baseline-check sh -c '
 	set -eu
 	go test -count=1 ./hack/phase1-baseline/...

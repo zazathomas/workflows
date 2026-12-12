@@ -29,9 +29,9 @@ case "$*" in
   'buildx imagetools create --dry-run '*)
     log "$*"
     if [[ -n "$(state '.dryRun // empty')" ]]; then state '.dryRun'
-    else jq -n --arg amd "$(hex "$3")" --arg arm "$(hex "$4")" '{manifests: [
-      {digest: $amd, platform: {os: "linux", architecture: "amd64"}},
-      {digest: $arm, platform: {os: "linux", architecture: "arm64"}}]}'
+    else jq -n --arg amd "$(hex "$5")" --arg arm "$(hex "$6")" '{manifests: [
+      {digest: "sha256:" + $amd, platform: {os: "linux", architecture: "amd64"}},
+      {digest: "sha256:" + $arm, platform: {os: "linux", architecture: "arm64"}}]}'
     fi ;;
   'buildx imagetools create --tag '*) log "$*" ;;
   'buildx imagetools inspect '*)
@@ -244,7 +244,7 @@ test('an index with a foreign, missing or swapped platform digest is not promote
   const f = fixture(t);
   f.staged();
   const entries = digests => ({manifests: digests.map(([digest, architecture]) => ({
-    digest: digest.replace('sha256:', ''), platform: {os: 'linux', architecture}}))});
+    digest, platform: {os: 'linux', architecture}}))});
   const dryRun = manifests => ({dryRun: {schemaVersion: 2, mediaType: 'application/vnd.oci.image.index.v1+json', ...manifests}});
   for (const manifest of [
     entries([[amd64, 'amd64']]),
@@ -266,7 +266,7 @@ test('an index with a foreign, missing or swapped platform digest is not promote
   f.state({indexError: true});
   assert.notEqual(f.promote().status, 0);
   f.state({index: {digest: amd64, ...entries([[amd64, 'amd64'], [arm64, 'arm64']])}});
-  assert.match(f.promote().stderr, /not an index/);
+  assert.match(f.promote().stderr, /does not resolve to an index/);
   f.state({index: {manifests: entries([[amd64, 'amd64'], [arm64, 'arm64']]).manifests}});
   assert.notEqual(f.promote().status, 0);
 });
@@ -274,9 +274,13 @@ test('an index with a foreign, missing or swapped platform digest is not promote
 test('the server entry point promotes with the same evidence gate', t => {
   const f = fixture(t);
   f.staged();
-  const result = f.run('promote-server-index.sh', [image, '4.1.6', f.evidence]);
+  const result = f.run('promote-server-index.sh', [image, '4.1.6', f.evidence, identity, issuer]);
   assert.equal(result.status, 0, [result.stderr, result.stdout, ...f.calls()].join('\n'));
-  assert.notEqual(f.run('promote-server-index.sh', [image, '4.1.6']).status, 0);
+  // The server entry point needs the evidence directory and the expected identity.
+  assert.notEqual(f.run('promote-server-index.sh', [image, '4.1.6', f.evidence]).status, 0);
+  assert.notEqual(f.run('promote-release-index.sh', [
+    '--image', image, '--tag', '4.1.6', '--component', 'server', '--evidence-dir', f.evidence
+  ]).status, 0);
   assert.notEqual(f.run('promote-release-index.sh', ['--image', image, '--tag', 'bad tag',
     '--component', 'server', '--evidence-dir', f.evidence]).status, 0);
   assert.notEqual(f.verify('amd64', 'sha256:short').status, 0);

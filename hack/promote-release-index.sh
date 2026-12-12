@@ -10,7 +10,7 @@ set -euo pipefail
 
 usage() {
   echo 'usage: hack/promote-release-index.sh --image IMAGE --tag TAG' \
-    '--component NAME --evidence-dir DIR [--identity URL --issuer URL]' >&2
+    '--component NAME --evidence-dir DIR --identity URL --issuer URL' >&2
   exit 2
 }
 
@@ -25,9 +25,9 @@ while [[ $# -gt 0 ]]; do
     *) usage ;;
   esac
 done
-[[ -n ${image:-} && -n ${tag:-} && -n ${component:-} && -n ${evidence:-} ]] || usage
+[[ -n ${image:-} && -n ${tag:-} && -n ${component:-} && -n ${evidence:-} \
+  && -n ${identity:-} && -n ${issuer:-} ]] || usage
 [[ $tag =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] || usage
-[[ ( -n ${identity:-} && -n ${issuer:-} ) || ( -z ${identity:-} && -z ${issuer:-} ) ]] || usage
 
 digests=()
 for arch in amd64 arm64; do
@@ -38,15 +38,15 @@ for arch in amd64 arm64; do
   }
   # Every claim must describe this component, platform and signing identity.
   jq -e --arg component "$component" --arg image "$image" --arg arch "$arch" \
-    --arg identity "${identity:-}" --arg issuer "${issuer:-}" '
+    --arg identity "$identity" --arg issuer "$issuer" '
     .component == $component and .image == $image and .platform == ("linux/" + $arch)
     and (.digest | test("^sha256:[0-9a-f]{64}$"))
     and .scan.result == "passed"
     and .sbom.format == "CycloneDX"
     and .signature.verified == true and .attestation.verified == true
     and .signature.subject == .digest and .attestation.subject == .digest
-    and ($identity == "" or .signature.identity == $identity)
-    and ($issuer == "" or .signature.issuer == $issuer)
+    and .signature.identity == $identity
+    and .signature.issuer == $issuer
   ' "$record" >/dev/null || {
     echo "evidence for $component/$arch is incomplete or describes another image" >&2
     exit 1
@@ -72,13 +72,15 @@ check() {
     any(.manifests[]; .digest == $arm and .platform.os == "linux" and .platform.architecture == "arm64")
   ' >/dev/null
 }
-docker buildx imagetools create --dry-run "$image@$amd" "$image@$arm" | check
+docker buildx imagetools create --dry-run "$image@$amd" "$image@$arm" | check \
+  || { echo "the staged index would not hold exactly $amd and $arm" >&2; exit 1; }
 docker buildx imagetools create --tag "$image:$tag" "$image@$amd" "$image@$arm" >&2
 manifest=$(docker buildx imagetools inspect "$image:$tag" --format '{{json .Manifest}}')
-check <<<"$manifest"
+check <<<"$manifest" \
+  || { echo "$image:$tag does not hold exactly $amd and $arm" >&2; exit 1; }
 index=$(jq -r '.digest | select(test("^sha256:[0-9a-f]{64}$"))' <<<"$manifest")
-[[ $index != "$amd" && $index != "$arm" ]] || {
-  echo "$image:$tag resolves to a platform manifest, not an index" >&2
+[[ $index =~ ^sha256:[0-9a-f]{64}$ && $index != "$amd" && $index != "$arm" ]] || {
+  echo "$image:$tag does not resolve to an index of $amd and $arm" >&2
   exit 1
 }
 echo "$index"

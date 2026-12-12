@@ -81,6 +81,12 @@ type ActiveJob struct {
 	Deadline     time.Time  `json:"deadline"`
 	LeaseUntil   *time.Time `json:"leaseUntil,omitempty"`
 	State        string     `json:"state"`
+	// BlockedReason is set while the job waits for its credentials to become
+	// readable again, such as during a key management outage, and RetryAt is
+	// when the broker tries them next. A blocked job counts and reads as
+	// queued; see docs/runner-credential-retry.md.
+	BlockedReason string     `json:"blockedReason,omitempty"`
+	RetryAt       *time.Time `json:"retryAt,omitempty"`
 }
 
 // DrainRequest toggles a worker's draining state.
@@ -510,7 +516,7 @@ func (s *Server) computeFleet(ctx context.Context) (FleetSnapshot, error) {
 	// inline input artifacts, which a fleet view has no use for.
 	jobRows, err := s.db.QueryContext(ctx, `SELECT id, coalesce(request->'workflow'->>'uid',''), coalesce(request->'workflow'->>'name',''),
 		coalesce(request->'workflow'->>'namespace',''), coalesce(request->>'node',''), coalesce((request->>'retry')::int, 0),
-		capabilities, created, deadline, attempt, worker, lease
+		capabilities, created, deadline, attempt, worker, lease, blocked_reason, retry_at
 		FROM runner_broker_jobs
 		WHERE scope=$1 AND result IS NULL AND deadline>clock_timestamp() AND interest>clock_timestamp()
 		ORDER BY created, id`, s.scope)
@@ -530,8 +536,10 @@ func (s *Server) computeFleet(ctx context.Context) (FleetSnapshot, error) {
 			deadline       time.Time
 			retry, attempt int
 			lease          sql.NullTime
+			blocked        string
+			retryAt        sql.NullTime
 		)
-		if err := jobRows.Scan(&id, &uid, &name, &ns, &node, &retry, &caps, &created, &deadline, &attempt, &worker, &lease); err != nil {
+		if err := jobRows.Scan(&id, &uid, &name, &ns, &node, &retry, &caps, &created, &deadline, &attempt, &worker, &lease, &blocked, &retryAt); err != nil {
 			return snap, err
 		}
 		job := ActiveJob{
@@ -556,6 +564,11 @@ func (s *Server) computeFleet(ctx context.Context) (FleetSnapshot, error) {
 			snap.Health.ActiveJobs++
 		} else {
 			snap.Health.QueuedJobs++
+		}
+		job.BlockedReason = blocked
+		if retryAt.Valid {
+			t := retryAt.Time.UTC()
+			job.RetryAt = &t
 		}
 		snap.ActiveJobs = append(snap.ActiveJobs, job)
 	}

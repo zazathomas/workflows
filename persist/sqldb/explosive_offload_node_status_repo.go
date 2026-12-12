@@ -14,6 +14,8 @@ var (
 
 type explosiveOffloadNodeStatusRepo struct{}
 
+var _ OffloadNodeStatusBulkReader = (*explosiveOffloadNodeStatusRepo)(nil)
+
 func (n *explosiveOffloadNodeStatusRepo) IsEnabled() bool {
 	return false
 }
@@ -27,6 +29,10 @@ func (n *explosiveOffloadNodeStatusRepo) Get(context.Context, string, string) (w
 }
 
 func (n *explosiveOffloadNodeStatusRepo) List(context.Context, string) (map[UUIDVersion]wfv1.Nodes, error) {
+	return nil, ErrOffloadNotSupported
+}
+
+func (n *explosiveOffloadNodeStatusRepo) ListByUIDVersions(context.Context, string, []UUIDVersion) (map[UUIDVersion]wfv1.Nodes, error) {
 	return nil, ErrOffloadNotSupported
 }
 

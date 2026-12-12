@@ -64,7 +64,10 @@ type cachedPoolSnapshot struct {
 // unreachable broker does not block healthy pools from rendering.
 type PoolSnapshot struct {
 	broker.FleetSnapshot
-	Error string `json:"error,omitempty"`
+	// Permissions belongs to the caller of the response this snapshot is written to. The cache
+	// keeps its copies without them.
+	Permissions Permissions `json:"permissions"`
+	Error       string     `json:"error,omitempty"`
 }
 
 // FleetResponse is returned by GET /api/v1/extensions/runner-fleet.
@@ -74,14 +77,18 @@ type FleetResponse struct {
 }
 
 // Handler serves operator-scoped Runner Fleet APIs, live remote step log streams, and
-// proxies credential management to each pool's broker.
+// proxies credential management to each pool's broker. It shows a pool and lets the caller
+// change it only as far as that caller's Kubernetes permissions on the virtual runner resources
+// go, and it sends a broker a change only when that broker's entry is in managed mode. Remote
+// step logs need no fleet permission: the caller's own Kubernetes access to the Workflow
+// decides who reads them.
 type Handler struct {
 	brokers          []BrokerEndpoint
 	byKey            map[string]BrokerEndpoint
 	managedNamespace string
-	canOperate       func(ctx context.Context, namespace string) (bool, error)
-	// canManageCredentials gates credential writes in addition to canOperate.
-	canManageCredentials func(ctx context.Context, namespace string) (bool, error)
+	// can answers whether the caller may run one fleet action in one namespace; see grantsIn for
+	// the actions a request asks about.
+	can canFunc
 	// hydrator expands compressed and offloaded node status before a Workflow is read; nil
 	// leaves the Workflow as fetched.
 	hydrator hydrator.Interface
@@ -165,12 +172,9 @@ func NewHandler(brokers []BrokerEndpoint, managedNamespace string, hydrator hydr
 		brokers:          copied,
 		byKey:            byKey,
 		managedNamespace: managedNamespace,
-		canOperate: func(ctx context.Context, namespace string) (bool, error) {
-			return auth.CanI(ctx, "update", "workflowtasksets", namespace, "")
-		},
-		canManageCredentials: func(ctx context.Context, namespace string) (bool, error) {
-			// auth.CanI checks the argoproj.io group; secrets are a core resource.
-			return auth.CanIWithGroup(ctx, "update", "", "secrets", namespace, "")
+		// auth.CanI checks the argoproj.io group, where the virtual runner resources live.
+		can: func(ctx context.Context, verb, resource, namespace string) (bool, error) {
+			return auth.CanI(ctx, verb, resource, namespace, "")
 		},
 		hydrator:         hydrator,
 		pollInterval:     defaultPollInterval,
@@ -237,41 +241,53 @@ func (h *Handler) handleFleet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	allowedCache := map[string]bool{}
-	authorized := make([]BrokerEndpoint, 0, len(candidates))
+	// The caller's permissions are asked of the API server once per namespace for this request,
+	// so pools that share a namespace cost one review per action. A pool the caller may not view
+	// is left out, which tells the caller nothing about it.
+	type visiblePool struct {
+		ep          BrokerEndpoint
+		permissions Permissions
+	}
+	grants := map[string]fleetGrants{}
+	visible := make([]visiblePool, 0, len(candidates))
 	for _, ep := range candidates {
-		ok, seen := allowedCache[ep.Namespace]
-		if !seen {
+		g, known := grants[ep.Namespace]
+		if !known {
 			var err error
-			ok, err = h.canOperate(r.Context(), ep.Namespace)
+			g, err = h.grantsIn(r.Context(), ep.Namespace)
 			if err != nil {
 				writeJSONError(w, http.StatusInternalServerError, "could not verify operator permissions")
 				return
 			}
-			allowedCache[ep.Namespace] = ok
+			grants[ep.Namespace] = g
 		}
-		if ok {
-			authorized = append(authorized, ep)
+		if g.view {
+			visible = append(visible, visiblePool{ep: ep, permissions: g.permissions(ep)})
 		}
 	}
-	if len(authorized) == 0 {
-		writeJSONError(w, http.StatusForbidden, "operator permission required (update workflowtasksets)")
+	if len(visible) == 0 {
+		writeJSONError(w, http.StatusForbidden, "operator permission required (get "+resourceRunnerPools+")")
 		return
 	}
 
-	pools := make([]PoolSnapshot, len(authorized))
+	pools := make([]PoolSnapshot, len(visible))
 	// Every broker is asked at once, up to fleetConcurrency at a time, and each answer
 	// lands at its pool's position so the response keeps the configured order.
 	group, groupCtx := errgroup.WithContext(r.Context())
 	group.SetLimit(h.fleetConcurrency)
-	for i, ep := range authorized {
+	for i, pool := range visible {
 		group.Go(func() error {
-			pools[i] = h.fleetSnapshot(groupCtx, ep)
+			pools[i] = h.fleetSnapshot(groupCtx, pool.ep)
 			return nil
 		})
 	}
 	// A broker that cannot be reached is reported in its own pool, not as a failed request.
 	_ = group.Wait()
+	for i, pool := range visible {
+		// Written to the response's copy of the snapshot, never to the cached one other callers
+		// share.
+		pools[i].Permissions = pool.permissions
+	}
 	writeJSON(w, http.StatusOK, FleetResponse{Configured: true, Pools: pools})
 }
 
@@ -353,10 +369,10 @@ func (h *Handler) handleWorkerAction(w http.ResponseWriter, r *http.Request, res
 		return
 	}
 	// The request is validated first, so a malformed ID fails fast with 400. The caller is
-	// then authorized before the pool is resolved, as on the credential routes: a 404 for
-	// an unconfigured pool would otherwise reveal which pools exist to someone without
-	// the operator permission.
-	if !h.authorize(w, r, h.canOperate, namespace, "update workflowtasksets") {
+	// then authorized in the path's namespace before the pool is resolved, as on the credential
+	// routes: a 403 versus 404 would otherwise reveal which pools exist to someone without
+	// the permission.
+	if !h.authorize(w, r, "update", resourceRunnerPools, namespace) {
 		return
 	}
 	ep, ok := h.byKey[namespace+"/"+pool]
@@ -380,12 +396,11 @@ func (h *Handler) handleWorkerAction(w http.ResponseWriter, r *http.Request, res
 	}
 
 	target := fmt.Sprintf("%s%sworkers/%s/%s", ep.BaseURL, broker.AdminPathPrefix, url.PathEscape(workerID), action)
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, target, bytes.NewReader(body))
+	req, err := ep.adminRequest(r.Context(), http.MethodPost, target, bytes.NewReader(body))
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "could not construct broker request")
+		writeBrokerRequestError(w, err)
 		return
 	}
-	req.Header.Set("Authorization", "Bearer "+ep.tokenFor(http.MethodPost))
 	if len(body) > 0 {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -444,19 +459,20 @@ func (h *Handler) servePool(w http.ResponseWriter, r *http.Request, rest string)
 	}
 }
 
-// handleCredentials proxies the broker's credential admin API. Reads need the fleet
-// gate; PUT and DELETE additionally need update on secrets in the pool's namespace.
-// The caller is authorized before the pool is resolved, so a 403 versus 404 does not
-// reveal which pools are configured to someone without the fleet permission.
+// handleCredentials proxies the broker's credential admin API. Listing and reading need `get`
+// on runnercredentials in the pool's namespace, and a write needs `update` on it. The caller
+// is authorized in the path's namespace before the pool is resolved, so a 403 versus 404 does
+// not reveal which pools are configured to someone without the permission.
 func (h *Handler) handleCredentials(w http.ResponseWriter, r *http.Request, namespace, pool, name string) {
 	if h.managedNamespace != "" && namespace != h.managedNamespace {
 		writeJSONError(w, http.StatusNotFound, "namespace not managed by this server")
 		return
 	}
-	if !h.authorize(w, r, h.canOperate, namespace, "update workflowtasksets") {
-		return
+	verb := "get"
+	if r.Method != http.MethodGet {
+		verb = "update"
 	}
-	if r.Method != http.MethodGet && !h.authorize(w, r, h.canManageCredentials, namespace, "update secrets") {
+	if !h.authorize(w, r, verb, resourceRunnerCredentials, namespace) {
 		return
 	}
 	ep, ok := h.byKey[namespace+"/"+pool]
@@ -467,15 +483,17 @@ func (h *Handler) handleCredentials(w http.ResponseWriter, r *http.Request, name
 	h.proxyCredentials(w, r, ep, name)
 }
 
-// authorize runs one RBAC gate and writes the response itself when the caller fails it.
-func (h *Handler) authorize(w http.ResponseWriter, r *http.Request, check func(context.Context, string) (bool, error), namespace, permission string) bool {
-	allowed, err := check(r.Context(), namespace)
+// authorize runs the review for one fleet action in namespace and writes the response itself
+// when the caller lacks it. The message names the virtual resource, so an operator can grant
+// the one permission that is missing.
+func (h *Handler) authorize(w http.ResponseWriter, r *http.Request, verb, resource, namespace string) bool {
+	allowed, err := h.can(r.Context(), verb, resource, namespace)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "could not verify operator permissions")
 		return false
 	}
 	if !allowed {
-		writeJSONError(w, http.StatusForbidden, "operator permission required ("+permission+")")
+		writeJSONError(w, http.StatusForbidden, "operator permission required ("+verb+" "+resource+")")
 		return false
 	}
 	return true
@@ -495,12 +513,11 @@ func (h *Handler) proxyCredentials(w http.ResponseWriter, r *http.Request, ep Br
 		limited = &limitedBody{Reader: http.MaxBytesReader(w, r.Body, maxCredentialRequest)}
 		body = limited
 	}
-	req, err := http.NewRequestWithContext(r.Context(), r.Method, target, body)
+	req, err := ep.adminRequest(r.Context(), r.Method, target, body)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "could not construct broker request")
+		writeBrokerRequestError(w, err)
 		return
 	}
-	req.Header.Set("Authorization", "Bearer "+ep.tokenFor(r.Method))
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -529,6 +546,21 @@ func (h *Handler) proxyCredentials(w http.ResponseWriter, r *http.Request, ep Br
 		_, _ = w.Write(raw)
 	default:
 		writeBrokerError(w, res.StatusCode, raw)
+	}
+}
+
+// writeBrokerRequestError answers a change that never left argo-server, because the pool's
+// broker entry forbids it or has no token for it. A read-only broker is a deployment choice, so
+// the refusal is safe to state; a managed broker without its write token cannot come from a
+// parsed configuration.
+func writeBrokerRequestError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, errReadOnly):
+		writeJSONError(w, http.StatusForbidden, errReadOnly.Error())
+	case errors.Is(err, errNoWriteToken):
+		writeJSONError(w, http.StatusInternalServerError, errNoWriteToken.Error())
+	default:
+		writeJSONError(w, http.StatusInternalServerError, "could not construct broker request")
 	}
 }
 
@@ -846,11 +878,10 @@ func findTemplateForNode(wf *wfv1.Workflow, node wfv1.NodeStatus) *wfv1.Template
 }
 
 func fetchFleet(ctx context.Context, ep BrokerEndpoint) (broker.FleetSnapshot, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ep.BaseURL+broker.AdminPathPrefix+"fleet", nil)
+	req, err := ep.adminRequest(ctx, http.MethodGet, ep.BaseURL+broker.AdminPathPrefix+"fleet", nil)
 	if err != nil {
 		return broker.FleetSnapshot{}, err
 	}
-	req.Header.Set("Authorization", "Bearer "+ep.tokenFor(http.MethodGet))
 	res, err := ep.Client.Do(req)
 	if err != nil {
 		return broker.FleetSnapshot{}, errors.New("runner broker unreachable")
@@ -876,11 +907,10 @@ func fetchLogChunk(ctx context.Context, ep BrokerEndpoint, workflowUID, node str
 	q.Set("retry", strconv.Itoa(retry))
 	q.Set("offset", strconv.FormatInt(offset, 10))
 	q.Set("format", "raw")
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ep.BaseURL+broker.AdminPathPrefix+"logs?"+q.Encode(), nil)
+	req, err := ep.adminRequest(ctx, http.MethodGet, ep.BaseURL+broker.AdminPathPrefix+"logs?"+q.Encode(), nil)
 	if err != nil {
 		return broker.LogChunkResponse{}, 0, err
 	}
-	req.Header.Set("Authorization", "Bearer "+ep.tokenFor(http.MethodGet))
 	res, err := ep.Client.Do(req)
 	if err != nil {
 		return broker.LogChunkResponse{}, 0, err

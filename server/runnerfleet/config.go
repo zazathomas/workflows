@@ -1,11 +1,13 @@
 package runnerfleet
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -15,17 +17,44 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
+// Mode says what argo-server may do with one broker's admin API.
+type Mode string
+
+const (
+	// ModeReadOnly lets argo-server read the fleet, the credential metadata, and the logs of a
+	// broker. It never sends the broker a change, whatever the caller is permitted to do.
+	ModeReadOnly Mode = "read-only"
+	// ModeManaged additionally lets argo-server drain, resume, and revoke workers and write
+	// credentials, each sent with a write token that differs from the read token.
+	ModeManaged Mode = "managed"
+	// legacyMode is the Mode of an entry that omits mode. It behaves like managed mode, except
+	// that a missing write token falls back to the read token. It exists only so that a
+	// configuration written before modes keeps working during the migration window described in
+	// docs/runner-broker.md.
+	legacyMode Mode = ""
+)
+
+// Modes lists the modes a broker entry may name, in the order the documentation does.
+var Modes = []Mode{ModeReadOnly, ModeManaged}
+
+// LegacyModeWarning is logged once at startup for each broker entry that omits mode. It names
+// no token and no URL; the entry is identified by its namespace and pool in the log fields.
+const LegacyModeWarning = `runner broker entry omits "mode" and keeps the legacy behaviour, where the read token also authorizes changes when no write token is set. Set "mode": "read-only", or "mode": "managed" with a writeToken or writeTokenFile that differs from the read token. The legacy default is deprecated and will be refused at startup in a later release.`
+
 // BrokerConfig describes one standalone runner broker endpoint configured on argo-server.
 type BrokerConfig struct {
 	Namespace string `json:"namespace"`
 	Pool      string `json:"pool"`
 	URL       string `json:"url"`
+	// Mode is "read-only" or "managed". It is omitted only by a configuration written before
+	// modes existed, which argo-server accepts with a startup warning.
+	Mode       string `json:"mode,omitempty"`
 	TokenFile string `json:"tokenFile,omitempty"`
 	Token     string `json:"token,omitempty"`
-	// WriteTokenFile and WriteToken optionally carry a second admin token for the calls that
-	// change broker state (drain, revoke, credential writes). When both are omitted the
-	// primary token authorizes every call; when set, the primary token only needs to read
-	// the fleet, logs, and credentials.
+	// WriteTokenFile and WriteToken carry the token for the calls that change broker state (drain,
+	// resume, revoke, credential writes). Managed mode requires one that differs from the read
+	// token, and read-only mode refuses it. When mode is omitted, the read token authorizes every
+	// call unless a write token is set.
 	WriteTokenFile string `json:"writeTokenFile,omitempty"`
 	WriteToken     string `json:"writeToken,omitempty"`
 	CAFile         string `json:"caFile,omitempty"`
@@ -37,23 +66,74 @@ type BrokerEndpoint struct {
 	Namespace string
 	Pool      string
 	BaseURL   string
-	// Token authorizes the read-only admin calls: the fleet snapshot, log pages, and
-	// credential listings.
+	// Mode is the configured mode, or legacyMode when the entry omitted it.
+	Mode Mode
+	// Token authorizes the read-only admin calls: the fleet snapshot, log pages, and credential
+	// listings.
 	Token string
-	// WriteToken authorizes the admin calls that change broker state: drain, revoke, and
-	// credential writes. It equals Token unless a separate write token was configured.
+	// WriteToken authorizes the admin calls that change broker state: drain, resume, revoke,
+	// and credential writes. Managed mode always has one that differs from Token, read-only mode
+	// never uses one, and a legacy entry falls back to Token when it is empty.
 	WriteToken string
 	Client     *http.Client
 }
 
-// tokenFor returns the bearer token for one admin request: WriteToken when the method
-// changes broker state, otherwise Token. It falls back to Token for writes when no
-// write token was set, as ParseBrokers already does for configured endpoints.
-func (ep BrokerEndpoint) tokenFor(method string) string {
-	if method == http.MethodGet || method == http.MethodHead || ep.WriteToken == "" {
-		return ep.Token
+// ReadOnly reports whether argo-server only reads from this broker.
+func (ep BrokerEndpoint) ReadOnly() bool {
+	return ep.Mode == ModeReadOnly
+}
+
+// OmitsMode reports whether the entry omitted mode and so runs with the legacy token handling.
+func (ep BrokerEndpoint) OmitsMode() bool {
+	return ep.Mode == legacyMode
+}
+
+var (
+	// errReadOnly answers a change asked of a broker argo-server only reads from.
+	errReadOnly = errors.New("this server is configured read-only for this runner broker")
+	// errNoWriteToken answers a change asked of a managed broker that has no write token. A
+	// configuration parsed by ParseBrokers never reaches it, because managed mode requires one.
+	errNoWriteToken = errors.New("this server has no write token configured for this runner broker")
+)
+
+// changesBrokerState reports whether a request sent with this method would change broker state.
+func changesBrokerState(method string) bool {
+	return method != http.MethodGet && method != http.MethodHead
+}
+
+// tokenFor returns the bearer token for one admin request. Reads go out with the read token. A
+// change goes out with the write token, which a read-only endpoint never provides, and which a
+// legacy endpoint left empty falls back to the read token for. The error is errReadOnly or
+// errNoWriteToken, so the caller can tell why no request was made.
+func (ep BrokerEndpoint) tokenFor(method string) (string, error) {
+	if !changesBrokerState(method) {
+		return ep.Token, nil
 	}
-	return ep.WriteToken
+	switch {
+	case ep.ReadOnly():
+		return "", errReadOnly
+	case ep.WriteToken != "":
+		return ep.WriteToken, nil
+	case ep.Mode == ModeManaged:
+		return "", errNoWriteToken
+	}
+	return ep.Token, nil
+}
+
+// adminRequest builds one request to the broker's admin API with the token its method needs.
+// Every request argo-server sends a broker passes through here, so a read-only endpoint never
+// produces a request that changes broker state, whichever route or caller reached it.
+func (ep BrokerEndpoint) adminRequest(ctx context.Context, method, target string, body io.Reader) (*http.Request, error) {
+	token, err := ep.tokenFor(method)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, method, target, body)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	return req, nil
 }
 
 // LoadBrokersFromEnv parses broker endpoints from either fileEnv (path to a JSON file)
@@ -123,8 +203,9 @@ func buildEndpoint(cfg BrokerConfig) (BrokerEndpoint, error) {
 	if err != nil {
 		return BrokerEndpoint{}, err
 	}
-	if writeToken == "" {
-		writeToken = token
+	mode, err := resolveMode(cfg.Mode, token, writeToken)
+	if err != nil {
+		return BrokerEndpoint{}, err
 	}
 
 	caPEM := strings.TrimSpace(cfg.CAPEM)
@@ -157,6 +238,7 @@ func buildEndpoint(cfg BrokerConfig) (BrokerEndpoint, error) {
 		Namespace:  cfg.Namespace,
 		Pool:       cfg.Pool,
 		BaseURL:    u.String(),
+		Mode:       mode,
 		Token:      token,
 		WriteToken: writeToken,
 		Client: &http.Client{
@@ -167,6 +249,32 @@ func buildEndpoint(cfg BrokerConfig) (BrokerEndpoint, error) {
 			},
 		},
 	}, nil
+}
+
+// resolveMode validates the mode of one entry against its two tokens. Managed mode needs a write
+// token that differs from the read token, read-only mode takes none, and an omitted mode keeps
+// the legacy handling where the read token authorizes changes unless a write token is set.
+func resolveMode(configured, token, writeToken string) (Mode, error) {
+	switch Mode(configured) {
+	case ModeReadOnly:
+		if writeToken != "" {
+			return "", errors.New("read-only mode must not set writeToken or writeTokenFile: argo-server never sends a change to this broker")
+		}
+		return ModeReadOnly, nil
+	case ModeManaged:
+		switch {
+		case writeToken == "":
+			return "", errors.New("managed mode requires a distinct write token: set writeToken or writeTokenFile")
+		case writeToken == token:
+			return "", errors.New("managed mode requires a writeToken or writeTokenFile that differs from the read token")
+		}
+		return ModeManaged, nil
+	case legacyMode:
+		// A legacy entry keeps the write token it configured; tokenFor falls back to the read token
+		// for one that did not, so its endpoint is left without a write token here.
+		return legacyMode, nil
+	}
+	return "", fmt.Errorf("mode must be %q or %q; got %q", ModeReadOnly, ModeManaged, configured)
 }
 
 // readToken resolves one admin token from an inline value or from the file that takes

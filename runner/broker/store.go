@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/argoproj/argo-workflows/v4/pkg/runner/api"
 )
@@ -165,7 +166,12 @@ type outcome struct {
 }
 
 func (s *Server) lock(ctx context.Context, tx *sql.Tx) error {
+	start := time.Now()
 	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 1771685703))`, s.scope)
+	// The statement returns once the lock is granted, so its duration is the
+	// pool's lock wait plus one round trip. It is one pool-scoped number, not
+	// a per-scope label.
+	s.scheduling.observeLock(time.Since(start))
 	return err
 }
 
@@ -368,12 +374,17 @@ type claimCandidate struct {
 // again, so a job whose credentials cannot be read never holds back the
 // jobs behind it.
 func (s *Server) claim(ctx context.Context, worker string) (*api.JobSpec, error) {
+	s.scheduling.claims.Add(1)
 	for range maxClaimPasses {
 		job, more, err := s.claimPass(ctx, worker)
-		if err != nil || job != nil || !more {
+		if err != nil || job != nil {
 			return job, err
 		}
+		if !more {
+			break
+		}
 	}
+	s.scheduling.emptyClaims.Add(1)
 	return nil, nil
 }
 
@@ -397,7 +408,11 @@ func (s *Server) claimPass(ctx context.Context, worker string) (job *api.JobSpec
 	if err != nil {
 		return nil, false, err
 	}
-	defer func() { _ = tx.Rollback() }()
+	txStart := time.Now()
+	defer func() {
+		s.scheduling.observeTransaction(time.Since(txStart))
+		_ = tx.Rollback()
+	}()
 	if err := s.lock(ctx, tx); err != nil {
 		return nil, false, err
 	}

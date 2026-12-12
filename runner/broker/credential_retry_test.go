@@ -395,12 +395,14 @@ func TestPostgresCredentialRetryIsolatesBlockedJob(t *testing.T) {
 	// with the reason and the retry time, and nothing a provider said.
 	view := p.activeJob(blocked)
 	assert.Equal(t, "queued", view.State)
-	assert.Equal(t, blockedReasonProvider, view.BlockedReason)
+	assert.Equal(t, blockedReasonProvider, view.BlockedReason, "the credential context stays on the job")
+	assert.Equal(t, reasonRetryDelayed, view.SchedulingReason, "a pending retry deadline is the immediate reason")
 	require.NotNil(t, view.RetryAt)
 	assert.True(t, view.RetryAt.Equal(first.retryAt.Time))
 	raw := p.fleetJSON()
 	assert.Contains(t, raw, `"blockedReason":"`+blockedReasonProvider+`"`)
 	assert.Contains(t, raw, `"retryAt":"`+view.RetryAt.Format(time.RFC3339Nano)+`"`)
+	assert.Contains(t, raw, `"schedulingReason":"`+reasonRetryDelayed+`"`)
 	for _, leak := range []string{kmsDetail, "registry-value", "registry"} {
 		assert.NotContains(t, raw, leak, "the fleet view carries a fixed reason only")
 	}
@@ -426,6 +428,12 @@ func TestPostgresCredentialRetryIsolatesBlockedJob(t *testing.T) {
 	// The wait ends and the service still fails: the job waits longer, with
 	// still no attempt spent.
 	wait(t, credentialRetryDelay+2*time.Second, "the first retry time", func() bool { return !p.job(blocked).retryAt.Time.After(p.now()) })
+	// Once the deadline has passed and before a worker claims it, the same
+	// persisted row still carries its credential reason and now reads as
+	// credential-unavailable rather than retry-delayed.
+	due := p.activeJob(blocked)
+	assert.Equal(t, blockedReasonProvider, due.BlockedReason)
+	assert.Equal(t, reasonCredentialUnavailable, due.SchedulingReason)
 	job, err = p.claim(0)
 	require.NoError(t, err)
 	require.Nil(t, job)

@@ -161,35 +161,32 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
     // dropped, so a slow answer for one namespace never lands on the page of another.
     const loadSeq = useRef(0);
 
-    const loadFleet = useCallback(
-        async () => {
-            const request = ++loadSeq.current;
-            try {
-                const response = await services.runnerFleet.getFleet(namespace || undefined);
-                if (request !== loadSeq.current) {
-                    return;
-                }
-                setFleet(response);
-                setError(null);
-                setForbidden(false);
-            } catch (err: any) {
-                if (request !== loadSeq.current) {
-                    return;
-                }
-                if (isForbiddenError(err)) {
-                    setForbidden(true);
-                    setError(null);
-                } else {
-                    setError(err instanceof Error ? err : new Error(String(err)));
-                }
-            } finally {
-                if (request === loadSeq.current) {
-                    setLoading(false);
-                }
+    const loadFleet = useCallback(async () => {
+        const request = ++loadSeq.current;
+        try {
+            const response = await services.runnerFleet.getFleet(namespace || undefined);
+            if (request !== loadSeq.current) {
+                return;
             }
-        },
-        [namespace]
-    );
+            setFleet(response);
+            setError(null);
+            setForbidden(false);
+        } catch (err: any) {
+            if (request !== loadSeq.current) {
+                return;
+            }
+            if (isForbiddenError(err)) {
+                setForbidden(true);
+                setError(null);
+            } else {
+                setError(err instanceof Error ? err : new Error(String(err)));
+            }
+        } finally {
+            if (request === loadSeq.current) {
+                setLoading(false);
+            }
+        }
+    }, [namespace]);
 
     // The namespace names the subject of the page. When it changes, everything shown for the
     // previous one is dropped before the new fleet loads, controls its permissions allowed
@@ -310,11 +307,8 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
     function handleDrainToggle(row: WorkerRow) {
         const draining = !row.worker.draining;
         const label = workerLabel(row.worker);
-        applyWorkerChange(
-            row,
-            `Failed to update worker ${label}`,
-            draining ? `Draining worker ${label}` : `Resumed worker ${label}`,
-            () => services.runnerFleet.drainWorker(row.namespace, row.pool, row.worker.id, draining)
+        applyWorkerChange(row, `Failed to update worker ${label}`, draining ? `Draining worker ${label}` : `Resumed worker ${label}`, () =>
+            services.runnerFleet.drainWorker(row.namespace, row.pool, row.worker.id, draining)
         );
     }
 
@@ -407,9 +401,7 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                                         <td>
                                             {worker.activeJob ? (
                                                 <div>
-                                                    <Link
-                                                        className='runner-fleet__link'
-                                                        to={uiUrl(`workflows/${worker.activeJob.namespace}/${worker.activeJob.workflowName}`)}>
+                                                    <Link className='runner-fleet__link' to={uiUrl(`workflows/${worker.activeJob.namespace}/${worker.activeJob.workflowName}`)}>
                                                         {worker.activeJob.workflowName}
                                                     </Link>
                                                     <div className='runner-fleet__meta'>
@@ -454,10 +446,7 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                 )}
                 {workerRows.length > visibleWorkerCount && (
                     <div className='runner-fleet__more'>
-                        <button
-                            type='button'
-                            className='argo-button argo-button--base-o argo-button--sm'
-                            onClick={() => setVisibleWorkerCount(count => count + WORKER_PAGE_SIZE)}>
+                        <button type='button' className='argo-button argo-button--base-o argo-button--sm' onClick={() => setVisibleWorkerCount(count => count + WORKER_PAGE_SIZE)}>
                             Show more workers ({workerRows.length - visibleWorkerCount} remaining)
                         </button>
                     </div>
@@ -494,10 +483,10 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
 
                 {forbidden && (
                     <div className='runner-fleet__notice' role='alert'>
-                        <strong>Operator permissions required.</strong> Viewing remote runner pools requires Kubernetes RBAC to <code>get</code> <code>argoproj.io/runnerpools</code>{' '}
-                        in the pool’s namespace, using client auth or SSO RBAC. Draining, resuming and revoking workers needs <code>update</code> on the same resource, and reading or
-                        writing a pool’s credentials needs <code>get</code> or <code>update</code> on <code>argoproj.io/runnercredentials</code>. Ask an administrator for the fleet Role
-                        that matches your work.
+                        <strong>Operator permissions required.</strong> Viewing remote runner pools requires Kubernetes RBAC to <code>get</code>{' '}
+                        <code>argoproj.io/runnerpools</code> in the pool’s namespace, using client auth or SSO RBAC. Draining, resuming and revoking workers needs{' '}
+                        <code>update</code> on the same resource, and reading or writing a pool’s credentials needs <code>get</code> or <code>update</code> on{' '}
+                        <code>argoproj.io/runnercredentials</code>. Ask an administrator for the fleet Role that matches your work.
                     </div>
                 )}
 

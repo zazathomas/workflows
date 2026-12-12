@@ -1,0 +1,193 @@
+import {expect, Page, test} from '@playwright/test';
+
+// The grants of the fleet Roles in docs/runner-broker.md, as argo-server returns them for each pool.
+interface PoolPermissions {
+    manageWorkers: boolean;
+    readCredentials: boolean;
+    writeCredentials: boolean;
+    manageEnrollment: boolean;
+}
+
+const VIEWER: PoolPermissions = {manageWorkers: false, readCredentials: false, writeCredentials: false, manageEnrollment: false};
+const OPERATOR: PoolPermissions = {manageWorkers: true, readCredentials: true, writeCredentials: true, manageEnrollment: true};
+
+const FLEET_PATH = '/api/v1/extensions/runner-fleet';
+const WORKER_ID = 'r-11111111111111111111111111111111';
+
+interface Request {
+    method: string;
+    path: string;
+}
+
+interface MockOptions {
+    // The fleet reply for each namespace the page asks about.
+    fleets: Record<string, unknown>;
+    // How a worker change is answered; omitted answers like a broker that applied it.
+    refusal?: {status: number; message: string};
+    // The namespace argo-server reports for the caller's service account.
+    userNamespace?: string;
+}
+
+function fleet(namespace: string, permissions: PoolPermissions, pool = 'build') {
+    const job = (id: string, workflowName: string, extra: Record<string, string> = {}) => ({
+        id,
+        workflowUID: `wf-${id}`,
+        workflowName,
+        namespace,
+        nodeName: `${workflowName}.deploy`,
+        retry: 0,
+        attempt: 0,
+        createdAt: '2026-04-01T12:00:00Z',
+        deadline: '2026-04-01T12:30:00Z',
+        state: 'queued',
+        ...extra
+    });
+    return {
+        configured: true,
+        pools: [
+            {
+                namespace,
+                pool,
+                concurrency: 4,
+                serverTime: '2026-04-01T12:00:30Z',
+                permissions,
+                health: {status: 'healthy', enrolledWorkers: 1, onlineWorkers: 1, drainingWorkers: 0, revokedWorkers: 0, activeJobs: 0, queuedJobs: 2, concurrency: 4},
+                workers: [
+                    {
+                        id: WORKER_ID,
+                        hostname: `${namespace}-worker-01`,
+                        labels: ['linux'],
+                        state: 'online',
+                        active: true,
+                        draining: false,
+                        enrolledAt: '2026-04-01T10:00:00Z',
+                        lastHeartbeat: '2026-04-01T12:00:20Z'
+                    }
+                ],
+                activeJobs: [
+                    job('job-2', 'delayed-run', {blockedReason: 'credential provider unavailable', retryAt: '2026-04-01T12:00:45Z'}),
+                    // A reason outside the two the broker records, as a faulty broker might send.
+                    job('job-3', 'leaky-run', {blockedReason: 'provider said token=SECRET'})
+                ]
+            }
+        ]
+    };
+}
+
+async function mockApi(page: Page, options: MockOptions): Promise<Request[]> {
+    const requests: Request[] = [];
+    await page.route('**/api/**', async route => {
+        const url = new URL(route.request().url());
+        const path = url.pathname.replace(/\/+$/, '');
+        const method = route.request().method();
+        const json = (status: number, body: unknown) => route.fulfill({status, contentType: 'application/json', body: JSON.stringify(body)});
+        if (path.endsWith('/info')) return json(200, {managedNamespace: '', columns: [], links: [], modals: {}});
+        else if (path.endsWith('/userinfo')) return json(200, {subject: 'test-user', serviceAccountNamespace: options.userNamespace ?? 'argo'});
+        else if (path.endsWith('/version')) return json(200, {version: 'test'});
+        else if (path.endsWith('/namespaces')) return json(200, {items: ['builds']});
+        else if (path.includes('/workflow-events/')) return route.fulfill({status: 200, contentType: 'text/event-stream', body: ': mock\n\n'});
+        else if (path === FLEET_PATH) {
+            requests.push({method, path});
+            return json(200, options.fleets[url.searchParams.get('namespace') ?? ''] ?? {configured: true, pools: []});
+        } else if (path.startsWith(`${FLEET_PATH}/pools/`)) {
+            requests.push({method, path});
+            if (method !== 'GET' && options.refusal) return json(options.refusal.status, {message: options.refusal.message});
+            if (method === 'GET') return json(200, {credentials: []});
+            return json(200, {});
+        }
+        return json(200, {metadata: {resourceVersion: '1'}, items: []});
+    });
+    return requests;
+}
+
+/** Waits one frame past the current render, so effects that issue requests have run before a request is counted. */
+function settle(page: Page) {
+    return page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+}
+
+const MANAGEMENT = /^(Drain|Resume|Revoke)$/;
+
+const ROLES: [string, PoolPermissions, boolean, boolean, boolean][] = [
+    ['viewer', VIEWER, false, false, false],
+    ['lifecycle operator', {...VIEWER, manageWorkers: true}, true, false, false],
+    ['credential reader', {...VIEWER, readCredentials: true}, false, true, false],
+    ['credential writer', {...VIEWER, readCredentials: true, writeCredentials: true}, false, true, true],
+    ['enroller', {...VIEWER, manageEnrollment: true}, false, false, false]
+];
+
+for (const [role, permissions, managesWorkers, readsCredentials, writesCredentials] of ROLES) {
+    test(`the ${role} sees only the controls of its grants and sends only their requests`, async ({page}) => {
+        const requests = await mockApi(page, {fleets: {builds: fleet('builds', permissions)}});
+        await page.goto('/runners/builds');
+        const workers = page.getByRole('table', {name: 'Enrolled workers'});
+        await expect(workers).toBeVisible();
+
+        // Worker management is offered only to a caller argo-server says may manage the pool.
+        if (managesWorkers) await expect(workers.getByRole('columnheader', {name: 'Actions'})).toBeVisible();
+        if (readsCredentials) await expect(page.getByRole('region', {name: 'Credentials for builds/build'})).toBeVisible();
+        if (writesCredentials) await expect(page.getByRole('button', {name: 'Add or update credential'})).toBeVisible();
+        await settle(page);
+
+        await expect(workers.getByRole('columnheader', {name: 'Actions'})).toHaveCount(managesWorkers ? 1 : 0);
+        await expect(page.getByRole('button', {name: MANAGEMENT})).toHaveCount(managesWorkers ? 2 : 0);
+        await expect(page.getByRole('region', {name: 'Credentials for builds/build'})).toHaveCount(readsCredentials ? 1 : 0);
+        await expect(page.getByRole('button', {name: 'Add or update credential'})).toHaveCount(writesCredentials ? 1 : 0);
+        // Enrollment happens at the broker's admin API; the page has no control for it.
+        await expect(page.getByRole('button', {name: /enroll|join token|mint/i})).toHaveCount(0);
+
+        expect(requests.filter(request => request.path !== FLEET_PATH)).toEqual(readsCredentials ? [{method: 'GET', path: `${FLEET_PATH}/pools/builds/build/credentials`}] : []);
+    });
+}
+
+test('a job delayed for its credentials shows the fixed reason and when the broker retries it', async ({page}) => {
+    await mockApi(page, {fleets: {builds: fleet('builds', VIEWER)}});
+    await page.goto('/runners/builds');
+
+    const table = page.getByRole('table', {name: 'Active and queued jobs'});
+    await expect(table.getByText('Credential provider unavailable')).toBeVisible();
+    // The time left is measured against the pool's serverTime, so the reply alone decides what is shown.
+    await expect(table.locator('time[datetime="2026-04-01T12:00:45Z"]')).toHaveText('Next retry in 15s');
+    // A reason outside the broker's two fixed ones reads as a general wait and is never echoed.
+    await expect(table.getByText('Waiting for its credentials')).toBeVisible();
+    await expect(page.getByText(/token=SECRET/)).toHaveCount(0);
+    const card = page.getByRole('heading', {name: 'build', exact: true}).locator('..').locator('..');
+    await expect(card.getByText(/2 waiting for credentials/)).toBeVisible();
+});
+
+test('a change the server refuses is reported with its message, and the fleet is asked again', async ({page}) => {
+    const requests = await mockApi(page, {
+        fleets: {builds: fleet('builds', OPERATOR)},
+        refusal: {status: 403, message: 'this server is configured read-only for this runner broker'}
+    });
+    await page.goto('/runners/builds');
+
+    await page.getByRole('button', {name: 'Drain', exact: true}).click();
+
+    await expect(page.getByText(/this server is configured read-only for this runner broker/)).toBeVisible();
+    // The server's answer outranks the permissions the page showed, so it loads the fleet again.
+    await expect.poll(() => requests.filter(request => request.path === FLEET_PATH).length).toBe(2);
+});
+
+test('changing namespace drops the controls and the credentials of the previous one', async ({page}) => {
+    const requests = await mockApi(page, {fleets: {builds: fleet('builds', OPERATOR), audit: fleet('audit', VIEWER, 'release')}, userNamespace: 'audit'});
+    await page.goto('/runners/builds');
+    await expect(page.getByRole('button', {name: 'Drain', exact: true})).toBeVisible();
+    await expect(page.getByRole('region', {name: 'Credentials for builds/build'})).toBeVisible();
+
+    // The navigation rail links to this page in the caller's namespace. Following that link changes
+    // the namespace of the page in place, without reloading the application.
+    const railLink = page.locator('.modern-layout__item[aria-label="Runner Fleet"]');
+    await expect(railLink).toHaveAttribute('href', '/runners/audit');
+    await railLink.click();
+
+    await expect(page).toHaveURL(/\/runners\/audit$/);
+    await expect(page.getByRole('heading', {name: 'release', exact: true})).toBeVisible();
+    await expect(page.getByText('audit-worker-01')).toBeVisible();
+    await settle(page);
+
+    await expect(page.getByRole('button', {name: MANAGEMENT})).toHaveCount(0);
+    await expect(page.getByRole('region', {name: 'Credentials for builds/build'})).toHaveCount(0);
+    await expect(page.getByText('builds-worker-01')).toHaveCount(0);
+    // The new namespace grants nothing beyond viewing, so nothing more is requested of it.
+    expect(requests.filter(request => request.path !== FLEET_PATH)).toEqual([{method: 'GET', path: `${FLEET_PATH}/pools/builds/build/credentials`}]);
+});

@@ -234,33 +234,30 @@ export function CredentialPanel({namespace, pool, permissions}: Props) {
     // Reading metadata is a permission of its own: without it the list is never
     // requested. Only the newest request lands; one that a later request or a
     // withdrawn grant has outraced is dropped.
-    const load = useCallback(
-        async () => {
-            if (!canRead) {
+    const load = useCallback(async () => {
+        if (!canRead) {
+            return;
+        }
+        const request = ++loadSeq.current;
+        setLoading(true);
+        try {
+            const response = await services.runnerFleet.listCredentials(namespace, pool);
+            if (request !== loadSeq.current) {
                 return;
             }
-            const request = ++loadSeq.current;
-            setLoading(true);
-            try {
-                const response = await services.runnerFleet.listCredentials(namespace, pool);
-                if (request !== loadSeq.current) {
-                    return;
-                }
-                setCredentials(response.credentials || []);
-                setLoadError(null);
-            } catch (err: any) {
-                if (request !== loadSeq.current) {
-                    return;
-                }
-                setLoadError(describeLoadError(err));
-            } finally {
-                if (request === loadSeq.current) {
-                    setLoading(false);
-                }
+            setCredentials(response.credentials || []);
+            setLoadError(null);
+        } catch (err: any) {
+            if (request !== loadSeq.current) {
+                return;
             }
-        },
-        [namespace, pool, canRead]
-    );
+            setLoadError(describeLoadError(err));
+        } finally {
+            if (request === loadSeq.current) {
+                setLoading(false);
+            }
+        }
+    }, [namespace, pool, canRead]);
 
     useEffect(() => {
         load();
@@ -627,13 +624,13 @@ export function CredentialPanel({namespace, pool, permissions}: Props) {
                 // The form opens from the button once the list is in, or at once for a
                 // caller who may write but not read this pool's credentials.
                 canWrite &&
-                    (!canRead || credentials) && (
-                        <div>
-                            <button type='button' className='argo-button argo-button--base-o' onClick={() => openForm()}>
-                                <i className='fa fa-plus' aria-hidden='true' /> Add or update credential
-                            </button>
-                        </div>
-                    )
+                (!canRead || credentials) && (
+                    <div>
+                        <button type='button' className='argo-button argo-button--base-o' onClick={() => openForm()}>
+                            <i className='fa fa-plus' aria-hidden='true' /> Add or update credential
+                        </button>
+                    </div>
+                )
             )}
 
             <p className='credential-panel__note'>

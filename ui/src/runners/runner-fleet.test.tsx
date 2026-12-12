@@ -1,5 +1,5 @@
-import {NotificationType} from 'argo-ui/src/components/notifications/notifications';
 import {fireEvent, render, screen, waitFor, within} from '@testing-library/react';
+import {NotificationType} from 'argo-ui/src/components/notifications/notifications';
 import * as React from 'react';
 import {MemoryRouter} from 'react-router-dom';
 
@@ -175,7 +175,7 @@ test('renders pool health, enrolled workers, labels, heartbeats, active jobs, an
         state: 'revoked'
     });
 
-    const {confirm} = renderFleet(true);
+    const {confirm} = renderFleet();
 
     const workerHeader = await screen.findByRole('rowheader', {name: /gpu-worker-01/});
     expect(workerHeader.firstElementChild).toHaveTextContent('gpu-worker-01');
@@ -336,7 +336,10 @@ describe('fleet roles', () => {
     test('grants are applied per pool', async () => {
         jest.spyOn(services.runnerFleet, 'getFleet').mockResolvedValue({
             configured: true,
-            pools: [{...samplePool, permissions: LIFECYCLE_OPERATOR}, {...samplePool, pool: 'release', permissions: CREDENTIAL_WRITER}]
+            pools: [
+                {...samplePool, permissions: LIFECYCLE_OPERATOR},
+                {...samplePool, pool: 'release', permissions: CREDENTIAL_WRITER}
+            ]
         });
         const {listCredentials} = renderFleet();
 
@@ -451,7 +454,13 @@ describe('namespace changes', () => {
         expect(screen.getByRole('combobox', {name: 'Filter by pool'})).toHaveValue('builds/gpu');
 
         // The next reply no longer lists the chosen pool, as when the caller's grant for it is withdrawn.
-        reply = {configured: true, pools: [{...samplePool, permissions: VIEWER}, {...gpuPool, pool: 'arm'}]};
+        reply = {
+            configured: true,
+            pools: [
+                {...samplePool, permissions: VIEWER},
+                {...gpuPool, pool: 'arm'}
+            ]
+        };
         refresh();
 
         await waitFor(() => expect(screen.getByRole('combobox', {name: 'Filter by pool'})).toHaveValue('all'));
@@ -586,8 +595,14 @@ describe('delayed jobs', () => {
             retry: 'Retry due at the next worker claim',
             retryAt: '2026-04-01T12:00:45Z'
         });
-        expect(describeJobDelay({...job, retryAt: undefined}, '2026-04-01T12:00:30Z')).toEqual({reason: 'Credential provider unavailable', retry: 'Retry due at the next worker claim'});
-        expect(describeJobDelay({...job, retryAt: 'yesterday'}, '2026-04-01T12:00:30Z')).toEqual({reason: 'Credential provider unavailable', retry: 'Retry due at the next worker claim'});
+        expect(describeJobDelay({...job, retryAt: undefined}, '2026-04-01T12:00:30Z')).toEqual({
+            reason: 'Credential provider unavailable',
+            retry: 'Retry due at the next worker claim'
+        });
+        expect(describeJobDelay({...job, retryAt: 'yesterday'}, '2026-04-01T12:00:30Z')).toEqual({
+            reason: 'Credential provider unavailable',
+            retry: 'Retry due at the next worker claim'
+        });
 
         expect(describeJobDelay({...job, blockedReason: 'credential key unavailable'}, '2026-04-01T12:00:30Z')).toMatchObject({reason: 'Credential key unavailable'});
         expect(describeJobDelay({...job, blockedReason: 'anything else'}, '2026-04-01T12:00:30Z')).toMatchObject({reason: 'Waiting for its credentials'});
@@ -610,7 +625,10 @@ test('shows empty configuration state when no runner brokers are configured', as
 test('mounts a credentials panel only for pools whose credentials the caller may read or write, beside the workers table', async () => {
     jest.spyOn(services.runnerFleet, 'getFleet').mockResolvedValue({
         configured: true,
-        pools: [{...samplePool, permissions: CREDENTIAL_READER}, {...samplePool, pool: 'gpu', workers: [], activeJobs: [], permissions: LIFECYCLE_OPERATOR}]
+        pools: [
+            {...samplePool, permissions: CREDENTIAL_READER},
+            {...samplePool, pool: 'gpu', workers: [], activeJobs: [], permissions: LIFECYCLE_OPERATOR}
+        ]
     });
 
     const {listCredentials} = renderFleet();
@@ -635,7 +653,10 @@ test('mounts a credentials panel only for pools whose credentials the caller may
 test('mounts a credentials panel for every pool whose credentials the caller may read', async () => {
     jest.spyOn(services.runnerFleet, 'getFleet').mockResolvedValue({
         configured: true,
-        pools: [{...samplePool, permissions: CREDENTIAL_READER}, {...samplePool, pool: 'gpu', workers: [], activeJobs: [], permissions: CREDENTIAL_READER}]
+        pools: [
+            {...samplePool, permissions: CREDENTIAL_READER},
+            {...samplePool, pool: 'gpu', workers: [], activeJobs: [], permissions: CREDENTIAL_READER}
+        ]
     });
 
     const {listCredentials} = renderFleet();

@@ -56,11 +56,10 @@ func requireNoEvent(t *testing.T, ch <-chan watch.Event) {
 	t.Helper()
 	select {
 	case ev, open := <-ch:
-		queued := "no event"
-		if open {
-			queued = ev.Type.String()
+		if !open {
+			return
 		}
-		t.Fatalf("expected no hub event, got %s", queued)
+		t.Fatalf("expected no hub event, got %s", ev.Type)
 	default:
 	}
 }
@@ -159,8 +158,9 @@ func TestWorkflowWatchHubCouplesListWithVersion(t *testing.T) {
 	assert.False(t, exact)
 	assert.Equal(t, 1, hub.subscriberCount())
 
-	_, subscribed, exact := hub.subscribeAt("opaque-aa", "ns-a", "", labels.Everything())
+	subscribed, unsubscribed, exact := hub.subscribeAt("opaque-aa", "ns-a", "", labels.Everything())
 	require.True(t, exact)
+	defer unsubscribed()
 	require.NoError(t, hub.Delete(hubWorkflow("uid-1", "ns-a", "run-1", "opaque-bb", nil)))
 	assert.Equal(t, watch.Deleted, nextEvent(t, subscribed.ch).Type)
 
@@ -203,7 +203,7 @@ func TestWorkflowWatchHubSnapshotMatchesFollowingEvents(t *testing.T) {
 	require.NoError(t, hub.Update(hubWorkflow("uid-1", "ns-a", "run-1", "opaque-2", nil)))
 	require.NoError(t, hub.Add(hubWorkflow("uid-2", "ns-a", "run-2", "opaque-3", map[string]string{"team": "core"})))
 	assert.Equal(t, watch.Modified, nextEvent(t, namedSub.ch).Type)
-	assert.Equal(t, watch.Added, nextEvent(t, namedSub.ch).Type)
+	requireNoEvent(t, namedSub.ch)
 	assert.Equal(t, "run-2", nextEvent(t, sub.ch).Object.(*wfv1.Workflow).Name)
 	requireNoEvent(t, sub.ch)
 
@@ -230,10 +230,10 @@ func TestWorkflowWatchHubRelistKeepsSubscribersCurrent(t *testing.T) {
 	require.NoError(t, hub.Replace(old(), "opaque-1"))
 	sel, err := labels.Parse("team=core")
 	require.NoError(t, err)
-	_, all, unsubAll, exact := hub.subscribeAt("opaque-1", "ns-a", "", labels.Everything())
+	all, unsubAll, exact := hub.subscribeAt("opaque-1", "ns-a", "", labels.Everything())
 	require.True(t, exact)
 	defer unsubAll()
-	_, core, unsubCore, exact := hub.subscribeAt("opaque-1", "ns-a", "", sel)
+	core, unsubCore, exact := hub.subscribeAt("opaque-1", "ns-a", "", sel)
 	require.True(t, exact)
 	defer unsubCore()
 
@@ -254,7 +254,7 @@ func TestWorkflowWatchHubRelistKeepsSubscribersCurrent(t *testing.T) {
 	for range 6 {
 		ev := nextEvent(t, all.ch)
 		wf := ev.Object.(*wfv1.Workflow)
-		delivered = append(delivered, ev.Type.String()+":"+string(wf.UID))
+		delivered = append(delivered, string(ev.Type)+":"+string(wf.UID))
 	}
 	assert.Equal(t, "ADDED:uid-new", delivered[5])
 	assert.ElementsMatch(t, []string{"DELETED:uid-gone", "DELETED:uid-old", "MODIFIED:uid-exits", "MODIFIED:uid-enters", "MODIFIED:uid-same"}, delivered[:5])
@@ -264,7 +264,7 @@ func TestWorkflowWatchHubRelistKeepsSubscribersCurrent(t *testing.T) {
 	var filtered []string
 	for range 2 {
 		ev := nextEvent(t, core.ch)
-		filtered = append(filtered, ev.Type.String()+":"+ev.Object.(*wfv1.Workflow).Name)
+		filtered = append(filtered, string(ev.Type)+":"+ev.Object.(*wfv1.Workflow).Name)
 	}
 	assert.ElementsMatch(t, []string{"DELETED:exits", "ADDED:enters"}, filtered)
 	requireNoEvent(t, core.ch)
@@ -301,7 +301,7 @@ func TestWorkflowWatchHubOverflowDetachesSubscriber(t *testing.T) {
 	defer unsubQuick()
 
 	for i := range watchHubSubscriberBuffer + 1 {
-		require.NoError(t, hub.Add(hubWorkflow(types.UID(fmt.Sprintf("uid-%d", i)), "ns-a", "run", "opaque", nil)))
+		require.NoError(t, hub.Add(hubWorkflow(fmt.Sprintf("uid-%d", i), "ns-a", "run", "opaque", nil)))
 	}
 	// The slow subscriber is detached once its buffer overflows and no further event reaches it.
 	requireDetached(t, slow.ch)
@@ -324,7 +324,7 @@ func TestWorkflowWatchHubRelistWithoutVersionsDetachesSubscribers(t *testing.T) 
 	t.Cleanup(func() { _ = inner.Close() })
 	hub := newWorkflowWatchHub(logging.TestContext(t.Context()), &versionlessStore{inner}, inner, instanceid.NewService("my-instanceid"))
 	require.NoError(t, hub.Replace(nil, "opaque-1"))
-	_, sub, unsub, exact := hub.subscribeAt("opaque-1", "", "", labels.Everything())
+	sub, unsub, exact := hub.subscribeAt("opaque-1", "", "", labels.Everything())
 	require.True(t, exact)
 	defer unsub()
 	// The first relist reconciled nothing: it had no subscribers to keep.

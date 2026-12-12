@@ -469,3 +469,47 @@ func generateWorkflow(now time.Time, uid int) *wfv1.Workflow {
 		},
 	}, Status: wfv1.WorkflowStatus{FinishedAt: metav1.NewTime(ts)}}
 }
+
+func TestWorkflowVersions(t *testing.T) {
+	store, err := NewSQLiteStore(instanceid.NewService("my-instanceid"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	ctx := logging.TestContext(t.Context())
+	now := time.Now().UTC()
+
+	first, second := generateWorkflow(now, 0), generateWorkflow(now, 1)
+	first.ResourceVersion, second.ResourceVersion = "opaque-zz", "opaque-aa"
+	require.NoError(t, store.Replace([]any{first, second}, "opaque-zz"))
+
+	versions, err := store.WorkflowResourceVersions(ctx)
+	require.NoError(t, err)
+	// Each row carries the version it was written with, not the version of the newest row.
+	assert.Equal(t, map[types.UID]string{"uid-0": "opaque-zz", "uid-1": "opaque-aa"}, versions)
+
+	second.ResourceVersion = "opaque-bb"
+	require.NoError(t, store.Update(second))
+	versions, err = store.WorkflowResourceVersions(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "opaque-bb", versions["uid-1"])
+
+	byUID, err := store.WorkflowsByUID(ctx, []types.UID{"uid-1", "uid-missing"})
+	require.NoError(t, err)
+	require.Len(t, byUID, 1)
+	assert.Equal(t, "workflow-1", byUID[0].Name)
+
+	// A row whose JSON does not decode is left out and logged without its content.
+	execTestQuery(t, store, `update argo_workflows set workflow = ? where uid = 'uid-0'`, &sqlitex.ExecOptions{Args: []any{`{"metadata":{"uid":"TOPSECRET-MARKER"`}})
+	hook := logging.NewTestHook()
+	ctx = logging.WithLogger(t.Context(), logging.NewTestLogger(logging.Info, logging.Text, hook))
+	byUID, err = store.WorkflowsByUID(ctx, []types.UID{"uid-0", "uid-1"})
+	require.NoError(t, err)
+	require.Len(t, byUID, 1)
+	assert.Equal(t, "workflow-1", byUID[0].Name)
+	entries := hook.AllEntries()
+	require.Len(t, entries, 1)
+	assert.NotContains(t, renderLogEntry(entries[0]), "TOPSECRET-MARKER")
+
+	none, err := store.WorkflowsByUID(ctx, nil)
+	require.NoError(t, err)
+	assert.Empty(t, none)
+}

@@ -468,10 +468,10 @@ func (s *workflowServer) WatchWorkflows(req *workflowpkg.WatchWorkflowsRequest, 
 		if len(initial) == 0 && knownWf != nil && s.instanceIDService.Validate(knownWf) == nil {
 			// The hub holds live workflows only: a named watch on an archived one reports what is
 			// known of it once, then waits for a workflow of that name to appear.
-			initial = wfv1.Workflows{knownWf}
+			initial = wfv1.Workflows{*knownWf}
 		}
 		for _, wf := range initial {
-			if err := sendEvent(watch.Added, wf); err != nil {
+			if err := sendEvent(watch.Added, &wf); err != nil {
 				return err
 			}
 		}

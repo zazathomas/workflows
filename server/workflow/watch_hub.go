@@ -116,7 +116,7 @@ func newWorkflowWatchHub(ctx context.Context, inner store.WorkflowStore, lister 
 		WorkflowStore: inner,
 		lister:        lister,
 		instanceID:    instanceIDService.InstanceID(),
-		logger:       logging.RequireLoggerFromContext(ctx),
+		logger:        logging.RequireLoggerFromContext(ctx),
 		subs:          make(map[*watchSubscriber]struct{}),
 	}
 }
@@ -189,7 +189,8 @@ func (h *workflowWatchHub) subscribeSnapshot(ctx context.Context, namespace, nam
 		return nil, nil, nil, err
 	}
 	sub, unsubscribe = h.attach(namespace, name, selector)
-	initial = make(wfv1.Workflows, 0, len(list.Items))	for _, wf := range list.Items {
+	initial = make(wfv1.Workflows, 0, len(list.Items))
+	for _, wf := range list.Items {
 		if h.manages(&wf) && sub.matches(&wf) {
 			initial = append(initial, wf)
 		}
@@ -372,8 +373,8 @@ func (h *workflowWatchHub) readRelist(list []any) (*relist, error) {
 		return nil, fmt.Errorf("%d of %d stored workflows did not read back before the relist", len(mayDiffer)-len(previous), len(mayDiffer))
 	}
 	pending.previous = make(map[types.UID]*wfv1.Workflow, len(previous))
-	for _, wf := range previous {
-		pending.previous[wf.UID] = wf
+	for i := range previous {
+		pending.previous[previous[i].UID] = &previous[i]
 	}
 	return pending, nil
 }

@@ -4,7 +4,9 @@
 # The record is written only after every check passes, so it proves that the
 # exact digest was scanned, signed and attested by the expected identity:
 #   <evidence-dir>/<component>-<arch>.json
-# Any failure exits non-zero and leaves no record behind.
+# A failed verification exits non-zero and leaves no record behind: an
+# earlier record for the same platform is removed before verification starts.
+# Invalid arguments exit with usage before anything is read or removed.
 set -euo pipefail
 
 scanner=aquasec/trivy:0.67.2@sha256:\

@@ -361,7 +361,7 @@ func (s *Server) claimPass(ctx context.Context, worker string) (job *api.JobSpec
 	// decryptions alone.
 	if c := s.cipher.Load(); c != nil && c.wrapper != nil && len(cand.credentials) > 0 {
 		if err := s.prewarmCandidate(ctx, cand.credentials); err != nil {
-			return s.credentialRetryPass(ctx, cand, err)
+			return s.credentialRetryPass(ctx, worker, cand, err)
 		}
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -382,11 +382,11 @@ func (s *Server) claimPass(ctx context.Context, worker string) (job *api.JobSpec
 	if draining {
 		return nil, false, tx.Commit()
 	}
-	var count, owned int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*),count(*) FILTER(WHERE worker=$2) FROM runner_broker_jobs WHERE scope=$1 AND result IS NULL AND lease>clock_timestamp()`, s.scope, worker).Scan(&count, &owned); err != nil {
+	room, err := s.hasRoom(ctx, tx, worker)
+	if err != nil {
 		return nil, false, err
 	}
-	if count >= s.concurrency || owned > 0 {
+	if !room {
 		return nil, false, tx.Commit()
 	}
 	// The pool lock serialises claims, so only a result or a completion can
@@ -420,16 +420,20 @@ func (s *Server) claimPass(ctx context.Context, worker string) (job *api.JobSpec
 				return nil, true, s.failQueued(ctx, tx, cand.id, rejected.message)
 			}
 			_ = tx.Rollback()
-			return s.credentialRetryPass(ctx, cand, err)
+			return s.credentialRetryPass(ctx, worker, cand, err)
 		}
 	}
-	// A claim ends any credential delay the job accumulated.
+	// A claim ends any credential delay the job accumulated. The deadline and
+	// the interest window are checked once more in the same statement, as
+	// time passes while the credentials are resolved.
 	err = tx.QueryRowContext(ctx, `UPDATE runner_broker_jobs SET attempt=attempt+1, worker=$2, token=$3, lease=LEAST(deadline,clock_timestamp()+make_interval(secs=>$4)),logs=''::bytea,log_bytes=0,
 	blocked_reason='', retry_at=NULL
-	WHERE scope=$1 AND id=$5 AND result IS NULL
+	WHERE scope=$1 AND id=$5 AND result IS NULL AND deadline>clock_timestamp() AND interest>clock_timestamp()
 	RETURNING id,attempt,deadline`, s.scope, worker, api.HashToken(job.Token), leaseSeconds, cand.id).Scan(&job.ID, &job.Attempt, &job.Deadline)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, false, tx.Commit()
+		// The job expired while its credentials were resolved: it is left for
+		// maintenance to end, like any other queued job past its time.
+		return nil, true, tx.Commit()
 	}
 	if err != nil {
 		return nil, false, err
@@ -444,6 +448,17 @@ func (s *Server) claimPass(ctx context.Context, worker string) (job *api.JobSpec
 		return nil, false, err
 	}
 	return job, false, nil
+}
+
+// hasRoom reports whether worker, whose row the caller holds FOR SHARE, may
+// take a job now: the pool is below its concurrency and the worker holds no
+// live lease.
+func (s *Server) hasRoom(ctx context.Context, tx *sql.Tx, worker string) (bool, error) {
+	var count, owned int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*),count(*) FILTER(WHERE worker=$2) FROM runner_broker_jobs WHERE scope=$1 AND result IS NULL AND lease>clock_timestamp()`, s.scope, worker).Scan(&count, &owned); err != nil {
+		return false, err
+	}
+	return count < s.concurrency && owned == 0, nil
 }
 
 // claimCandidate returns the first job the worker may claim with the names

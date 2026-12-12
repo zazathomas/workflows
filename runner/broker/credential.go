@@ -979,7 +979,7 @@ func (s *Server) resolveCredentials(ctx context.Context, tx *sql.Tx, in *submiss
 		decoded, err := c.openWith(ctx, name, cred.sealedCredential, key)
 		if err != nil {
 			if errors.Is(err, errCredentialNotCached) {
-					return nil, err
+				return nil, err
 			}
 			return nil, &credentialUnavailable{reason: blockedReasonKey, name: name, keyID: cred.keyID, wrapped: cred.wrappedDEK, cause: err}
 		}

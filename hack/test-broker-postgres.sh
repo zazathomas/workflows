@@ -80,7 +80,12 @@ fi
 pg_image='postgres:17.4-alpine@sha256:7062a2109c4b51f3c792c7ea01e83ed12ef9a980886e3b3d380a7d2e5f6ce3f5'
 
 mod_volume=${BROKER_TEST_GO_MOD_CACHE:-workflows-go-mod}
-build_volume=${BROKER_TEST_GO_BUILD_CACHE:-workflows-go-build}
+# The build cache is the one the other Go checks of this repository share,
+# so a run finds the standard library and the Kubernetes dependencies
+# already compiled. Compilation runs with bounded parallelism: the broker
+# suite is small and other containers share the machine.
+build_volume=${BROKER_TEST_GO_BUILD_CACHE:-workflows-go-cache}
+jobs=${BROKER_TEST_GO_JOBS:-4}
 run="broker-pg-$$"
 network="$run-net"
 pg="$run-postgres"
@@ -117,13 +122,16 @@ done
 
 # The repository is read-only and the build is pinned to the container's own
 # toolchain, so a missing dependency or a go.mod that needs updating is an
-# error rather than a silent download or edit.
-docker run --rm --network "$network" \
+# error rather than a silent download or edit. The compiler's temporary
+# files go to a RAM-backed /tmp, so a build never waits on Docker disk space.
+docker run --rm --network "$network" --tmpfs /tmp:rw,exec,size=2g \
 	--mount "type=bind,src=$repo,dst=/src,readonly" \
 	--mount "type=volume,src=$mod_volume,dst=/go/pkg/mod" \
 	--mount "type=volume,src=$build_volume,dst=/root/.cache/go-build" \
 	-w /src \
 	-e BROKER_TEST_DATABASE_URL="postgres://broker:$password@$pg:5432/broker?sslmode=disable" \
-	-e GOFLAGS='-mod=readonly -tags=kubernetes_protomessage_one_more_release' \
+	-e BROKER_TEST_GO_JOBS="$jobs" \
+	-e GOFLAGS="-mod=readonly -tags=kubernetes_protomessage_one_more_release -p=$jobs" \
+	-e GOMAXPROCS="$jobs" \
 	-e GOTOOLCHAIN=local -e CGO_ENABLED=0 \
 	"$go_image" sh /src/hack/test-broker-postgres.sh --inside

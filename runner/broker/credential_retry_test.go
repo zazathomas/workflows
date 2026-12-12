@@ -807,7 +807,7 @@ func TestPostgresCredentialRetryDatabaseError(t *testing.T) {
 	st := testServer(t)
 	st.db = closed
 	fail := &credentialUnavailable{reason: blockedReasonProvider, name: "registry", keyID: kmsKeyA}
-	_, more, err := st.credentialRetryPass(ctx, claimCandidate{id: "job"}, fail)
+	_, more, err := st.credentialRetryPass(ctx, "r-job", claimCandidate{id: "job"}, fail)
 	require.Error(t, err)
 	assert.False(t, more)
 }
@@ -819,27 +819,37 @@ func TestPostgresCredentialRetryConcurrentWorkers(t *testing.T) {
 	p := newRetryPool(t)
 	p.credential("healthy", kmsKeyB, "healthy-value")
 	only := p.submit("only", "healthy")
-	jobs := p.claimAll()
-	require.Len(t, jobs, 1, "four concurrent claims hand the job out once")
-	require.Equal(t, only, jobs[0].ID)
+	first := p.claimAll()
+	require.Len(t, first, 1, "four concurrent claims hand the job out once")
+	require.Equal(t, only, first[0].ID)
 	j := p.job(only)
 	assert.Equal(t, 1, j.attempt)
 	require.True(t, j.lease.Valid)
-	assert.Equal(t, 1, p.kms.calls(kmsKeyB), "the job's data key is unwrapped once")
+	// Concurrent claims unwrap the data key before they compete for the lock,
+	// so each replica asks for it at most once per claim it serves; later
+	// claims find it cached and ask no more.
+	unwrapped := p.kms.calls(kmsKeyB)
+	assert.Positive(t, unwrapped)
+	assert.LessOrEqual(t, unwrapped, 4, "one unwrap per concurrent claim at most")
 	assert.Equal(t, 1, p.activeLeases(), "the job holds one active lease")
 
 	// Two more jobs, one worker still busy: the free worker takes one.
 	second := p.submit("second", "healthy")
-	jobs = p.claimAll()
+	jobs := p.claimAll()
 	require.Len(t, jobs, 1)
 	require.Equal(t, second, jobs[0].ID)
 	require.NotEqual(t, j.worker, p.job(second).worker, "the busy worker is handed nothing")
 	assert.Equal(t, 2, p.activeLeases())
 
-	// With both workers free and two jobs queued, each worker gets one job.
-	first := jobs[0]
-	p.succeed(first, 1)
+	// With both workers busy, no claim hands out a third job.
 	third, fourth := p.submit("third", "healthy"), p.submit("fourth", "healthy")
+	require.Empty(t, p.claimAll(), "no worker is handed a second job while it holds one")
+	assert.Equal(t, 2, p.activeLeases())
+
+	// Once the workers finish their jobs, each queued job goes to a
+	// different worker, and each is handed out once.
+	p.succeed(first[0], 0)
+	p.succeed(jobs[0], 1)
 	jobs = p.claimAll()
 	require.Len(t, jobs, 2)
 	owners := map[string]bool{}
@@ -849,10 +859,10 @@ func TestPostgresCredentialRetryConcurrentWorkers(t *testing.T) {
 		require.Equal(t, 1, p.job(job.ID).attempt)
 	}
 	assert.Len(t, owners, 2, "each job goes to a different worker")
-	assert.Equal(t, 3, p.activeLeases(), "the finished job holds none, the three others one each")
 	for _, id := range []string{only, second, third, fourth} {
 		assert.Equal(t, 1, p.job(id).attempt, id)
 	}
+	assert.Equal(t, unwrapped, p.kms.calls(kmsKeyB), "a warm cache serves the later claims without another call")
 }
 
 // activeLeases is how many jobs in the pool hold a live lease.
@@ -861,6 +871,44 @@ func (p *retryPool) activeLeases() int {
 	var n int
 	require.NoError(p.t, p.db.QueryRowContext(p.ctx, `SELECT count(*) FROM runner_broker_jobs WHERE scope=$1 AND result IS NULL AND lease>clock_timestamp()`, p.replicas[0].scope).Scan(&n))
 	return n
+}
+
+// TestPostgresCredentialRetryPolicyNotMasked checks that a provider
+// failure cannot hide a job that can never run: while one credential's key
+// is unavailable, a missing credential or an allowlist that excludes the
+// submission still fails the job with the claim's own reason.
+func TestPostgresCredentialRetryPolicyNotMasked(t *testing.T) {
+	p := newRetryPool(t)
+	p.credential("registry", kmsKeyA, "registry-value")
+	p.credential("restricted", kmsKeyB, "scoped-value")
+	missing := p.submit("missing", "registry", "absent")
+	in := validSubmission()
+	in.Workflow.Namespace, in.Node, in.Credentials, in.ServiceAccount = p.replicas[0].namespace, "workflow.denied", []string{"registry", "restricted"}, "other-bot"
+	_, err := p.replicas[0].submit(p.ctx, in)
+	require.NoError(t, err)
+	var denied string
+	require.NoError(t, p.db.QueryRowContext(p.ctx, `SELECT id FROM runner_broker_jobs WHERE scope=$1 AND request->>'node'=$2`, p.replicas[0].scope, in.Node).Scan(&denied))
+	// The allowlist is tightened after the job was queued, as it is for a
+	// credential an operator restricts while jobs wait.
+	p.kms.use(kmsKeyB)
+	_, err = p.replicas[0].PutCredential(p.ctx, "restricted", PutCredentialRequest{Entries: []api.EnvVar{{Name: "TOKEN", Value: "scoped-value"}}, AllowedServiceAccounts: []string{"build-bot"}}, "")
+	require.NoError(t, err)
+	p.kms.turnOff(kmsKeyA)
+
+	job, err := p.claim(0)
+	require.NoError(t, err)
+	require.Nil(t, job)
+	for id, want := range map[string]string{
+		missing: `credential "absent" is not registered for this pool`,
+		denied:  `credential "restricted" may only be requested by workflows running as one of its allowed service accounts`,
+	} {
+		j := p.job(id)
+		assert.Equal(t, want, jsonMessage(t, j.result.String), "the job is failed, not delayed")
+		assert.Zero(t, j.attempt)
+		assert.Empty(t, j.blocked)
+		assert.False(t, j.retryAt.Valid)
+	}
+	assert.Equal(t, 2, p.kms.calls(kmsKeyA), "the provider is asked once per job and pass")
 }
 
 // TestRetryWait pins the schedule of the retry delay.
@@ -899,11 +947,11 @@ func TestCredentialUnavailableNamesNoDetail(t *testing.T) {
 func TestActiveJobRetryFields(t *testing.T) {
 	raw, err := json.Marshal(ActiveJob{ID: "job", State: "queued"})
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"id":"job","retry":0,"attempt":0,"state":"queued","createdAt":"0001-01-01T00:00:00Z","deadline":"0001-01-01T00:00:00Z"}`, string(raw))
+	assert.JSONEq(t, `{"id":"job","workflowUID":"","workflowName":"","namespace":"","nodeName":"","retry":0,"attempt":0,"createdAt":"0001-01-01T00:00:00Z","deadline":"0001-01-01T00:00:00Z","state":"queued"}`, string(raw))
 	at := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
 	raw, err = json.Marshal(ActiveJob{ID: "job", State: "queued", BlockedReason: blockedReasonProvider, RetryAt: &at})
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"id":"job","retry":0,"attempt":0,"state":"queued","createdAt":"0001-01-01T00:00:00Z","deadline":"0001-01-01T00:00:00Z","blockedReason":"credential provider unavailable","retryAt":"2026-05-01T12:00:00Z"}`, string(raw))
+	assert.JSONEq(t, `{"id":"job","workflowUID":"","workflowName":"","namespace":"","nodeName":"","retry":0,"attempt":0,"createdAt":"0001-01-01T00:00:00Z","deadline":"0001-01-01T00:00:00Z","state":"queued","blockedReason":"credential provider unavailable","retryAt":"2026-05-01T12:00:00Z"}`, string(raw))
 	var back ActiveJob
 	require.NoError(t, json.Unmarshal([]byte(`{"id":"job","state":"queued"}`), &back))
 	assert.Empty(t, back.BlockedReason)

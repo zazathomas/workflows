@@ -244,6 +244,12 @@ type rejectedJob struct {
 
 func (e *rejectedJob) Error() string { return e.message }
 
+// errCredentialNotCached reports a KMS-wrapped data key that is not in the
+// in-memory cache. A claim, which must not reach the key management
+// service under the pool lock, releases the lock and unwraps the key outside
+// a transaction instead.
+var errCredentialNotCached = errors.New("credential data key is not cached")
+
 // sealedCredential is one credential row's encrypted columns.
 type sealedCredential struct {
 	// keyID names the keyring key or KMS key that sealed the row.
@@ -407,6 +413,20 @@ func gcmSeal(aead cipher.AEAD, plain, aad []byte) (nonce, ciphertext []byte, err
 	return nonce, aead.Seal(nil, nonce, plain, aad), nil
 }
 
+// cachedAEAD returns the AES-GCM cipher for a KMS-wrapped data key that an
+// earlier unwrapAEAD cached and that has not expired, or
+// errCredentialNotCached. It makes no remote call, so a claim may use it under
+// the pool lock.
+func (c *credentialCipher) cachedAEAD(_ context.Context, name, keyID string, wrappedDEK []byte) (cipher.AEAD, error) {
+	c.dekMu.RLock()
+	entry, ok := c.dekCache[dekCacheKey{name: name, keyID: keyID, wrappedHash: sha256.Sum256(wrappedDEK)}]
+	c.dekMu.RUnlock()
+	if !ok || !time.Now().Before(entry.expires) {
+		return nil, errCredentialNotCached
+	}
+	return entry.aead, nil
+}
+
 // unwrapAEAD returns the AES-GCM cipher for a KMS-wrapped data key, caching
 // successful unwraps for dekCacheTTL keyed by (name, keyID, sha256(wrappedDEK))
 // so tampered ciphertexts or renamed rows never hit a cached entry.
@@ -467,17 +487,33 @@ func (c *credentialCipher) clearDEKCache() {
 	c.dekMu.Unlock()
 }
 
+// keySource yields the AES-GCM cipher for a KMS-wrapped data key: it is
+// unwrapAEAD, or cachedAEAD where a remote call is not allowed.
+type keySource func(ctx context.Context, name, keyID string, wrappedDEK []byte) (cipher.AEAD, error)
+
 // open decrypts and decodes the entries of one row. It fails when the key
 // that sealed the row is no longer available, when the scope or the name
 // differs from the ones used to seal, or when the stored nonce, wrapped data
 // key or ciphertext is malformed. Errors name the credential and the key,
 // never a value.
 func (c *credentialCipher) open(ctx context.Context, name string, row sealedCredential) ([]api.EnvVar, error) {
+	return c.openWith(ctx, name, row, c.unwrapAEAD)
+}
+
+// openCached is open for a claim, which holds the pool lock: a wrapped data
+// key is used only if unwrapAEAD has already cached it, so decrypting never
+// calls the key management service. A credential replaced or re-sealed since
+// the claim unwrapped it is errCredentialNotCached.
+func (c *credentialCipher) openCached(ctx context.Context, name string, row sealedCredential) ([]api.EnvVar, error) {
+	return c.openWith(ctx, name, row, c.cachedAEAD)
+}
+
+func (c *credentialCipher) openWith(ctx context.Context, name string, row sealedCredential, key keySource) ([]api.EnvVar, error) {
 	aad := c.aad(name)
 	var aead cipher.AEAD
 	if len(row.wrappedDEK) > 0 {
 		var err error
-		if aead, err = c.unwrapAEAD(ctx, name, row.keyID, row.wrappedDEK); err != nil {
+		if aead, err = key(ctx, name, row.keyID, row.wrappedDEK); err != nil {
 			return nil, err
 		}
 	} else {
@@ -848,7 +884,9 @@ func (s *Server) checkCredentialAccess(ctx context.Context, in *submission) erro
 // prewarmCredentials unwraps KMS-wrapped DEKs for the requested credentials
 // outside any DB transaction or pool lock, so claim() hits the in-memory DEK
 // cache in microseconds rather than holding the pool advisory lock across
-// remote KMS round-trips.
+// remote KMS round-trips. A database error is returned as it is; a data key
+// the service does not return is a *credentialUnavailable naming the row
+// that failed.
 func (s *Server) prewarmCredentials(ctx context.Context, names []string) error {
 	if len(names) == 0 {
 		return nil
@@ -857,18 +895,19 @@ func (s *Server) prewarmCredentials(ctx context.Context, names []string) error {
 	if c == nil || c.wrapper == nil {
 		return nil
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT name, key_id, wrapped_dek FROM runner_broker_credentials WHERE scope=$1 AND name=ANY($2) AND wrapped_dek IS NOT NULL`, s.scope, textArray(names))
+	rows, err := s.db.QueryContext(ctx, `SELECT name, version, key_id, wrapped_dek FROM runner_broker_credentials WHERE scope=$1 AND name=ANY($2) AND wrapped_dek IS NOT NULL`, s.scope, textArray(names))
 	if err != nil {
 		return err
 	}
 	type wrappedRow struct {
 		name, keyID string
+		version     int
 		wrappedDEK  []byte
 	}
 	var pending []wrappedRow
 	for rows.Next() {
 		var r wrappedRow
-		if err := rows.Scan(&r.name, &r.keyID, &r.wrappedDEK); err != nil {
+		if err := rows.Scan(&r.name, &r.version, &r.keyID, &r.wrappedDEK); err != nil {
 			_ = rows.Close()
 			return err
 		}
@@ -881,7 +920,7 @@ func (s *Server) prewarmCredentials(ctx context.Context, names []string) error {
 	}
 	for _, r := range pending {
 		if _, err := c.unwrapAEAD(ctx, r.name, r.keyID, r.wrappedDEK); err != nil {
-			return err
+			return &credentialUnavailable{reason: blockedReasonProvider, name: r.name, version: r.version, keyID: r.keyID, wrapped: r.wrappedDEK, cause: err}
 		}
 	}
 	return nil
@@ -890,26 +929,35 @@ func (s *Server) prewarmCredentials(ctx context.Context, names []string) error {
 // resolveCredentials decrypts the requested credentials inside tx, in the
 // order they were requested, and returns their entries tagged as secrets. Two
 // requested credentials must not define the same environment variable, and
-// each credential's allowlists must admit the submission.
-func (s *Server) resolveCredentials(ctx context.Context, tx *sql.Tx, in *submission) ([]api.EnvVar, error) {
+// each credential's allowlists must admit the submission. A claim passes
+// cached=true, which reads a wrapped data key from the cache alone: a
+// credential replaced since the claim prewarmed it then returns
+// errCredentialNotCached, and a row that cannot be decrypted a
+// *credentialUnavailable naming it.
+func (s *Server) resolveCredentials(ctx context.Context, tx *sql.Tx, in *submission, cached bool) ([]api.EnvVar, error) {
 	c, err := s.credentialCipher()
 	if err != nil {
 		return nil, &rejectedJob{err.Error()}
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT name, key_id, wrapped_dek, nonce, ciphertext, allowed_service_accounts, allowed_templates
+	key := c.unwrapAEAD
+	if cached {
+		key = c.cachedAEAD
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT name, version, key_id, wrapped_dek, nonce, ciphertext, allowed_service_accounts, allowed_templates
 	FROM runner_broker_credentials WHERE scope=$1 AND name=ANY($2)`, s.scope, textArray(in.Credentials))
 	if err != nil {
 		return nil, err
 	}
 	type storedCredential struct {
-		name string
+		name    string
+		version int
 		sealedCredential
 		meta CredentialMetadata
 	}
 	stored := map[string]storedCredential{}
 	for rows.Next() {
 		var cred storedCredential
-		if err = rows.Scan(&cred.name, &cred.keyID, &cred.wrappedDEK, &cred.nonce, &cred.ciphertext, pgArray(&cred.meta.AllowedServiceAccounts), pgArray(&cred.meta.AllowedTemplates)); err != nil {
+		if err = rows.Scan(&cred.name, &cred.version, &cred.keyID, &cred.wrappedDEK, &cred.nonce, &cred.ciphertext, pgArray(&cred.meta.AllowedServiceAccounts), pgArray(&cred.meta.AllowedTemplates)); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
@@ -930,9 +978,12 @@ func (s *Server) resolveCredentials(ctx context.Context, tx *sql.Tx, in *submiss
 		if err = credentialAllowed(cred.meta, in); err != nil {
 			return nil, &rejectedJob{err.Error()}
 		}
-		decoded, err := c.open(ctx, name, cred.sealedCredential)
+		decoded, err := c.openWith(ctx, name, cred.sealedCredential, key)
 		if err != nil {
-			return nil, err
+			if errors.Is(err, errCredentialNotCached) {
+				return nil, err
+			}
+			return nil, &credentialUnavailable{reason: blockedReasonKey, name: name, version: cred.version, keyID: cred.keyID, wrapped: cred.wrappedDEK, cause: err}
 		}
 		for _, e := range decoded {
 			if seen[e.Name] {
@@ -949,9 +1000,11 @@ func (s *Server) resolveCredentials(ctx context.Context, tx *sql.Tx, in *submiss
 // to the job's environment as secrets. A job-supplied variable with the same
 // name as a credential entry is dropped: the credential value always wins.
 // The returned error is a *rejectedJob when the request can never be
-// satisfied; the job must then be failed rather than handed out.
+// satisfied; the job must then be failed rather than handed out. It is
+// errCredentialNotCached when a data key must be unwrapped before the job can
+// be claimed, and a *credentialUnavailable when a stored row cannot be read.
 func (s *Server) injectCredentials(ctx context.Context, tx *sql.Tx, job *api.JobSpec, in *submission) error {
-	entries, err := s.resolveCredentials(ctx, tx, in)
+	entries, err := s.resolveCredentials(ctx, tx, in, true)
 	if err != nil {
 		return err
 	}

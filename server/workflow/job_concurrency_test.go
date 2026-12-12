@@ -4,10 +4,14 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-jose/go-jose/v4/jwt"
 	"github.com/stretchr/testify/assert"
@@ -873,4 +877,341 @@ func TestOnConflictRejectSimultaneousRuns(t *testing.T) {
 			}
 		})
 	}
+}
+
+// pagedLists serves the lists of a Job's runs one page at a time, as the API
+// server does when a page holds fewer runs than the request asked for. The
+// fake clientset ignores the limit and the continue token, so pagination
+// needs a reactor of its own.
+type pagedLists struct {
+	// runs are the runs the list holds, in the order the API server returns
+	// them.
+	runs []*wfv1.Workflow
+	// pageSize is how many runs one response holds, at most the requested
+	// limit.
+	pageSize int
+	// failOn, when positive, fails the request for that page, the first page
+	// being 1.
+	failOn int
+	// repeatToken answers every page after the first with the continue token
+	// it was given, as a broken server would.
+	repeatToken bool
+
+	mu     sync.Mutex
+	pages  int
+	listed int
+}
+
+// pageJobRuns installs lists on wfClient.
+func pageJobRuns(wfClient *wffake.Clientset, lists *pagedLists) {
+	wfClient.PrependReactor("list", "workflows", func(action ktesting.Action) (bool, runtime.Object, error) {
+		lists.mu.Lock()
+		defer lists.mu.Unlock()
+		lists.pages++
+		if lists.failOn == lists.pages {
+			return true, nil, apierrors.NewInternalError(errors.New("the API server could not serve the page"))
+		}
+		options := action.(ktesting.ListActionImpl).ListOptions
+		selector := action.(ktesting.ListAction).GetListRestrictions().Labels
+		matching := make([]*wfv1.Workflow, 0, len(lists.runs))
+		for _, run := range lists.runs {
+			if selector == nil || selector.Matches(labels.Set(run.Labels)) {
+				matching = append(matching, run)
+			}
+		}
+		offset := 0
+		if options.Continue != "" {
+			parsed, err := strconv.Atoi(options.Continue)
+			if err != nil || parsed < 0 || parsed > len(matching) {
+				return true, nil, apierrors.NewBadRequest("invalid continue token")
+			}
+			offset = parsed
+		}
+		size := lists.pageSize
+		if options.Limit > 0 && int(options.Limit) < size {
+			size = int(options.Limit)
+		}
+		end := min(offset+size, len(matching))
+		page := &wfv1.WorkflowList{}
+		for _, run := range matching[offset:end] {
+			page.Items = append(page.Items, *run.DeepCopy())
+		}
+		lists.listed += len(page.Items)
+		if end < len(matching) {
+			page.Continue = strconv.Itoa(end)
+			if lists.repeatToken && options.Continue != "" {
+				page.Continue = options.Continue
+			}
+		}
+		return true, page, nil
+	})
+}
+
+// jobHistory returns a Job's runs in the order the API server returns them:
+// finished and active runs, a run that has no phase yet, and the run under
+// test itself. now is the creation time of that run.
+func jobHistory(now metav1.Time) []*wfv1.Workflow {
+	older := jobRun("run-older", wfv1.WorkflowRunning, nil)
+	older.CreationTimestamp = metav1.NewTime(now.Add(-time.Minute))
+	// A run that has not been given a phase yet is still a candidate.
+	noPhase := jobRun("run-nophase", "", nil)
+	noPhase.CreationTimestamp = metav1.NewTime(now.Add(-time.Minute))
+	finished := jobRun("run-finished", wfv1.WorkflowSucceeded, nil)
+	finished.CreationTimestamp = metav1.NewTime(now.Add(-time.Minute))
+	pending := jobRun("run-pending", wfv1.WorkflowPending, nil)
+	pending.CreationTimestamp = metav1.NewTime(now.Add(-time.Minute))
+	self := jobRun("run-1", wfv1.WorkflowRunning, nil)
+	self.CreationTimestamp = now
+	return []*wfv1.Workflow{older, noPhase, finished, pending, self}
+}
+
+// TestJobConflictReadsPages tests that the conflict lookup follows the pages
+// of a Job's history, preserves runs without a phase and the run itself, and
+// keeps the creation-time-then-UID order across page boundaries.
+func TestJobConflictReadsPages(t *testing.T) {
+	now := metav1.Now()
+	runs := jobHistory(now)
+	// A run created after the run under test won a race against it and is no
+	// conflict for it, whichever page it is listed on.
+	newer := jobRun("run-newer", wfv1.WorkflowRunning, nil)
+	newer.CreationTimestamp = metav1.NewTime(now.Add(time.Minute))
+	runs = append(runs, newer)
+
+	wfClient := wffake.NewSimpleClientset()
+	_, ctx := newJobServerWithClient(t, wfClient, "")
+	lists := &pagedLists{runs: runs, pageSize: 2}
+	pageJobRuns(wfClient, lists)
+
+	run := jobRun("run-1", "", nil)
+	run.CreationTimestamp = now
+	running, err := listRunningWorkflowsOfJob(ctx, wfClient, run, newRun)
+	require.NoError(t, err)
+	// The empty-phase run is a candidate, the finished run is not, and the
+	// run created after the run under test is not either.
+	assert.Equal(t, []string{"run-older", "run-nophase", "run-pending"}, runNamesOf(running))
+	// Six runs in pages of two are three requests for a full list.
+	assert.Equal(t, 3, lists.pages)
+	assert.Equal(t, 6, lists.listed, "a full list reads every page")
+
+	// A retry supersedes every other active run, including the newer one, and
+	// still reads every page.
+	lists.pages, lists.listed = 0, 0
+	running, err = listRunningWorkflowsOfJob(ctx, wfClient, run, reactivatedRun)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"run-older", "run-nophase", "run-pending", "run-newer"}, runNamesOf(running))
+	assert.Equal(t, 3, lists.pages)
+}
+
+// TestOnConflictRejectStopsAtFirstConflictPage tests that reject reads one
+// page once it holds a conflict, and follows the history until it finds one.
+func TestOnConflictRejectStopsAtFirstConflictPage(t *testing.T) {
+	now := metav1.Now()
+	// Page 1 holds a conflict, page 3 holds another.
+	early := jobRun("run-early", wfv1.WorkflowRunning, nil)
+	early.CreationTimestamp = metav1.NewTime(now.Add(-time.Minute))
+	late := jobRun("run-late", wfv1.WorkflowRunning, nil)
+	late.CreationTimestamp = metav1.NewTime(now.Add(-time.Minute))
+	finished := jobRun("run-finished", wfv1.WorkflowSucceeded, nil)
+	finished.CreationTimestamp = metav1.NewTime(now.Add(-time.Minute))
+	filler := jobRun("run-filler", wfv1.WorkflowSucceeded, nil)
+	filler.CreationTimestamp = metav1.NewTime(now.Add(-time.Minute))
+
+	for _, scenario := range []struct {
+		name       string
+		runs       []*wfv1.Workflow
+		conflictAt int
+		wantPages  int
+	}{
+		{
+			name:       "a conflict on the first page stops the scan",
+			runs:       []*wfv1.Workflow{early, finished, filler, late},
+			conflictAt: 1,
+			wantPages:  1,
+		},
+		{
+			name:       "a conflict on a later page is found",
+			runs:       []*wfv1.Workflow{finished, filler, early, late},
+			conflictAt: 2,
+			wantPages:  2,
+		},
+		{
+			name:       "no conflict anywhere reads every page",
+			runs:       []*wfv1.Workflow{finished, filler},
+			conflictAt: 0,
+			wantPages:  1,
+		},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			wfClient := wffake.NewSimpleClientset()
+			server, ctx := newJobServerWithClient(t, wfClient, "")
+			lists := &pagedLists{runs: scenario.runs, pageSize: 2}
+			pageJobRuns(wfClient, lists)
+
+			run := jobRun("run-1", "", jobControlAnnotations(OnConflictReject))
+			run.CreationTimestamp = now
+			err := server.enforceOnConflictReject(ctx, wfClient, run, newRun)
+			if scenario.conflictAt == 0 {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Equal(t, codes.AlreadyExists, status.Code(err))
+			assert.Contains(t, err.Error(), "a run of this Job is already active (run-early")
+			if scenario.conflictAt == 1 {
+				assert.NotContains(t, err.Error(), "run-late", "the scan stopped at the first page that holds a conflict")
+			}
+			assert.Equal(t, scenario.wantPages, lists.pages)
+		})
+	}
+}
+
+// TestOnConflictReplaceScansEveryPage tests that replace stops the active runs
+// on every page of the Job's history, not only the first one.
+func TestOnConflictReplaceScansEveryPage(t *testing.T) {
+	now := metav1.Now()
+	first := jobRun("run-first", wfv1.WorkflowRunning, nil)
+	first.CreationTimestamp = metav1.NewTime(now.Add(-time.Minute))
+	finished := jobRun("run-finished", wfv1.WorkflowSucceeded, nil)
+	finished.CreationTimestamp = metav1.NewTime(now.Add(-time.Minute))
+	last := jobRun("run-last", wfv1.WorkflowPending, nil)
+	last.CreationTimestamp = metav1.NewTime(now.Add(-time.Minute))
+	runs := []*wfv1.Workflow{first, finished, last}
+
+	wfClient := wffake.NewSimpleClientset(first, finished, last)
+	server, ctx := newJobServerWithClient(t, wfClient, "")
+	lists := &pagedLists{runs: runs, pageSize: 1}
+	pageJobRuns(wfClient, lists)
+
+	run := jobRun("run-new", "", jobControlAnnotations(OnConflictReplace))
+	run.CreationTimestamp = now
+	server.enforceOnConflictReplace(ctx, wfClient, run, newRun)
+
+	assert.NotContains(t, run.Annotations, ReplaceWarningAnnotation)
+	assert.Equal(t, wfv1.ShutdownStrategyStop, getRun(t, ctx, wfClient, first.Name).Spec.Shutdown)
+	assert.Equal(t, wfv1.ShutdownStrategyStop, getRun(t, ctx, wfClient, last.Name).Spec.Shutdown, "the pending run on the last page was stopped too")
+	assert.Greater(t, lists.pages, 1, "replace read every page of the history")
+}
+
+// TestJobConflictPageErrors tests that a page the API server cannot serve
+// fails reject, and makes replace warn without stopping anything: a partial
+// history is not a replacement decision.
+func TestJobConflictPageErrors(t *testing.T) {
+	now := metav1.Now()
+	finished := jobRun("run-finished", wfv1.WorkflowSucceeded, nil)
+	finished.CreationTimestamp = metav1.NewTime(now.Add(-time.Minute))
+	active := jobRun("run-active", wfv1.WorkflowRunning, nil)
+	active.CreationTimestamp = metav1.NewTime(now.Add(-time.Minute))
+	runs := []*wfv1.Workflow{finished, active}
+
+	t.Run("reject", func(t *testing.T) {
+		wfClient := wffake.NewSimpleClientset()
+		server, ctx := newJobServerWithClient(t, wfClient, "")
+		lists := &pagedLists{runs: runs, pageSize: 1, failOn: 2}
+		pageJobRuns(wfClient, lists)
+
+		run := jobRun("run-new", "", jobControlAnnotations(OnConflictReject))
+		run.CreationTimestamp = now
+		err := server.enforceOnConflictReject(ctx, wfClient, run, newRun)
+		require.Error(t, err)
+		assert.Equal(t, codes.Internal, status.Code(err))
+		assert.Contains(t, err.Error(), "failed to list the runs of this Job")
+		assert.Equal(t, 2, lists.pages)
+	})
+
+	t.Run("replace", func(t *testing.T) {
+		wfClient := wffake.NewSimpleClientset(finished, active)
+		server, ctx := newJobServerWithClient(t, wfClient, "")
+		lists := &pagedLists{runs: runs, pageSize: 1, failOn: 2}
+		pageJobRuns(wfClient, lists)
+
+		run := jobRun("run-new", "", jobControlAnnotations(OnConflictReplace))
+		run.CreationTimestamp = now
+		server.enforceOnConflictReplace(ctx, wfClient, run, newRun)
+
+		require.Contains(t, run.Annotations, ReplaceWarningAnnotation)
+		assert.Contains(t, run.Annotations[ReplaceWarningAnnotation], "could not be listed")
+		assertNotStopped(t, getRun(t, ctx, wfClient, active.Name))
+		assert.Equal(t, 2, lists.pages)
+	})
+
+	t.Run("a repeated continue token ends the scan", func(t *testing.T) {
+		wfClient := wffake.NewSimpleClientset()
+		_, ctx := newJobServerWithClient(t, wfClient, "")
+		// Three runs in pages of one: the second page still has a run left, so
+		// the server can answer it with the token it was given.
+		other := jobRun("run-other", wfv1.WorkflowSucceeded, nil)
+		other.CreationTimestamp = metav1.NewTime(now.Add(-time.Minute))
+		lists := &pagedLists{runs: []*wfv1.Workflow{finished, active, other}, pageSize: 1, repeatToken: true}
+		pageJobRuns(wfClient, lists)
+
+		_, err := listRunningWorkflowsOfJob(ctx, wfClient, jobRun("run-1", "", nil), reactivatedRun)
+		require.Error(t, err)
+		assert.Equal(t, codes.Internal, status.Code(err))
+		assert.Contains(t, err.Error(), "continue token")
+	})
+}
+
+// TestOnConflictNamesAndWarningsAreBounded tests that a Job with a long
+// history cannot make a refusal or a replacement warning grow with it.
+func TestOnConflictNamesAndWarningsAreBounded(t *testing.T) {
+	now := metav1.Now()
+	active := make([]*wfv1.Workflow, 25)
+	objects := make([]runtime.Object, len(active))
+	for i := range active {
+		active[i] = jobRun(fmt.Sprintf("run-%02d", i), wfv1.WorkflowRunning, nil)
+		active[i].CreationTimestamp = metav1.NewTime(now.Add(-time.Minute))
+		objects[i] = active[i]
+	}
+
+	t.Run("a refusal names at most the limit", func(t *testing.T) {
+		wfClient := wffake.NewSimpleClientset(objects...)
+		server, ctx := newJobServerWithClient(t, wfClient, "")
+		run := jobRun("run-new", "", jobControlAnnotations(OnConflictReject))
+		run.CreationTimestamp = now
+		err := server.enforceOnConflictReject(ctx, wfClient, run, newRun)
+		require.Error(t, err)
+		assert.Equal(t, codes.AlreadyExists, status.Code(err))
+		assert.Contains(t, err.Error(), "and 15 more")
+		assert.LessOrEqual(t, len(err.Error()), 1024+len(common.AnnotationKeyOnConflict)+64, "the refusal stays bounded")
+	})
+
+	t.Run("a warning names at most the limit", func(t *testing.T) {
+		wfClient := wffake.NewSimpleClientset(objects...)
+		server, ctx := newJobServerWithClient(t, wfClient, "")
+		wfClient.PrependReactor("patch", "workflows", func(action ktesting.Action) (bool, runtime.Object, error) {
+			return true, nil, apierrors.NewForbidden(schema.GroupResource{Group: "argoproj.io", Resource: "workflows"}, action.(ktesting.PatchAction).GetName(), errors.New("no patch"))
+		})
+		run := jobRun("run-new", "", jobControlAnnotations(OnConflictReplace))
+		run.CreationTimestamp = now
+		server.enforceOnConflictReplace(ctx, wfClient, run, newRun)
+
+		warning := run.Annotations[ReplaceWarningAnnotation]
+		require.NotEmpty(t, warning)
+		assert.Contains(t, warning, "25 of 25 previous runs of this Job could not be stopped")
+		assert.Contains(t, warning, ", and 15 more")
+		assert.NotContains(t, warning, "run-24", "only the first failures are named")
+	})
+
+	t.Run("a long warning is cut", func(t *testing.T) {
+		long := make([]runtime.Object, 12)
+		for i := range long {
+			wf := jobRun(fmt.Sprintf("run-%03d-%s", i, strings.Repeat("x", 200)), wfv1.WorkflowRunning, nil)
+			wf.CreationTimestamp = metav1.NewTime(now.Add(-time.Minute))
+			long[i] = wf
+		}
+		wfClient := wffake.NewSimpleClientset(long...)
+		server, ctx := newJobServerWithClient(t, wfClient, "")
+		wfClient.PrependReactor("patch", "workflows", func(action ktesting.Action) (bool, runtime.Object, error) {
+			return true, nil, apierrors.NewForbidden(schema.GroupResource{Group: "argoproj.io", Resource: "workflows"}, action.(ktesting.PatchAction).GetName(), errors.New("no patch"))
+		})
+		run := jobRun("run-new", "", jobControlAnnotations(OnConflictReplace))
+		run.CreationTimestamp = now
+		server.enforceOnConflictReplace(ctx, wfClient, run, newRun)
+
+		warning := run.Annotations[ReplaceWarningAnnotation]
+		require.NotEmpty(t, warning)
+		assert.LessOrEqual(t, len(warning), jobConflictMessageLimit+len(" (truncated)"))
+		assert.True(t, strings.HasSuffix(warning, " (truncated)"), "a cut warning is marked: %q", warning)
+		assert.True(t, utf8.ValidString(warning), "the cut falls on a rune boundary")
+	})
 }

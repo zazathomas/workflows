@@ -408,8 +408,8 @@ func TestStoreRejectsNonWorkflowObjectsWithoutRepeatingThem(t *testing.T) {
 	wf := generateWorkflow(time.Now().UTC(), 0)
 	wf.Spec.Arguments.Parameters = wfv1.Parameters{{Name: "token", Value: wfv1.AnyStringPtr(secretMarker)}}
 	for _, tc := range []struct {
-		name     string
-		obj      any
+		name    string
+		obj     any
 		objType string
 	}{
 		{name: "Workflow by value", obj: *wf, objType: "v1alpha1.Workflow"},

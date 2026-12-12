@@ -19,11 +19,17 @@ import {services} from '../shared/services';
 import {
     ActiveJob,
     BLOCKED_REASONS,
+    effectiveCapacityOf,
     fleetErrorMessage,
     FleetResponse,
     permissionsOf,
     PoolPermissions,
     PoolSnapshot,
+    queueAgeSecondsOf,
+    SCHEDULING_REASON_TEXT,
+    SCHEDULING_REASONS,
+    schedulingReasonCounts,
+    schedulingReasonText,
     WorkerState,
     WorkerStatus
 } from '../shared/services/runner-fleet-service';
@@ -62,8 +68,7 @@ const WorkerTrigger = React.memo(function WorkerTrigger({row, selected, onSelect
             type='button'
             className={`runner-fleet__worker-trigger${selected ? ' runner-fleet__worker-trigger--active' : ''}`}
             aria-expanded={selected}
-            onClick={() => onSelect(row)}
-        >
+            onClick={() => onSelect(row)}>
             <span>{row.worker.hostname || row.worker.id}</span>
             <i className='fa fa-chevron-right runner-fleet__worker-trigger-icon' aria-hidden='true' />
         </button>
@@ -103,6 +108,18 @@ function capitalize(value: string): string {
 
 function isForbiddenError(err: any): boolean {
     return err?.status === 403 || err?.response?.status === 403;
+}
+
+// How long a job has been queued, measured against the pool's server time so
+// the browser's clock never changes the value.
+function jobQueueAgeSeconds(job: ActiveJob, serverTime?: string): number | undefined {
+    const created = Date.parse(job.createdAt);
+    if (Number.isNaN(created)) {
+        return undefined;
+    }
+    const then = serverTime ? Date.parse(serverTime) : Date.now();
+    const reference = Number.isNaN(then) ? Date.now() : then;
+    return Math.max(0, Math.round((reference - created) / 1000));
 }
 
 const BLOCKED_REASON_TEXT: Record<string, string> = {
@@ -452,16 +469,14 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                                                             type='button'
                                                             className='argo-button argo-button--base-o argo-button--sm'
                                                             disabled={isBusy}
-                                                            onClick={() => handleDrainToggle(row)}
-                                                        >
+                                                            onClick={() => handleDrainToggle(row)}>
                                                             {worker.draining ? 'Resume' : 'Drain'}
                                                         </button>
                                                         <button
                                                             type='button'
                                                             className='argo-button argo-button--base-o argo-button--sm'
                                                             disabled={isBusy}
-                                                            onClick={() => handleRevoke(row)}
-                                                        >
+                                                            onClick={() => handleRevoke(row)}>
                                                             Revoke
                                                         </button>
                                                     </div>
@@ -501,8 +516,7 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                         }
                     ]
                 }
-            }}
-        >
+            }}>
             <PageHero
                 title='Runner Fleet'
                 subtitle='Broker-connected worker pools executing workflow steps across your cluster.'
@@ -555,6 +569,7 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                             <div className='runner-fleet__pools'>
                                 {filteredPools.map(p => {
                                     const delayed = delayedJobCount(p);
+                                    const reasons = schedulingReasonCounts(p);
                                     return (
                                         <section key={`${p.namespace}/${p.pool}`} className='runner-fleet__pool-card'>
                                             <div className='runner-fleet__pool-header'>
@@ -578,9 +593,9 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                                                 <div className='runner-fleet__metric'>
                                                     <div className='runner-fleet__metric-label'>Active jobs</div>
                                                     <div className='runner-fleet__metric-value'>
-                                                        {p.health.activeJobs} / {p.health.concurrency || p.concurrency}
+                                                        {p.health.activeJobs} / {effectiveCapacityOf(p)}
                                                     </div>
-                                                    <div className='runner-fleet__metric-sub'>pool concurrency</div>
+                                                    <div className='runner-fleet__metric-sub'>effective capacity · {p.health.concurrency || p.concurrency} configured</div>
                                                 </div>
                                                 <div className='runner-fleet__metric'>
                                                     <div className='runner-fleet__metric-label'>Queued</div>
@@ -595,7 +610,27 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                                                         )}
                                                     </div>
                                                 </div>
+                                                <div className='runner-fleet__metric'>
+                                                    <div className='runner-fleet__metric-label'>Queue age</div>
+                                                    <div className='runner-fleet__metric-value'>
+                                                        {(() => {
+                                                            const age = queueAgeSecondsOf(p);
+                                                            return age === undefined ? '—' : formatDuration(age, 1);
+                                                        })()}
+                                                    </div>
+                                                    <div className='runner-fleet__metric-sub'>oldest queued job</div>
+                                                </div>
                                             </div>
+                                            {Object.keys(reasons).length > 0 && (
+                                                <ul className='runner-fleet__reasons' aria-label={`Queued job reasons for ${p.pool}`}>
+                                                    {SCHEDULING_REASONS.filter(reason => reasons[reason]).map(reason => (
+                                                        <li key={reason} className='runner-fleet__reason-chip'>
+                                                            <span>{SCHEDULING_REASON_TEXT[reason]}</span>
+                                                            <span className='runner-fleet__reason-count'>{reasons[reason]}</span>
+                                                        </li>
+                                                    ))}
+                                                </ul>
+                                            )}
                                         </section>
                                     );
                                 })}
@@ -625,8 +660,7 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                                 className='argo-field runner-fleet__select'
                                 aria-label='Filter by worker state'
                                 value={stateFilter}
-                                onChange={e => setStateFilter(e.target.value as 'all' | WorkerState)}
-                            >
+                                onChange={e => setStateFilter(e.target.value as 'all' | WorkerState)}>
                                 <option value='all'>All states</option>
                                 <option value='online'>Online</option>
                                 <option value='draining'>Draining</option>
@@ -682,11 +716,14 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                                                 <th>Worker</th>
                                                 <th>Capabilities</th>
                                                 <th>Attempt</th>
+                                                <th>Queue age</th>
                                             </tr>
                                         </thead>
                                         <tbody>
                                             {jobRows.map(({namespace: ns, pool, job, hostname, serverTime}) => {
                                                 const delay = describeJobDelay(job, serverTime);
+                                                const reason = delay ? null : schedulingReasonText(job.schedulingReason);
+                                                const age = job.state === 'queued' ? jobQueueAgeSeconds(job, serverTime) : undefined;
                                                 return (
                                                     <tr key={job.id}>
                                                         <td>
@@ -718,6 +755,7 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                                                                     </div>
                                                                 </div>
                                                             )}
+                                                            {reason && <div className='runner-fleet__reason'>{reason}</div>}
                                                         </td>
                                                         <td>
                                                             {job.workerID ? (
@@ -740,6 +778,15 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                                                             )}
                                                         </td>
                                                         <td>{job.attempt}</td>
+                                                        <td>
+                                                            {age === undefined ? (
+                                                                <span className='runner-fleet__meta'>—</span>
+                                                            ) : (
+                                                                <time dateTime={job.createdAt} title={job.createdAt}>
+                                                                    {formatDuration(age, 1)}
+                                                                </time>
+                                                            )}
+                                                        </td>
                                                     </tr>
                                                 );
                                             })}
@@ -778,24 +825,21 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                                 type='button'
                                 className='argo-button argo-button--base-o argo-button--sm'
                                 disabled={busyWorker === selectedWorkerRow.worker.id}
-                                onClick={() => handleDrainToggle(selectedWorkerRow)}
-                            >
+                                onClick={() => handleDrainToggle(selectedWorkerRow)}>
                                 {selectedWorkerRow.worker.draining ? 'Resume' : 'Drain'}
                             </button>
                             <button
                                 type='button'
                                 className='argo-button argo-button--base-o argo-button--sm'
                                 disabled={busyWorker === selectedWorkerRow.worker.id}
-                                onClick={() => handleRevoke(selectedWorkerRow)}
-                            >
+                                onClick={() => handleRevoke(selectedWorkerRow)}>
                                 Revoke
                             </button>
                         </>
                     )
                 }
                 closeLabel='Close remote runner details'
-                onClose={() => setSelectedWorkerKey(null)}
-            >
+                onClose={() => setSelectedWorkerKey(null)}>
                 {selectedWorkerRow && (
                     <div className='inspector-stack'>
                         <InspectorSection eyebrow='Overview'>
@@ -858,8 +902,7 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                                             value: (
                                                 <Link
                                                     className='runner-fleet__link'
-                                                    to={uiUrl(`workflows/${selectedWorkerRow.worker.activeJob.namespace}/${selectedWorkerRow.worker.activeJob.workflowName}`)}
-                                                >
+                                                    to={uiUrl(`workflows/${selectedWorkerRow.worker.activeJob.namespace}/${selectedWorkerRow.worker.activeJob.workflowName}`)}>
                                                     {selectedWorkerRow.worker.activeJob.workflowName}
                                                 </Link>
                                             )

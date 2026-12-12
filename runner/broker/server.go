@@ -84,6 +84,7 @@ type Server struct {
 	notifyChannel                       string
 	admin                               *AdminAuthorizer
 	cipher                              atomic.Pointer[credentialCipher]
+	scheduling                          schedulingCounters
 	concurrency                         int
 	interestSeconds                     int
 	maxQueued                           int
@@ -260,6 +261,9 @@ func (s *Server) installCipher(keys *Keyring, kms KeyWrapper) error {
 	if err != nil {
 		return err
 	}
+	// The cipher reports remote wrap and unwrap latency to this pool's
+	// scheduling counters; a keyring reload keeps the same counters.
+	c.scheduling = &s.scheduling
 	s.cipher.Store(c)
 	return nil
 }

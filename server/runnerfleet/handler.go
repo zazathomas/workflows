@@ -345,6 +345,7 @@ func (h *Handler) fleetSnapshot(ctx context.Context, ep BrokerEndpoint) PoolSnap
 			}
 			return offline(err.Error()), nil
 		}
+		normalizeFleetSnapshot(&snap)
 		// Older brokers include revoked identities in both workers and enrolledWorkers.
 		snap.Workers = slices.DeleteFunc(snap.Workers, func(w broker.WorkerStatus) bool { return w.State == "revoked" })
 		snap.Health.EnrolledWorkers = len(snap.Workers)
@@ -355,6 +356,47 @@ func (h *Handler) fleetSnapshot(ctx context.Context, ep BrokerEndpoint) PoolSnap
 		return ps, nil
 	})
 	return v.(PoolSnapshot)
+}
+
+// normalizeFleetSnapshot fills what a broker that predates the scheduling
+// diagnostics leaves out, so an older pool still reports an age and a
+// capacity. A broker that sends diagnostics states both itself, including a
+// zero that means no online worker or an empty queue.
+func normalizeFleetSnapshot(snap *broker.FleetSnapshot) {
+	if snap.Scheduling != nil {
+		return
+	}
+	if snap.Health.EffectiveCapacity == 0 {
+		snap.Health.EffectiveCapacity = snap.Health.Concurrency
+		if snap.Health.EffectiveCapacity == 0 {
+			snap.Health.EffectiveCapacity = snap.Concurrency
+		}
+	}
+	if snap.Health.QueueAgeSeconds == 0 {
+		snap.Health.QueueAgeSeconds = oldestQueueAge(snap.ActiveJobs, snap.ServerTime)
+	}
+}
+
+// oldestQueueAge is the age of the oldest queued job at reference, or zero
+// when no job is queued or the timestamps cannot be read.
+func oldestQueueAge(jobs []broker.ActiveJob, reference time.Time) float64 {
+	now := reference
+	if now.IsZero() {
+		now = time.Now()
+	}
+	var oldest time.Time
+	for _, job := range jobs {
+		if job.State != "queued" || job.CreatedAt.IsZero() {
+			continue
+		}
+		if oldest.IsZero() || job.CreatedAt.Before(oldest) {
+			oldest = job.CreatedAt
+		}
+	}
+	if oldest.IsZero() || now.Before(oldest) {
+		return 0
+	}
+	return now.Sub(oldest).Seconds()
 }
 
 func (h *Handler) handleWorkerAction(w http.ResponseWriter, r *http.Request, rest string) {

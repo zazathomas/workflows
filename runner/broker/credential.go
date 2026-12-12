@@ -291,6 +291,9 @@ type credentialCipher struct {
 	keys    *Keyring
 	aeads   map[string]cipher.AEAD
 	wrapper KeyWrapper
+	// scheduling receives remote wrap and unwrap latency for this pool. It is
+	// nil for a cipher built outside a Server, such as in a unit test.
+	scheduling *schedulingCounters
 
 	dekMu    sync.RWMutex
 	dekCache map[dekCacheKey]dekCacheEntry
@@ -395,7 +398,11 @@ func (c *credentialCipher) seal(ctx context.Context, cred CredentialRecord) (sea
 	if err != nil {
 		return sealedCredential{}, err
 	}
+	start := time.Now()
 	wrapped, keyID, err := c.wrapper.Wrap(ctx, dek, aad)
+	if c.scheduling != nil {
+		c.scheduling.observeKMS(time.Since(start))
+	}
 	if err != nil {
 		return sealedCredential{}, fmt.Errorf("wrap data key of credential %q: %w", cred.Name, err)
 	}
@@ -444,7 +451,11 @@ func (c *credentialCipher) unwrapAEAD(ctx context.Context, name, keyID string, w
 	c.dekMu.RUnlock()
 
 	aad := c.aad(name)
+	start := time.Now()
 	dek, err := c.wrapper.Unwrap(ctx, wrappedDEK, keyID, aad)
+	if c.scheduling != nil {
+		c.scheduling.observeKMS(time.Since(start))
+	}
 	if err != nil {
 		return nil, fmt.Errorf("unwrap data key of credential %q: %w", name, err)
 	}

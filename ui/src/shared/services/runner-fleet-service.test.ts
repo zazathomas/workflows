@@ -2,12 +2,16 @@ import requests from './requests';
 import {
     CredentialMetadata,
     DENIED_PERMISSIONS,
+    effectiveCapacityOf,
     fleetErrorMessage,
     FleetResponse,
     permissionsOf,
     PoolPermissions,
     PoolSnapshot,
+    queueAgeSecondsOf,
     RunnerFleetService,
+    schedulingReasonCounts,
+    schedulingReasonText,
     WorkerStatus
 } from './runner-fleet-service';
 
@@ -92,6 +96,80 @@ describe('pool permissions', () => {
         first.manageWorkers = true;
         expect(permissionsOf(pool).manageWorkers).toBe(false);
         expect(DENIED_PERMISSIONS.manageWorkers).toBe(false);
+    });
+});
+
+describe('pool scheduling', () => {
+    const pool: PoolSnapshot = {
+        namespace: 'builds',
+        pool: 'build',
+        concurrency: 4,
+        serverTime: '2026-04-01T12:00:30Z',
+        health: {status: 'healthy', enrolledWorkers: 1, onlineWorkers: 1, drainingWorkers: 0, revokedWorkers: 0, activeJobs: 1, queuedJobs: 2, concurrency: 4},
+        workers: [],
+        activeJobs: [
+            {
+                id: 'a',
+                workflowUID: 'wf-a',
+                workflowName: 'a',
+                namespace: 'builds',
+                nodeName: 'a.step',
+                retry: 0,
+                attempt: 0,
+                createdAt: '2026-04-01T12:00:00Z',
+                deadline: '2026-04-01T13:00:00Z',
+                state: 'queued',
+                schedulingReason: 'busy'
+            },
+            {
+                id: 'b',
+                workflowUID: 'wf-b',
+                workflowName: 'b',
+                namespace: 'builds',
+                nodeName: 'b.step',
+                retry: 0,
+                attempt: 0,
+                createdAt: '2026-04-01T11:59:00Z',
+                deadline: '2026-04-01T13:00:00Z',
+                state: 'queued',
+                schedulingReason: 'not-known'
+            }
+        ]
+    };
+
+    test('takes the effective capacity and queue age a current broker sends', () => {
+        const current: PoolSnapshot = {
+            ...pool,
+            health: {...pool.health, effectiveCapacity: 2, queueAgeSeconds: 42.5},
+            scheduling: {
+                lockWaitMillis: 1,
+                lockAcquisitions: 1,
+                transactionMillis: 1,
+                transactions: 1,
+                claims: 1,
+                emptyClaims: 0,
+                activeLeases: 1,
+                kmsLatencyMillis: 0,
+                kmsCalls: 0,
+                reasons: {busy: 2}
+            }
+        };
+        expect(effectiveCapacityOf(current)).toBe(2);
+        expect(queueAgeSecondsOf(current)).toBe(42.5);
+        expect(schedulingReasonCounts(current)).toEqual({busy: 2});
+    });
+
+    test('falls back to configured capacity and the listed queued jobs for an older broker', () => {
+        expect(effectiveCapacityOf(pool)).toBe(4);
+        expect(queueAgeSecondsOf(pool)).toBe(90);
+        expect(schedulingReasonCounts(pool)).toEqual({busy: 1});
+    });
+
+    test('shows only known reason labels and never echoes an unknown one', () => {
+        expect(schedulingReasonText('no-compatible-worker')).toBe('No compatible worker');
+        expect(schedulingReasonText('retry-delayed')).toBe('Waiting to retry');
+        expect(schedulingReasonText('not-known')).toBeNull();
+        expect(schedulingReasonText(undefined)).toBeNull();
     });
 });
 

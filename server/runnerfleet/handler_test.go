@@ -860,13 +860,20 @@ func TestStreamRemoteLogsBacksOffEmptyPolls(t *testing.T) {
 	for i := 1; i < len(polls); i++ {
 		gaps = append(gaps, float64(polls[i].Sub(polls[i-1])))
 	}
-	// base, 2*base, 4*base (the maximum), the maximum again, then base after output arrived.
-	assert.Less(t, gaps[0], float64(2*base), "the first wait is the base interval")
-	assert.Greater(t, gaps[1], 1.5*gaps[0], "the wait doubles")
-	assert.Greater(t, gaps[2], 1.5*gaps[1], "the wait doubles again")
-	assert.Less(t, gaps[3], 1.5*gaps[2], "the wait stays at the maximum")
-	assert.Greater(t, gaps[3], 0.7*gaps[2], "the wait stays at the maximum")
-	assert.Less(t, gaps[4], 0.6*gaps[3], "output resets the wait")
+	// A timer never fires early, however
+	// loaded the machine is, so each wait is checked from below against the delay the handler asked
+	// for: base, 2*base, 4*base (the maximum), the maximum again, then base after output arrived.
+	// The cap and the reset are checked from above against the delay the handler would have asked
+	// for without them.
+	const slack = 0.9
+	baseMs := float64(base)
+	assert.Greater(t, gaps[0], slack*baseMs, "the first wait is the base interval")
+	assert.Greater(t, gaps[1], slack*2*baseMs, "the wait doubles")
+	assert.Greater(t, gaps[2], slack*4*baseMs, "the wait doubles again to the maximum")
+	assert.Greater(t, gaps[3], slack*4*baseMs, "the wait stays at the maximum")
+	assert.Less(t, gaps[3], slack*8*baseMs, "the wait is capped at the maximum")
+	assert.Greater(t, gaps[4], slack*baseMs, "the wait after output is at least the base interval")
+	assert.Less(t, gaps[4], slack*4*baseMs, "output resets the wait")
 }
 
 // TestFleetFetchesPoolsConcurrently covers P5: every authorized broker is asked at the

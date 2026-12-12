@@ -134,10 +134,10 @@ The scopes match the [fleet permissions](#fleet-permissions-on-argo-server) one 
 | `update` on `argoproj.io/runnerpools` | `fleet:write`, on the write token |
 | `get` on `argoproj.io/runnercredentials` | `credentials:read`, on the read token |
 | `update` on `argoproj.io/runnercredentials` | `credentials:write`, on the write token |
-| `update` on `argoproj.io/runnerenrollments` | `tokens:write`, on an operator token at the broker; argo-server never holds it |
+| `update` on `argoproj.io/runnerenrollments` | `tokens:write`, on an operator token at the broker. Keep it off the tokens argo-server is given. |
 
-Never give argo-server a token with `tokens:write`.
-It offers no request that mints or revokes a join token, and draining or revoking a worker never issues one.
+Never give argo-server a token with `tokens:write`, and keep the broker's legacy single admin token, which carries every scope, off its configuration as well: whoever holds such a token can mint join tokens at the broker directly.
+argo-server itself offers no request that mints or revokes a join token, and draining or revoking a worker sends none, so no fleet permission and no worker operation mints a token through argo-server.
 Keep a separate token with `tokens:write` for operator tooling that mints join tokens, and never place it in argo-server's configuration or the plugin.
 Operator commands use the running broker's HTTPS admin API, including when invoked inside the pod; the CLI never selects a token from the server's token list.
 Supply one token via `BROKER_ADMIN_TOKEN_FILE` (preferred) or `BROKER_ADMIN_TOKEN` and use `BROKER_CA_FILE` if needed.
@@ -337,9 +337,10 @@ argo-server also proxies `/api/v1/extensions/runner-fleet/pools/{namespace}/{poo
 It forwards the caller's user name with a credential write, and the broker records it as the credential's last writer.
 
 **Enrollment stays at the broker.**
-argo-server offers no request that mints or revokes a join token and holds no token with `tokens:write`, so `update` on `runnerenrollments` changes nothing that argo-server sends.
+argo-server offers no request that mints or revokes a join token, so `update` on `runnerenrollments` is advisory: it changes nothing that argo-server sends, whatever scopes the tokens in its configuration carry.
 It marks the caller as allowed to manage the pool's enrollment, and that person mints a token with `argo-runner-broker mint` and an operator token, as in step 6 of [Install for one trust domain](#install-for-one-trust-domain).
-Draining or revoking a worker through the page never issues a token.
+Draining or revoking a worker through the page sends the broker no token request.
+Keep `tokens:write` off every token argo-server is given: a token that carries it, such as the broker's legacy single admin token, can mint join tokens at the broker directly.
 
 **Remote step logs are independent of fleet permissions.**
 The Logs panel streams a remote step's log for any caller who can read the Workflow in Kubernetes, because argo-server reads the Workflow with the caller's identity before it asks the broker.

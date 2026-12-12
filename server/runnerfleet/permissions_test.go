@@ -19,6 +19,7 @@ import (
 	authorizationv1 "k8s.io/api/authorization/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
+	typedauth "k8s.io/client-go/kubernetes/typed/authorization/v1"
 
 	"github.com/argoproj/argo-workflows/v4/runner/broker"
 	"github.com/argoproj/argo-workflows/v4/server/auth"
@@ -92,20 +93,26 @@ type apiServer struct {
 	reviews *reviewLog
 }
 
-func (a *apiServer) AuthorizationV1() authorizationv1.AuthorizationV1Interface { return reviewsOf{a} }
+// AuthorizationV1 returns a client that answers only self-reviews, the one kind of authorization
+// review a fleet action sends.
+func (a *apiServer) AuthorizationV1() typedauth.AuthorizationV1Interface { return reviewsClient{a} }
 
-// reviewsOf answers only self-reviews; the other two authorization reviews are never sent for a
-// fleet action, so they are not implemented.
-type reviewsOf struct{ api *apiServer }
+// reviewsClient answers the other three kinds of authorization review with a nil client: a fleet
+// action never sends them, and the test fails at once if one ever does.
+type reviewsClient struct{ api *apiServer }
 
-func (r reviewsOf) SelfSubjectAccessReviews() authorizationv1.SelfSubjectAccessReviewsInterface {
-	return selfReviews{r.api}
+func (c reviewsClient) SelfSubjectAccessReviews() typedauth.SelfSubjectAccessReviewInterface {
+	return selfReviews{c.api}
 }
-func (reviewsOf) SelfSubjectRulesReviews() authorizationv1.SelfSubjectRulesReviewsInterface {
+func (reviewsClient) SelfSubjectRulesReviews() typedauth.SelfSubjectRulesReviewInterface {
 	return nil
 }
-func (reviewsOf) SubjectAccessReviews() authorizationv1.SubjectAccessReviewsInterface { return nil }
+func (reviewsClient) SubjectAccessReviews() typedauth.SubjectAccessReviewInterface { return nil }
+func (reviewsClient) LocalSubjectAccessReviews() typedauth.LocalSubjectAccessReviewInterface {
+	return nil
+}
 
+// selfReviews answers a review from what the caller holds, and records what it was asked.
 type selfReviews struct{ api *apiServer }
 
 func (s selfReviews) Create(_ context.Context, review *authorizationv1.SelfSubjectAccessReview, _ metav1.CreateOptions) (*authorizationv1.SelfSubjectAccessReview, error) {

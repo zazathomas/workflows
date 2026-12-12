@@ -172,9 +172,9 @@ func TestWarnLegacyRunnerBrokers(t *testing.T) {
 	require.Len(t, endpoints, 3)
 
 	for _, tc := range []struct {
-		name string
+		name      string
 		endpoints []runnerfleet.BrokerEndpoint
-		warnings int
+		warnings  int
 	}{
 		{"an entry that omits its mode is reported once, by pool", endpoints, 1},
 		{"entries with an explicit mode are not reported", endpoints[1:], 0},

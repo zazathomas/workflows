@@ -19,9 +19,9 @@
 #
 # Every other operation, including reading or writing Secrets and updating task sets, is denied.
 #
-# Managing enrollment means minting join tokens at the broker's admin API with an operator
-# token that carries tokens:write. argo-server never holds that scope and offers no enrollment
-# request, so no Role here lets anyone enroll a worker through argo-server.
+# Managing enrollment means minting join tokens at the broker's admin API with a token that
+# carries tokens:write. argo-server offers no enrollment request, so no Role here lets anyone
+# enroll a worker through argo-server. Keep tokens:write off the tokens argo-server is given.
 #
 # Reading a remote step's log is not a fleet action: it follows read access to the Workflow.
 # A broker configured in read-only mode on argo-server reports no management permission, whatever

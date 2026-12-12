@@ -16,9 +16,11 @@ const (
 	// reads one credential's metadata, and `update` creates, replaces, or deletes one. The
 	// broker's scopes credentials:read and credentials:write correspond to the two verbs.
 	resourceRunnerCredentials = "runnercredentials"
-	// resourceRunnerEnrollments covers enrollment: `update` lets its holder manage the pool's
-	// join tokens. That is the broker's scope tokens:write, which argo-server never holds, so
-	// it issues no token itself and a worker action never issues one either.
+	// resourceRunnerEnrollments covers enrollment: `update` marks a caller who may manage the
+	// pool's join tokens. The review is advisory. argo-server sends no request to the broker's
+	// token routes in any mode, whatever scopes the tokens in its configuration carry, so the
+	// permission changes nothing argo-server does: minting and revoking join tokens stay at the
+	// broker's admin API under its tokens:write scope.
 	resourceRunnerEnrollments = "runnerenrollments"
 )
 
@@ -33,9 +35,10 @@ type Permissions struct {
 	ReadCredentials bool `json:"readCredentials"`
 	// WriteCredentials lets the caller create, replace, and delete the pool's credentials.
 	WriteCredentials bool `json:"writeCredentials"`
-	// ManageEnrollment says the caller holds the Kubernetes permission to manage the pool's
-	// join tokens. argo-server never mints or revokes one in any mode, because none of its tokens
-	// carry tokens:write; an operator does so at the broker's admin API.
+	// ManageEnrollment reports that the caller holds `update` on runnerenrollments. It is
+	// advisory: argo-server offers no request that mints or revokes a join token in any mode,
+	// whatever scopes its configured tokens carry, so an operator who holds this permission
+	// mints at the broker's admin API.
 	ManageEnrollment bool `json:"manageEnrollment"`
 }
 

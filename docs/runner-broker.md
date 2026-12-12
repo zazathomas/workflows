@@ -82,6 +82,7 @@ Streaming live logs for a remote step requires read access to the Workflow in Ku
 You can also drain or revoke workers directly from the CLI with `argo-runner-broker drain RUNNER_ID` and `argo-runner-broker revoke RUNNER_ID`.
 Draining stops a worker from claiming new jobs while allowing its active attempt to finish; revoking immediately terminates its access.
 This implementation does not provide object-store transfers, worker attestation, or automatic retention of completed jobs.
+Administrative events and attempt metadata are retained separately under `BROKER_AUDIT_RETENTION_DAYS` (default 30 days); the [audit guide](runner-audit.md) describes what they contain, how to export them, and how to roll back.
 Job credentials come from the broker's own encrypted store; the broker does not read Kubernetes Secrets.
 Monitor database growth and archive it according to your retention policy; deleting a job record while Argo may still poll it removes its idempotency record.
 Drain any old runs before updating argo-server; the embedded dispatcher and its API have been removed.
@@ -102,13 +103,15 @@ Older operator binaries still have direct database access if they retain those c
 | `credentials:write` | Store, replace, or delete a credential with `PUT` and `DELETE /v1/admin/credentials/{name}`. |
 | `tokens:write` | Mint or invalidate join tokens (`POST /v1/admin/tokens`, `DELETE /v1/admin/tokens/{id}`). Listing outstanding IDs requires `fleet:read`. |
 | `logs:read` | Read remote step logs with `GET /v1/admin/logs`, which the live log stream polls. |
+| `audit:read` | Export this pool's administrative events and attempt history with `GET /v1/admin/audit` and `GET /v1/admin/audit/attempts`; see the [audit guide](runner-audit.md). Give it to an operator token, never to argo-server. |
 
 Set `BROKER_ADMIN_TOKENS_FILE` to a JSON file that lists each token with its scopes, for example one mounted from a Secret:
 
 ```json
 [
   {"token": "<random string for argo-server>", "scopes": ["fleet:read", "logs:read", "credentials:read"]},
-  {"token": "<a different random string for operators>", "scopes": ["fleet:read", "fleet:write", "credentials:read", "credentials:write", "tokens:write"]}
+  {"token": "<a different random string for operators>", "scopes": ["fleet:read", "fleet:write", "credentials:read", "credentials:write", "tokens:write"]},
+  {"token": "<a third random string for audit exports>", "scopes": ["audit:read"]}
 ]
 ```
 
@@ -125,6 +128,7 @@ The broker answers `401` with `WWW-Authenticate: Bearer` when the token is missi
 argo-server turns both into a `502` on the Runner Fleet page: the first means the broker rejected the token configured on this server, the second that the token is not allowed to do that on the runner broker.
 
 Give argo-server the smallest set of scopes it needs on the read token: `fleet:read` for the Runner Fleet page, `logs:read` for live remote step logs, and `credentials:read` for the credentials panel.
+Keep `audit:read` off every token argo-server is given: the fleet page and its proxy routes never read audit records, and exports are an operator task.
 Only when operators may drain, resume, revoke, or write credentials from the UI, list `fleet:write` and `credentials:write` on a second token and configure it as `writeToken` or `writeTokenFile` in that broker's `ARGO_SERVER_RUNNER_BROKERS` entry; argo-server uses it only for the calls that change broker state.
 The scopes match the [fleet permissions](#fleet-permissions-on-argo-server) one to one.
 
@@ -151,6 +155,24 @@ Use `argo-runner-broker delete-worker RUNNER_ID` to remove the retained identity
 
 `BROKER_ADMIN_TOKEN_FILE` and `BROKER_ADMIN_TOKEN` hold a single token that carries every scope.
 Use them only when you do not need scopes; `BROKER_ADMIN_TOKENS_FILE` takes precedence when both are set.
+
+## Audit events and attempt history
+
+The broker records each administrative decision and each job attempt in PostgreSQL.
+Worker enrollment, drain, resume, revoke, delete, join-token changes, credential changes, credential rekeys and keyring reloads become events with an authenticated identity, forwarded actor, correlation identifier, scoped target and outcome.
+Refused admin requests are recorded separately as denials, and a successful mutation commits with its event in one transaction, so a rolled-back change never appears as a success.
+Attempt metadata records the worker, start and end of every claim, including retries that abandon an earlier attempt.
+Neither record holds a credential value, a request body, a header or log output.
+
+Export the pool's records with an `audit:read` token:
+
+```bash
+argo-runner-broker audit --outcome denied
+argo-runner-broker audit --attempts --job <job-id>
+```
+
+Set `BROKER_AUDIT_RETENTION_DAYS` (default `30`) to change retention; it is independent of `BROKER_RETENTION_HOURS` and cannot be disabled.
+The [audit guide](runner-audit.md) covers the schema, authorization, upgrade order, rollback and limitations in full.
 
 ## Manage credentials
 

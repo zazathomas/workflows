@@ -317,6 +317,7 @@ type brokerCall struct {
 	authorized  bool
 	contentType string
 	actor       string
+	correlation string
 }
 
 // newCredentialBroker fakes the broker's /v1/admin/credentials API. The first returned
@@ -342,6 +343,7 @@ func newCredentialBroker(t *testing.T, token string) (*httptest.Server, func() [
 			authorized:  r.Header.Get("Authorization") == "Bearer "+token,
 			contentType: r.Header.Get("Content-Type"),
 			actor:       r.Header.Get(actorHeader),
+			correlation: r.Header.Get(correlationHeader),
 		}
 		mu.Lock()
 		calls = append(calls, call)
@@ -483,12 +485,18 @@ func TestCredentialRoutes(t *testing.T) {
 		rec = serve(h, operator, http.MethodDelete, route+"/regcred", "")
 		assert.Equal(t, http.StatusNoContent, rec.Code)
 
+		got := calls()
+		for i := range got {
+			assert.NotEmpty(t, got[i].correlation, "every forwarded change carries a correlation identifier")
+			assert.NotContains(t, got[i].correlation, " ", "a correlation identifier is a safe token")
+			got[i].correlation = ""
+		}
 		assert.Equal(t, []brokerCall{
 			{method: http.MethodGet, path: credentialsPath, authorized: true, actor: "alice@example.com"},
 			{method: http.MethodGet, path: credentialsPath + "/regcred", authorized: true, actor: "alice@example.com"},
 			{method: http.MethodPut, path: credentialsPath + "/regcred", authorized: true, actor: "alice@example.com", contentType: "application/json", body: payload},
 			{method: http.MethodDelete, path: credentialsPath + "/regcred", authorized: true, actor: "alice@example.com"},
-		}, calls())
+		}, got)
 	})
 
 	t.Run("escapes the credential name in the broker path", func(t *testing.T) {
@@ -501,6 +509,7 @@ func TestCredentialRoutes(t *testing.T) {
 		assert.Equal(t, credentialsPath+"/a b", calls()[0].path)
 		// Without claims in the context no actor header is sent.
 		assert.Empty(t, calls()[0].actor)
+		assert.NotEmpty(t, calls()[0].correlation)
 	})
 
 	t.Run("relays broker statuses and messages", func(t *testing.T) {
@@ -601,6 +610,60 @@ func TestSanitizeActor(t *testing.T) {
 	assert.Equal(t, strings.Repeat("a", 127)+"é", sanitizeActor(strings.Repeat("a", 127)+"é"))
 	assert.Equal(t, strings.Repeat("a", 128), sanitizeActor(strings.Repeat("a", 200)))
 	assert.Equal(t, strings.Repeat("é", 64), sanitizeActor(strings.Repeat("é", 200)))
+}
+
+func TestCorrelationIdentifier(t *testing.T) {
+	// Mirrors the broker's sanitizer: a bounded token is kept whole and any
+	// other value is replaced rather than truncated.
+	for input, want := range map[string]string{
+		"":                  "",
+		"  trace-1a.2_b:c ": "trace-1a.2_b:c",
+		"has space":         "",
+		"line\nbreak":       "",
+		strings.Repeat("a", maxCorrelationBytes+1): "",
+	} {
+		assert.Equal(t, want, sanitizeCorrelation(input), "%q", input)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set(correlationHeader, "caller-trace-1")
+	assert.Equal(t, "caller-trace-1", correlationFor(req))
+	req.Header.Set(correlationHeader, "not a token")
+	assert.True(t, strings.HasPrefix(correlationFor(req), "srv-"), "a malformed identifier is replaced")
+}
+
+// TestWorkerActionForwardsAttribution covers 2.5's forwarding rule for worker
+// lifecycle calls: the broker receives the sanitized caller identity and a
+// correlation identifier, so its event names the operator behind the change.
+func TestWorkerActionForwardsAttribution(t *testing.T) {
+	workerID := "r-" + strings.Repeat("1", 32)
+	adminToken := strings.Repeat("a", 40)
+	var (
+		mu          sync.Mutex
+		actor       string
+		correlation string
+	)
+	brokerSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		actor, correlation = r.Header.Get(actorHeader), r.Header.Get(correlationHeader)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(broker.WorkerStatus{ID: workerID, Active: true, Draining: true, State: "draining"})
+	}))
+	defer brokerSrv.Close()
+
+	ep := BrokerEndpoint{Namespace: "builds", Pool: "build", BaseURL: brokerSrv.URL, Token: adminToken, Client: brokerSrv.Client()}
+	h := NewHandler([]BrokerEndpoint{ep}, "", nil)
+	h.can = permit(true)
+	ctx := context.WithValue(logging.TestContext(t.Context()), auth.ClaimsKey, &authTypes.Claims{Claims: jwt.Claims{Subject: "  alice@example.com\n"}})
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, PathPrefix+"/pools/builds/build/workers/"+workerID+"/drain", strings.NewReader(`{"draining":true}`))
+	req.Header.Set(correlationHeader, "caller-trace-7")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, "alice@example.com", actor)
+	assert.Equal(t, "caller-trace-7", correlation)
 }
 
 // fakeHydrator stands in for the workflow hydrator; Hydrate reports err.

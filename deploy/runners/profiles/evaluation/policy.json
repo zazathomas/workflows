@@ -1,0 +1,19 @@
+{
+    "allowedRegistries": ["docker.io", "ghcr.io", "registry.k8s.io"],
+    "requireDigest": false,
+    "allowRoot": false,
+    "allowEgress": true,
+    "runtime": "",
+    "jobSigners": [],
+    "cosignKeys": [],
+    "cosignPath": "cosign",
+    "maxCPUMillis": 4000,
+    "maxMemoryMB": 8192,
+    "defaultCPUMillis": 1000,
+    "defaultMemoryMB": 2048,
+    "workspaceMB": 4096,
+    "allowUnenforcedWorkspaceQuota": true,
+    "readOnlyMounts": [],
+    "writableMounts": [],
+    "credentials": []
+}

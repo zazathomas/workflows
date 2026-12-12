@@ -27,7 +27,8 @@ import (
 
 const usage = "usage: argo-runner-broker serve | plugin | migrate | mint TTL | tokens list | revoke-token TOKEN_ID | delete-worker REVOKED_ID | drain RUNNER_ID | revoke RUNNER_ID | " +
 	"credential list [--json] | credential set NAME (--from-env FILE | --entry KEY=VALUE)... [--allow-service-account SA]... [--allow-template NAME]... | " +
-	"credential import FILE [--name NAME] | credential delete NAME | credential rekey | credential keygen"
+	"credential import FILE [--name NAME] | credential delete NAME | credential rekey | credential keygen | " +
+	"audit [--json] [--attempts] [--job JOB] [--operation OP] [--outcome OUTCOME] [--limit N] [--before SEQ]"
 
 const credentialUsage = "usage: argo-runner-broker credential list [--json] | set NAME (--from-env FILE | --entry KEY=VALUE)... " +
 	"[--allow-service-account SA]... [--allow-template NAME]... | import FILE [--name NAME] | delete NAME | rekey | keygen"
@@ -63,7 +64,7 @@ func run() error {
 	keygen := credentials && sub == "keygen"
 	if !keygen {
 		switch mode {
-		case "mint", "tokens", "drain", "revoke", "delete-worker", "revoke-token", "credential":
+		case "mint", "tokens", "drain", "revoke", "delete-worker", "revoke-token", "credential", "audit":
 			return runAdmin(ctx, mode, os.Args[2:], os.Stdout)
 		}
 	}
@@ -188,6 +189,15 @@ func run() error {
 			return errors.New("invalid BROKER_RETENTION_HOURS: must be a non-negative integer")
 		}
 	}
+	// Audit retention defaults to 30 days and is independent of the finished-job
+	// retention: events and attempt history outlive the jobs and logs they describe.
+	auditRetentionDays := broker.DefaultAuditRetentionDays
+	if value := os.Getenv("BROKER_AUDIT_RETENTION_DAYS"); value != "" {
+		auditRetentionDays, err = strconv.Atoi(value)
+		if err != nil || auditRetentionDays < 1 {
+			return errors.New("invalid BROKER_AUDIT_RETENTION_DAYS: must be a positive integer")
+		}
+	}
 	var admin *broker.AdminAuthorizer
 	if mode == "serve" {
 		if admin, err = broker.NewAdminAuthorizer(broker.AdminConfig{TokensFile: os.Getenv("BROKER_ADMIN_TOKENS_FILE"), Token: adminToken}); err != nil {
@@ -195,17 +205,18 @@ func run() error {
 		}
 	}
 	b, err := broker.NewServer(db, broker.Config{
-		Namespace:       namespace,
-		Pool:            pool,
-		PluginToken:     token,
-		Admin:           admin,
-		Concurrency:     limit,
-		InterestSeconds: interest,
-		MaxQueued:       maxQueued,
-		MaxClaimWaiters: maxClaimWaiters,
-		RetentionHours:  retentionHours,
-		CredentialKeys:  keys,
-		CredentialKMS:   kms,
+		Namespace:          namespace,
+		Pool:               pool,
+		PluginToken:        token,
+		Admin:              admin,
+		Concurrency:        limit,
+		InterestSeconds:    interest,
+		MaxQueued:          maxQueued,
+		MaxClaimWaiters:    maxClaimWaiters,
+		RetentionHours:     retentionHours,
+		AuditRetentionDays: auditRetentionDays,
+		CredentialKeys:     keys,
+		CredentialKMS:      kms,
 	})
 	if err != nil {
 		return err
@@ -231,7 +242,7 @@ func run() error {
 			case <-ctx.Done():
 				return
 			case <-hup:
-				if err := refresh.reload(); err != nil {
+				if err := refresh.reload(ctx); err != nil {
 					log.Printf("broker reload: %v", err)
 				}
 			}
@@ -265,8 +276,9 @@ type reloader struct {
 
 // reload re-reads the admin tokens file and the keyring file. Each keeps its
 // last good content when the new one is invalid, and the errors say why
-// without a token or a key.
-func (r reloader) reload() error {
+// without a token or a key. A keyring reload is also recorded as an audit
+// event, which names the keyring's current key and never key material.
+func (r reloader) reload(ctx context.Context) error {
 	var errs []error
 	if r.admin != nil {
 		if err := r.admin.Reload(); err != nil {
@@ -277,13 +289,27 @@ func (r reloader) reload() error {
 		raw, err := os.ReadFile(r.keyFile)
 		if err != nil {
 			errs = append(errs, errors.New("credential keys unchanged: could not read BROKER_CREDENTIAL_KEY_FILE"))
-		} else if keys, err := broker.ParseKeyring(string(raw)); err != nil {
-			errs = append(errs, fmt.Errorf("credential keys unchanged: %w", err))
-		} else if err = r.broker.ReloadCredentialKeys(keys); err != nil {
-			errs = append(errs, fmt.Errorf("credential keys unchanged: %w", err))
+			errs = append(errs, r.auditKeyReload(ctx, "", err))
+		} else if keys, parseErr := broker.ParseKeyring(string(raw)); parseErr != nil {
+			errs = append(errs, fmt.Errorf("credential keys unchanged: %w", parseErr))
+			errs = append(errs, r.auditKeyReload(ctx, "", parseErr))
+		} else if reloadErr := r.broker.ReloadCredentialKeys(keys); reloadErr != nil {
+			errs = append(errs, fmt.Errorf("credential keys unchanged: %w", reloadErr))
+			errs = append(errs, r.auditKeyReload(ctx, "", reloadErr))
+		} else {
+			errs = append(errs, r.auditKeyReload(ctx, keys.CurrentID(), nil))
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// auditKeyReload records one keyring reload. Its failure is reported beside
+// the reload's own result, never instead of it, and names no key.
+func (r reloader) auditKeyReload(ctx context.Context, currentKey string, reloadErr error) error {
+	if err := r.broker.RecordKeyReload(ctx, currentKey, reloadErr); err != nil {
+		return fmt.Errorf("credential key reload was not recorded: %w", err)
+	}
+	return nil
 }
 
 // loadKeyring returns the keys the broker encrypts credentials with, or nil

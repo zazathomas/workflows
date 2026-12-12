@@ -67,12 +67,14 @@ func choose(cond bool, yes, no string) string {
 }
 
 // baselineOffloads stands in for the SQL offload repository. It keeps each
-// record as the JSON the repository stores, decodes a namespace's records on
-// every list as the repository does, and counts what it returned.
+// record as the JSON the repository stores, answers a page's (uid, version)
+// pairs exactly, and counts the records it actually decoded.
 type baselineOffloads struct {
-	mu                               sync.Mutex
-	records                          []harness.Offload
-	lists, listRows, listBytes, gets int64
+	mu                  sync.Mutex
+	records             []harness.Offload
+	lists, pages        int64
+	listRows, listBytes int64
+	gets                int64
 }
 
 func (o *baselineOffloads) Save(_ context.Context, uid, namespace string, nodes wfv1.Nodes) (string, error) {
@@ -103,6 +105,38 @@ func (o *baselineOffloads) Get(_ context.Context, uid, version string) (wfv1.Nod
 	return nil, fmt.Errorf("no offloaded nodes for %s at %s", uid, version)
 }
 
+// ListByUIDVersions answers exactly the pairs a page references, as the SQL repository's bulk
+// reader does: a record is decoded only when its namespace and pair were requested.
+func (o *baselineOffloads) ListByUIDVersions(_ context.Context, namespace string, versions []sqldb.UUIDVersion) (map[sqldb.UUIDVersion]wfv1.Nodes, error) {
+	wanted := make(map[sqldb.UUIDVersion]bool, len(versions))
+	for _, version := range versions {
+		wanted[version] = true
+	}
+	o.mu.Lock()
+	o.pages++
+	var records []harness.Offload
+	for _, record := range o.records {
+		if record.Namespace == namespace && wanted[sqldb.UUIDVersion{UID: record.UID, Version: record.Version}] {
+			records = append(records, record)
+		}
+	}
+	o.mu.Unlock()
+	nodes := make(map[sqldb.UUIDVersion]wfv1.Nodes, len(records))
+	for _, record := range records {
+		var decoded wfv1.Nodes
+		if err := json.Unmarshal(record.JSON, &decoded); err != nil {
+			return nil, err
+		}
+		o.mu.Lock()
+		o.listRows++
+		o.listBytes += int64(len(record.JSON))
+		o.mu.Unlock()
+		nodes[sqldb.UUIDVersion{UID: record.UID, Version: record.Version}] = decoded
+	}
+	return nodes, nil
+}
+
+// List counts a namespace-wide read; the page reader above should keep it at zero.
 func (o *baselineOffloads) List(_ context.Context, namespace string) (map[sqldb.UUIDVersion]wfv1.Nodes, error) {
 	o.mu.Lock()
 	o.lists++
@@ -126,6 +160,28 @@ func (o *baselineOffloads) List(_ context.Context, namespace string) (map[sqldb.
 		nodes[sqldb.UUIDVersion{UID: record.UID, Version: record.Version}] = decoded
 	}
 	return nodes, nil
+}
+
+// namespaceLists is how many namespace-wide List reads were served.
+func (o *baselineOffloads) namespaceLists() int64 {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.lists
+}
+
+// listCalls is the number of reads that looked for records, by the page reader or the
+// namespace-wide fallback.
+func (o *baselineOffloads) listCalls() int64 {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.pages + o.lists
+}
+
+// decodedRows is the number of records the reader actually decoded.
+func (o *baselineOffloads) decodedRows() int64 {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.listRows
 }
 
 func (o *baselineOffloads) ListOldOffloads(context.Context, string) (map[string][]string, error) {
@@ -435,6 +491,8 @@ func (r *baselineRig) measureListPage(t *testing.T, s *harness.Session, dimensio
 		}
 	}
 	var responseBytes, returned, hydrated atomic.Int64
+	var decodedRows, wantedRows atomic.Int64
+	page := expected[offset : offset+pageSize]
 	w := r.begin(s, "list_page", "serves one ListWorkflows page through the watch hub: a count, a page and, unless the fields exclude nodes, the offloaded node status of the namespace",
 		map[string]string{"workflows": dimension, "variant": variant, "scope": scope, "fields": fields, "page": choose(deep, "deep", "first"), "page_size": strconv.Itoa(pageSize)}, loadSeconds)
 	w.Repetitions = s.Repetitions(5)
@@ -442,17 +500,26 @@ func (r *baselineRig) measureListPage(t *testing.T, s *harness.Session, dimensio
 	err := w.Run(harness.Run{Operations: s.Scale(5, 3), Warmup: 1, Probes: []harness.Probe{
 		{Name: "response_bytes", Unit: "bytes/op", Collection: "JSON encoding of the WorkflowList the server returned", Read: func() float64 { return float64(responseBytes.Load()) }},
 		{Name: "store_calls", Unit: "count/op", Gate: true, Collection: "list and count reads the server made of its store, counted around the store the hub reads", Read: func() float64 { return float64(r.calls.lists.Load() + r.calls.counts.Load()) }},
-		{Name: "offload_list_calls", Unit: "count/op", Gate: true, Collection: "calls to the offload repository's namespace-wide List", Read: r.offloads.reader(&r.offloads.lists)},
-		{Name: "offload_rows_decoded", Unit: "count/op", Gate: true, Collection: "offload records the namespace-wide List decoded, counted by the test double that stands in for the SQL repository", Read: r.offloads.reader(&r.offloads.listRows)},
-		{Name: "offload_bytes_decoded", Unit: "bytes/op", Collection: "JSON bytes of the offload records the namespace-wide List decoded", Read: r.offloads.reader(&r.offloads.listBytes)},
+		{Name: "offload_list_calls", Unit: "count/op", Gate: true, Collection: "calls that read offload records for the page's (uid, version) pairs, or its namespace-wide List fallback", Read: func() float64 { return float64(r.offloads.listCalls()) }},
+		{Name: "offload_rows_decoded", Unit: "count/op", Gate: true, Collection: "offload records the reader decoded; only the pairs the page references are read", Read: func() float64 { return float64(r.offloads.decodedRows()) }},
+		{Name: "offload_bytes_decoded", Unit: "bytes/op", Collection: "JSON bytes of the offload records the reader decoded", Read: r.offloads.reader(&r.offloads.listBytes)},
 		{Name: "archive_calls", Unit: "count/op", Gate: true, Collection: "reads the server made of the workflow archive", Read: func() float64 { return float64(r.archive.calls.Load()) }},
 		{Name: "workflows_returned", Unit: "count/op", Collection: "workflows in the returned page", Read: func() float64 { return float64(returned.Load()) }},
 		{Name: "hydrated_workflows", Unit: "count/op", Collection: "returned workflows that received offloaded nodes", Read: func() float64 { return float64(hydrated.Load()) }},
 	}, Op: func(_, _ int) error {
+		// A full page may read only the offload records of the workflows on it; a summary page and a
+		// page of inline workflows read none, however many offloads the namespace holds.
+		before := r.offloads.decodedRows()
+		wanted := int64(0)
+		if fields == "full" {
+			wanted = int64(expectedOffloaded(page))
+		}
+		wantedRows.Add(wanted)
 		list, err := r.server.ListWorkflows(r.ctx, request)
 		if err != nil {
 			return err
 		}
+		decodedRows.Add(r.offloads.decodedRows() - before)
 		raw, err := json.Marshal(list)
 		if err != nil {
 			return err
@@ -476,7 +543,7 @@ func (r *baselineRig) measureListPage(t *testing.T, s *harness.Session, dimensio
 			}
 		}
 		hydrated.Add(int64(hydratedOffload))
-		first, last := servedPage(expected[offset : offset+pageSize])[0].UID, servedPage(expected[offset : offset+pageSize])[pageSize-1].UID
+		first, last := servedPage(page)[0].UID, servedPage(page)[pageSize-1].UID
 		switch {
 		case list.ResourceVersion != baselineVersion:
 			return fmt.Errorf("the page is labelled %q, want the version the hub holds", list.ResourceVersion)
@@ -486,12 +553,14 @@ func (r *baselineRig) measureListPage(t *testing.T, s *harness.Session, dimensio
 			return fmt.Errorf("a summary page carries nodes for %d workflows", inline+hydratedOffload)
 		case fields == "full" && missing != 0:
 			return fmt.Errorf("%d offloaded workflows of the page were not hydrated", missing)
-		case fields == "full" && hydratedOffload != expectedOffloaded(expected[offset:offset+pageSize]):
-			return fmt.Errorf("%d workflows of the page were hydrated, want %d offloaded ones", hydratedOffload, expectedOffloaded(expected[offset:offset+pageSize]))
+		case fields == "full" && hydratedOffload != expectedOffloaded(page):
+			return fmt.Errorf("%d workflows of the page were hydrated, want %d offloaded ones", hydratedOffload, expectedOffloaded(page))
 		}
 		return nil
 	}})
 	w.Check("page_is_served_at_the_hub_version_hydrated_and_in_order", err == nil, "%v", err)
+	w.Check("only_the_page_offloads_are_decoded", decodedRows.Load() == wantedRows.Load(), "%d offload rows were decoded, want %d for the pages served", decodedRows.Load(), wantedRows.Load())
+	w.Check("no_namespace_wide_offload_list", r.offloads.namespaceLists() == 0, "%d namespace-wide offload reads", r.offloads.namespaceLists())
 	require.NoError(t, err)
 }
 

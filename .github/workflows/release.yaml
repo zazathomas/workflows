@@ -73,17 +73,40 @@ jobs:
           esac
       - run: make test-hack
 
-  release:
+  # One procedure for every component: build each architecture once into an
+  # untagged digest, verify that exact digest, and promote only the two
+  # verified digests into the release index.
+  image:
     needs:
       - compatibility
       - guard
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     environment: production
     permissions:
       contents: read
       packages: write
       id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - component: server
+            file: Dockerfile
+            target: server
+            suffix: ''
+            cache_scope: server-image
+          - component: runner
+            file: Dockerfile.runner
+            target: ''
+            suffix: -runner
+            cache_scope: runner-image
+          - component: broker
+            file: Dockerfile.runner-broker
+            target: ''
+            suffix: -runner-broker
+            cache_scope: runner-broker-image
+    name: release ${{ matrix.component }} image
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # docker/setup-buildx-action v3
@@ -93,9 +116,10 @@ jobs:
         id: meta
         env:
           REPOSITORY: ${{ github.repository }}
+          SUFFIX: ${{ matrix.suffix }}
         run: |
           echo "date=$(git show -s --format=%cI HEAD)" >> "$GITHUB_OUTPUT"
-          echo "image=ghcr.io/${REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/${REPOSITORY,,}${SUFFIX}" >> "$GITHUB_OUTPUT"
       # docker/login-action v4.4.0
       - uses: docker/login-action@af1e73f918a031802d376d3c8bbc3fe56130a9b0
         with:
@@ -108,7 +132,8 @@ jobs:
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8
         with:
           context: .
-          target: server
+          file: ${{ matrix.file }}
+          target: ${{ matrix.target }}
           platforms: linux/amd64
           provenance: false
           sbom: false
@@ -121,16 +146,17 @@ jobs:
             GIT_TREE_STATE=clean
             BUILD_DATE=${{ steps.meta.outputs.date }}
           cache-from: |
-            type=gha,scope=server-image-amd64
-            type=gha,scope=server-image
-          cache-to: type=gha,mode=max,scope=server-image-amd64
+            type=gha,scope=${{ matrix.cache_scope }}-amd64
+            type=gha,scope=${{ matrix.cache_scope }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.cache_scope }}-amd64
       - name: Build arm64 once and upload by digest
         id: arm64
         # docker/build-push-action v6
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8
         with:
           context: .
-          target: server
+          file: ${{ matrix.file }}
+          target: ${{ matrix.target }}
           platforms: linux/arm64
           provenance: false
           sbom: false
@@ -143,220 +169,58 @@ jobs:
             GIT_TREE_STATE=clean
             BUILD_DATE=${{ steps.meta.outputs.date }}
           cache-from: |
-            type=gha,scope=server-image-arm64
-            type=gha,scope=server-image
-          cache-to: type=gha,mode=max,scope=server-image-arm64
+            type=gha,scope=${{ matrix.cache_scope }}-arm64
+            type=gha,scope=${{ matrix.cache_scope }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.cache_scope }}-arm64
       # sigstore/cosign-installer v4.1.2
       - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6
-      - name: Scan and attest the exact images
+      - name: Scan, sign and attest the exact platform digests
         env:
           IMAGE: ${{ steps.meta.outputs.image }}
+          COMPONENT: ${{ matrix.component }}
           AMD64: ${{ steps.amd64.outputs.digest }}
           ARM64: ${{ steps.arm64.outputs.digest }}
+          REPOSITORY: ${{ github.repository }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          mkdir -p artifacts "$RUNNER_TEMP/trivy-cache"
-          scanner=aquasec/trivy:0.67.2
-          scanner+=@sha256:\
-          e2b22eac59c02003d8749f5b8d9bd073b62e30fefaef5b7c8371204e0a4b0c08
+          mkdir -p artifacts
+          identity="https://github.com/${REPOSITORY}/.github/workflows/release.yaml@refs/tags/${REF_NAME}"
           for arch in amd64 arm64; do
-            case "$arch" in
-              amd64) digest=$AMD64 ;;
-              arm64) digest=$ARM64 ;;
-            esac
+            digest=$(printf '%s\n' "${!arch}")
             [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
-            target="$IMAGE@$digest"
-            docker pull --platform "linux/$arch" "$target"
-            platform=$(docker image inspect \
-              --format '{{.Os}}/{{.Architecture}}' "$target")
-            [[ "$platform" == "linux/$arch" ]]
-            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
-              -v "$RUNNER_TEMP/trivy-cache:/root/.cache" \
-              "$scanner" image --image-src docker --scanners vuln \
-              --severity HIGH,CRITICAL --exit-code 1 "$target"
-            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
-              -v "$RUNNER_TEMP/trivy-cache:/root/.cache" \
-              -v "$PWD/artifacts:/artifacts" "$scanner" \
-              image --image-src docker --format cyclonedx \
-              --output "/artifacts/sbom-$arch.cdx.json" "$target"
-            cosign sign --yes "$target"
-            cosign attest --yes --predicate "artifacts/sbom-$arch.cdx.json" \
-              --type cyclonedx "$target"
+            bash hack/verify-release-image.sh --image "$IMAGE" \
+              --component "$COMPONENT" --arch "$arch" --digest "$digest" \
+              --identity "$identity" \
+              --issuer https://token.actions.githubusercontent.com \
+              --scanner-cache "$RUNNER_TEMP/trivy-cache" \
+              --evidence-dir artifacts
           done
+          if [[ "$COMPONENT" == runner ]]; then
+            docker run --rm --entrypoint argo-runner "$IMAGE@$AMD64" version
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: sbom
-          path: artifacts/sbom-*.cdx.json
+          name: release-evidence-${{ matrix.component }}
+          path: |
+            artifacts/*.json
+            artifacts/*.cdx.json
           if-no-files-found: error
-      - name: Publish and sign the verified index
+      - name: Promote and sign the verified index
         env:
           IMAGE: ${{ steps.meta.outputs.image }}
-          AMD64: ${{ steps.amd64.outputs.digest }}
-          ARM64: ${{ steps.arm64.outputs.digest }}
+          COMPONENT: ${{ matrix.component }}
           REF_NAME: ${{ github.ref_name }}
+          REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
-          digest=$(bash hack/promote-server-index.sh \
-            "$IMAGE" "$REF_NAME" "$AMD64" "$ARM64")
+          identity="https://github.com/${REPOSITORY}/.github/workflows/release.yaml@refs/tags/${REF_NAME}"
+          digest=$(bash hack/promote-release-index.sh --image "$IMAGE" \
+            --tag "$REF_NAME" --component "$COMPONENT" --evidence-dir artifacts \
+            --identity "$identity" \
+            --issuer https://token.actions.githubusercontent.com)
           cosign sign --yes "$IMAGE@$digest"
-          echo "Published $IMAGE@$digest"
-
-  runner-image:
-    needs:
-      - compatibility
-      - guard
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    permissions:
-      contents: read
-      packages: write
-      id-token: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # docker/setup-buildx-action v3
-      - uses: >-
-          docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
-      - name: Capture build metadata
-        id: meta
-        run: echo "date=$(git show -s --format=%cI HEAD)" >> "$GITHUB_OUTPUT"
-      - name: Build the runner image
-        # docker/build-push-action v6
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8
-        with:
-          context: .
-          file: Dockerfile.runner
-          platforms: linux/amd64
-          load: true
-          tags: workflows-runner:release
-          build-args: |
-            VERSION=${{ github.ref_name }}
-            GIT_COMMIT=${{ github.sha }}
-            GIT_TAG=${{ github.ref_name }}
-            GIT_TREE_STATE=clean
-            BUILD_DATE=${{ steps.meta.outputs.date }}
-          cache-from: type=gha,scope=runner-image
-          cache-to: type=gha,mode=max,scope=runner-image
-      - run: >-
-          docker run --rm --entrypoint argo-runner
-          workflows-runner:release version
-      - name: Scan runner image and generate SBOM
-        run: |
-          mkdir -p runner-artifacts "$RUNNER_TEMP/trivy-cache"
-          scanner=aquasec/trivy:0.67.2
-          scanner+=@sha256:\
-          e2b22eac59c02003d8749f5b8d9bd073b62e30fefaef5b7c8371204e0a4b0c08
-          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
-            -v "$RUNNER_TEMP/trivy-cache:/root/.cache" \
-            -v "$PWD/runner-artifacts:/artifacts" "$scanner" \
-            image --image-src docker --scanners vuln \
-            --severity HIGH,CRITICAL --exit-code 1 workflows-runner:release
-          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
-            -v "$RUNNER_TEMP/trivy-cache:/root/.cache" \
-            -v "$PWD/runner-artifacts:/artifacts" "$scanner" \
-            image --image-src docker --format cyclonedx \
-            --output /artifacts/runner-sbom.cdx.json workflows-runner:release
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: runner-sbom
-          path: runner-artifacts/runner-sbom.cdx.json
-          if-no-files-found: error
-      # docker/login-action v4.4.0
-      - uses: docker/login-action@af1e73f918a031802d376d3c8bbc3fe56130a9b0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Publish multi-arch runner image
-        id: publish-runner
-        # docker/build-push-action v6
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8
-        with:
-          context: .
-          file: Dockerfile.runner
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ghcr.io/${{ github.repository }}-runner:${{ github.ref_name }}
-          build-args: |
-            VERSION=${{ github.ref_name }}
-            GIT_COMMIT=${{ github.sha }}
-            GIT_TAG=${{ github.ref_name }}
-            GIT_TREE_STATE=clean
-            BUILD_DATE=${{ steps.meta.outputs.date }}
-          cache-from: type=gha,scope=runner-image
-      # sigstore/cosign-installer v4.1.2
-      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6
-      - name: Sign and attest the published runner index
-        env:
-          REPOSITORY: ${{ github.repository }}
-          REF_NAME: ${{ github.ref_name }}
-          DIGEST: ${{ steps.publish-runner.outputs.digest }}
-        run: |
-          image="ghcr.io/${REPOSITORY,,}-runner"
-          if [[ -z "$DIGEST" ]]; then
-            echo 'The publish step returned no digest' >&2
-            exit 1
-          fi
-          cosign sign --yes "$image@$DIGEST"
-          cosign attest --yes \
-            --predicate runner-artifacts/runner-sbom.cdx.json \
-            --type cyclonedx "$image@$DIGEST"
-          echo "Published $image@$DIGEST"
-
-  runner-broker-image:
-    needs:
-      - compatibility
-      - guard
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    permissions:
-      contents: read
-      packages: write
-      id-token: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # docker/setup-buildx-action v3
-      - uses: >-
-          docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
-      - name: Capture broker image name
-        id: meta
-        env:
-          REPOSITORY: ${{ github.repository }}
-        run: |
-          echo "image=ghcr.io/${REPOSITORY,,}-runner-broker" \
-            >> "$GITHUB_OUTPUT"
-      # docker/login-action v4.4.0
-      - uses: docker/login-action@af1e73f918a031802d376d3c8bbc3fe56130a9b0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Publish multi-arch runner broker image
-        id: publish-broker
-        # docker/build-push-action v6
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8
-        with:
-          context: .
-          file: Dockerfile.runner-broker
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.image }}:${{ github.ref_name }}
-          build-args: |
-            VERSION=${{ github.ref_name }}
-            GIT_COMMIT=${{ github.sha }}
-            GIT_TAG=${{ github.ref_name }}
-            GIT_TREE_STATE=clean
-          cache-from: type=gha,scope=runner-broker-image
-          cache-to: type=gha,mode=max,scope=runner-broker-image
-      # sigstore/cosign-installer v4.1.2
-      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6
-      - name: Sign the published runner broker index
-        env:
-          IMAGE: ${{ steps.meta.outputs.image }}
-          DIGEST: ${{ steps.publish-broker.outputs.digest }}
-        run: |
-          if [[ -z "$DIGEST" ]]; then
-            echo 'The publish step returned no digest' >&2
-            exit 1
-          fi
-          cosign sign --yes "$IMAGE@$DIGEST"
-          echo "Published $IMAGE@$DIGEST"
+          cosign verify --certificate-identity "$identity" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            "$IMAGE@$digest" >&2
+          echo "Published $IMAGE:$REF_NAME@$digest"

@@ -42,6 +42,8 @@ Enrolment persists in the `runner-state` volume.
 ## Inspect a runner
 
 In Runner Fleet, select a hostname (or the runner ID if no hostname is set) to expand its details.
+The page shows a pool when you may `get` the virtual `argoproj.io/runnerpools` resource in the pool's namespace, and it offers Drain, Resume, and Revoke only when you may `update` that resource and argo-server runs the pool's broker entry in managed mode; see [fleet permissions](runner-broker.md#fleet-permissions-on-argo-server) and [broker modes](runner-broker.md#broker-modes-on-argo-server).
+Enrollment does not go through the page: mint a join token with `argo-runner-broker mint` and an operator token, as [Install for one trust domain](runner-broker.md#install-for-one-trust-domain) describes.
 The runner samples the first active non-loopback interface with a private IPv4 or IPv6 address at startup and reports that address and its MAC on signed claim polls.
 In DinD these belong to the runner container's network namespace, not necessarily the physical host.
 The broker records the TCP peer IP separately; behind an ingress or signing gate it may see only the proxy.

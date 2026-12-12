@@ -401,6 +401,7 @@ func (as *argoServer) Run(ctx context.Context, port int, browserOpenFunc func(st
 		log.WithError(err).Error(ctx, "Invalid runner broker configuration")
 		os.Exit(1)
 	}
+	warnLegacyRunnerBrokers(ctx, runnerBrokers)
 	maxLogStreams, err := runnerfleet.MaxLogStreamsFromEnv()
 	if err != nil {
 		log.WithError(err).Error(ctx, "Invalid remote log stream limit")
@@ -683,6 +684,19 @@ func (as *argoServer) serverLogger() logging.Logger {
 		return as.logger
 	}
 	return logging.NewSlogLogger(logging.Info, logging.Text)
+}
+
+// warnLegacyRunnerBrokers logs one warning for each broker entry that omits its mode. Such an
+// entry keeps the legacy token handling for the migration window that docs/runner-broker.md
+// documents. The warning names the pool and nothing about its tokens, so it is safe to keep in
+// the log, and it never stops the server.
+func warnLegacyRunnerBrokers(ctx context.Context, brokers []runnerfleet.BrokerEndpoint) {
+	log := logging.RequireLoggerFromContext(ctx)
+	for _, ep := range brokers {
+		if ep.OmitsMode() {
+			log.WithFields(logging.Fields{"namespace": ep.Namespace, "pool": ep.Pool}).Warn(ctx, runnerfleet.LegacyModeWarning)
+		}
+	}
 }
 
 // newMultiValueHeaderWarning returns middleware that logs one warning the first time a request carries more than

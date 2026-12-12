@@ -7,9 +7,12 @@ import (
 	"io"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promauto"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
@@ -229,7 +232,7 @@ func (s *workflowServer) ListWorkflows(ctx context.Context, req *workflowpkg.Wor
 		return nil, status.Error(codes.PermissionDenied, fmt.Sprintf("Permission denied, you are not allowed to list workflows in namespace \"%s\". Maybe you want to specify a namespace with query parameter `.namespace=%s`?", targetNamespace, targetNamespace))
 	}
 
-	liveWfList, liveWfCount, err := s.listLiveWorkflows(ctx, options, req.Namespace, req.NameFilter, req.CreatedAfter, req.FinishedBefore, listOption)
+	liveWfList, liveWfCount, projected, err := s.listLiveWorkflows(ctx, options, req.Namespace, req.NameFilter, req.CreatedAfter, req.FinishedBefore, listOption, compactListFieldsSupported(req.Fields))
 	if err != nil {
 		return nil, sutils.ToStatusError(err, codes.Internal)
 	}
@@ -301,7 +304,9 @@ func (s *workflowServer) ListWorkflows(ctx context.Context, req *workflowpkg.Wor
 	}
 
 	cleaner := fields.NewCleaner(req.Fields)
-	if !cleaner.WillExclude("items.status.nodes") {
+	// A projected page holds only the fields its mask selects, so it carries no node status to
+	// hydrate; the page also reaches no archived workflow, which is why it was projected.
+	if !projected && !cleaner.WillExclude("items.status.nodes") {
 		if err := s.hydrateOffloadPage(ctx, wfs); err != nil {
 			return nil, sutils.ToStatusError(err, codes.Internal)
 		}
@@ -389,26 +394,42 @@ func (s *workflowServer) hydrateOffloadPage(ctx context.Context, wfs wfv1.Workfl
 
 // listLiveWorkflows reads the count of live workflows that match a list request and the page of
 // them the request selects, together with the resourceVersion both were read at where the lister
-// can couple them.
-func (s *workflowServer) listLiveWorkflows(ctx context.Context, options sutils.ListOptions, namespace, nameFilter, createdAfter, finishedBefore string, listOptions metav1.ListOptions) (*wfv1.WorkflowList, int64, error) {
+// can couple them. When project is set and the lister can serve a compact page, a page that lies
+// entirely within the live workflows is read from the store's scalar columns and labels instead
+// of decoded workflow JSON, and projected reports that it was.
+func (s *workflowServer) listLiveWorkflows(ctx context.Context, options sutils.ListOptions, namespace, nameFilter, createdAfter, finishedBefore string, listOptions metav1.ListOptions, project bool) (*wfv1.WorkflowList, int64, bool, error) {
+	if project {
+		if pages, ok := s.wfLister.(store.WorkflowProjectionPageLister); ok {
+			page, err := pages.ListWorkflowProjectionPage(ctx, namespace, nameFilter, createdAfter, finishedBefore, listOptions)
+			if err != nil {
+				return nil, 0, false, err
+			}
+			result := projectionResultFull
+			if page.Projected {
+				result = projectionResultProjected
+			}
+			listProjectionPages.WithLabelValues(result).Inc()
+			return &wfv1.WorkflowList{ListMeta: metav1.ListMeta{ResourceVersion: page.ResourceVersion}, Items: page.Items}, page.Count, page.Projected, nil
+		}
+	}
 	if pages, ok := s.wfLister.(store.WorkflowPageLister); ok {
 		page, err := pages.ListWorkflowPage(ctx, namespace, nameFilter, createdAfter, finishedBefore, listOptions)
 		if err != nil {
-			return nil, 0, err
+			return nil, 0, false, err
 		}
-		return &wfv1.WorkflowList{ListMeta: metav1.ListMeta{ResourceVersion: page.ResourceVersion}, Items: page.Items}, page.Count, nil
+		return &wfv1.WorkflowList{ListMeta: metav1.ListMeta{ResourceVersion: page.ResourceVersion}, Items: page.Items}, page.Count, false, nil
 	}
 	liveWfCount, err := s.wfLister.CountWorkflows(ctx, namespace, nameFilter, createdAfter, finishedBefore, listOptions)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, false, err
 	}
 	liveWfList := &wfv1.WorkflowList{}
 	if liveWfCount > 0 && (options.Limit == 0 || options.Offset < int(liveWfCount)) {
 		if liveWfList, err = s.wfLister.ListWorkflows(ctx, namespace, nameFilter, createdAfter, finishedBefore, listOptions); err != nil {
-			return nil, 0, err
+			return nil, 0, false, err
 		}
 	}
-	return liveWfList, liveWfCount, nil
+	return liveWfList, liveWfCount, false, nil
 }
 
 func (s *workflowServer) WatchWorkflows(req *workflowpkg.WatchWorkflowsRequest, ws workflowpkg.WorkflowService_WatchWorkflowsServer) error {
@@ -1224,4 +1245,72 @@ func (s *workflowServer) SubmitWorkflow(ctx context.Context, req *workflowpkg.Wo
 	}
 	s.enforceOnConflictReplace(ctx, wfClient, wf, newRun)
 	return wf, nil
+}
+
+const (
+	projectionResultProjected = "projected"
+	projectionResultFull      = "full"
+)
+
+// compactListFields are the workflow fields a list served from the store's compact projection
+// provides. They come from scalar columns and the label table, so such a page neither decodes the
+// stored workflow JSON nor hydrates node status.
+var compactListFields = []string{
+	"metadata.name",
+	"metadata.namespace",
+	"metadata.uid",
+	"metadata.resourceVersion",
+	"metadata.creationTimestamp",
+	"metadata.labels",
+	"status.phase",
+	"status.startedAt",
+	"status.finishedAt",
+}
+
+// listProjectionPages counts the list requests whose field mask the compact projection supports, by
+// whether the page was actually projected or read in full because it reaches the archive. It makes
+// the dispatch measurable without changing the page itself.
+var listProjectionPages = promauto.NewCounterVec(prometheus.CounterOpts{
+	Name: "argo_fork_workflow_list_projection_total",
+	Help: "Workflow list pages requested with a compact-projection field mask, by result.",
+}, []string{"result"})
+
+// compactListFieldsSupported reports whether every workflow field the request's mask selects is one
+// the compact projection provides. A mask that excludes fields, or that is absent, selects fields
+// such as the spec and node status that only the stored workflow JSON holds.
+func compactListFieldsSupported(mask string) bool {
+	if mask == "" || strings.HasPrefix(mask, "-") {
+		return false
+	}
+	for spec := range strings.SplitSeq(mask, ",") {
+		spec = strings.TrimSpace(spec)
+		if spec == "" {
+			continue
+		}
+		// A list-level field selects part of the list metadata, which a projected page carries whole.
+		if spec == "items" {
+			return false
+		}
+		item, ok := strings.CutPrefix(spec, "items.")
+		if !ok {
+			continue
+		}
+		if !compactListItemFieldSupported(item) {
+			return false
+		}
+	}
+	return true
+}
+
+// compactListItemFieldSupported reports whether one item field, relative to the workflow, is
+// selected from the projection. A field at or below a projected field is kept by the cleaner
+// exactly as it would be from a whole workflow; a field at or above one would also select stored
+// fields the projection does not hold.
+func compactListItemFieldSupported(field string) bool {
+	for _, provided := range compactListFields {
+		if field == provided || strings.HasPrefix(field, provided+".") {
+			return true
+		}
+	}
+	return false
 }

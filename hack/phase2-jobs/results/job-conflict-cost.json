@@ -1,0 +1,755 @@
+{
+  "format": 1,
+  "harness": "phase2-jobs",
+  "profile": "full",
+  "seed": 20261212,
+  "revision": {
+    "tested": "7a65f1f531fb7f0200083fa89b13087c08ddb1cf",
+    "tree": "dirty",
+    "subject": "server/workflow/job_concurrency.go",
+    "subject_digest": "sha256:d3919d281c5f8d0eb3334dcdc38e345425183fc8fff041a3f884b762cc59c26b",
+    "recorded": "2026-12-12T22:38:15Z"
+  },
+  "environment": {
+    "go_version": "go1.27.3",
+    "platform": "linux/arm64",
+    "image": "golang:1.27.3-alpine3.23@sha256:8a5046497cda39860b832ffdbe8dd66018a0f05bb01352f533a36e7e2ced66a0",
+    "num_cpu": 16,
+    "gomaxprocs": 4,
+    "cpu_limit": "4",
+    "memory_limit_bytes": 4294967296
+  },
+  "fixtures": [
+    {
+      "history_runs": 1000,
+      "active_runs": 51,
+      "history_json_bytes": 4362076,
+      "mean_run_json_bytes": 4362,
+      "first_page_json_bytes": 2180675,
+      "fixture_digest": "d342a3d85f3781ef"
+    },
+    {
+      "history_runs": 10000,
+      "active_runs": 501,
+      "history_json_bytes": 43630206,
+      "mean_run_json_bytes": 4363,
+      "first_page_json_bytes": 2181789,
+      "fixture_digest": "32e86138d980c669"
+    }
+  ],
+  "cases": [
+    {
+      "policy": "reject",
+      "mode": "single_page",
+      "history_runs": 1000,
+      "page_size": 0,
+      "operations": 3,
+      "repetitions": 5,
+      "latency_ms": {
+        "samples": 15,
+        "mean": 15.441647133333335,
+        "stdev": 11.439539470339314,
+        "cv": 0.7408237846366263,
+        "min": 5.783916,
+        "p50": 12.906791,
+        "p95": 47.589833,
+        "p99": 47.589833,
+        "max": 47.589833
+      },
+      "allocated_bytes_per_op": {
+        "samples": 5,
+        "mean": 15062535.466666665,
+        "stdev": 8030.190570867198,
+        "cv": 0.0005331234298925291,
+        "min": 15049802.666666666,
+        "p50": 15062485.333333334,
+        "p95": 15075194.666666666,
+        "p99": 15075194.666666666,
+        "max": 15075194.666666666
+      },
+      "list_requests_per_op": {
+        "samples": 5,
+        "mean": 1,
+        "stdev": 0,
+        "cv": 0,
+        "min": 1,
+        "p50": 1,
+        "p95": 1,
+        "p99": 1,
+        "max": 1
+      },
+      "rows_read_per_op": {
+        "samples": 5,
+        "mean": 1000,
+        "stdev": 0,
+        "cv": 0,
+        "min": 1000,
+        "p50": 1000,
+        "p95": 1000,
+        "p99": 1000,
+        "max": 1000
+      },
+      "response_bytes_per_op": {
+        "samples": 5,
+        "mean": 4362076,
+        "stdev": 0,
+        "cv": 0,
+        "min": 4362076,
+        "p50": 4362076,
+        "p95": 4362076,
+        "p99": 4362076,
+        "max": 4362076
+      },
+      "checks": [
+        {
+          "name": "the_conflict_read_uses_the_expected_pages",
+          "passed": true,
+          "detail": "1 list requests per operation, want 1"
+        },
+        {
+          "name": "the_conflict_read_reads_the_expected_rows",
+          "passed": true,
+          "detail": "1000 rows per operation, want 1000 of 1000"
+        },
+        {
+          "name": "the_read_cost_is_positive",
+          "passed": true,
+          "detail": "p50 latency 12.907ms, 4362076 response bytes per operation"
+        }
+      ]
+    },
+    {
+      "policy": "reject",
+      "mode": "paged",
+      "history_runs": 1000,
+      "page_size": 500,
+      "operations": 3,
+      "repetitions": 5,
+      "latency_ms": {
+        "samples": 15,
+        "mean": 2.9121334,
+        "stdev": 0.3851440215480957,
+        "cv": 0.1322549377539146,
+        "min": 2.097584,
+        "p50": 3.116125,
+        "p95": 3.381792,
+        "p99": 3.381792,
+        "max": 3.381792
+      },
+      "allocated_bytes_per_op": {
+        "samples": 5,
+        "mean": 6953869.333333333,
+        "stdev": 10078.23448383236,
+        "cv": 0.0014492988005285635,
+        "min": 6936104,
+        "p50": 6961373.333333333,
+        "p95": 6961405.333333333,
+        "p99": 6961405.333333333,
+        "max": 6961405.333333333
+      },
+      "list_requests_per_op": {
+        "samples": 5,
+        "mean": 1,
+        "stdev": 0,
+        "cv": 0,
+        "min": 1,
+        "p50": 1,
+        "p95": 1,
+        "p99": 1,
+        "max": 1
+      },
+      "rows_read_per_op": {
+        "samples": 5,
+        "mean": 500,
+        "stdev": 0,
+        "cv": 0,
+        "min": 500,
+        "p50": 500,
+        "p95": 500,
+        "p99": 500,
+        "max": 500
+      },
+      "response_bytes_per_op": {
+        "samples": 5,
+        "mean": 2180675,
+        "stdev": 0,
+        "cv": 0,
+        "min": 2180675,
+        "p50": 2180675,
+        "p95": 2180675,
+        "p99": 2180675,
+        "max": 2180675
+      },
+      "checks": [
+        {
+          "name": "the_conflict_read_uses_the_expected_pages",
+          "passed": true,
+          "detail": "1 list requests per operation, want 1"
+        },
+        {
+          "name": "the_conflict_read_reads_the_expected_rows",
+          "passed": true,
+          "detail": "500 rows per operation, want 500 of 1000"
+        },
+        {
+          "name": "the_read_cost_is_positive",
+          "passed": true,
+          "detail": "p50 latency 3.116ms, 2180675 response bytes per operation"
+        }
+      ]
+    },
+    {
+      "policy": "replace",
+      "mode": "single_page",
+      "history_runs": 1000,
+      "page_size": 0,
+      "operations": 3,
+      "repetitions": 5,
+      "latency_ms": {
+        "samples": 15,
+        "mean": 8.182527600000002,
+        "stdev": 2.197388206414661,
+        "cv": 0.26854638491102195,
+        "min": 5.448166,
+        "p50": 7.417875,
+        "p95": 11.636167,
+        "p99": 11.636167,
+        "max": 11.636167
+      },
+      "allocated_bytes_per_op": {
+        "samples": 5,
+        "mean": 15120018.133333331,
+        "stdev": 9270.235844057417,
+        "cv": 0.0006131101009475918,
+        "min": 15105130.666666666,
+        "p50": 15117594.666666666,
+        "p95": 15129936,
+        "p99": 15129936,
+        "max": 15129936
+      },
+      "list_requests_per_op": {
+        "samples": 5,
+        "mean": 1,
+        "stdev": 0,
+        "cv": 0,
+        "min": 1,
+        "p50": 1,
+        "p95": 1,
+        "p99": 1,
+        "max": 1
+      },
+      "rows_read_per_op": {
+        "samples": 5,
+        "mean": 1000,
+        "stdev": 0,
+        "cv": 0,
+        "min": 1000,
+        "p50": 1000,
+        "p95": 1000,
+        "p99": 1000,
+        "max": 1000
+      },
+      "response_bytes_per_op": {
+        "samples": 5,
+        "mean": 4362076,
+        "stdev": 0,
+        "cv": 0,
+        "min": 4362076,
+        "p50": 4362076,
+        "p95": 4362076,
+        "p99": 4362076,
+        "max": 4362076
+      },
+      "checks": [
+        {
+          "name": "the_conflict_read_uses_the_expected_pages",
+          "passed": true,
+          "detail": "1 list requests per operation, want 1"
+        },
+        {
+          "name": "the_conflict_read_reads_the_expected_rows",
+          "passed": true,
+          "detail": "1000 rows per operation, want 1000 of 1000"
+        },
+        {
+          "name": "the_read_cost_is_positive",
+          "passed": true,
+          "detail": "p50 latency 7.418ms, 4362076 response bytes per operation"
+        }
+      ]
+    },
+    {
+      "policy": "replace",
+      "mode": "paged",
+      "history_runs": 1000,
+      "page_size": 500,
+      "operations": 3,
+      "repetitions": 5,
+      "latency_ms": {
+        "samples": 15,
+        "mean": 8.024977666666667,
+        "stdev": 1.1845909421733545,
+        "cv": 0.1476129892664733,
+        "min": 6.19975,
+        "p50": 8.199541,
+        "p95": 9.904833,
+        "p99": 9.904833,
+        "max": 9.904833
+      },
+      "allocated_bytes_per_op": {
+        "samples": 5,
+        "mean": 14004148.266666666,
+        "stdev": 9277.771625174573,
+        "cv": 0.0006625016708269194,
+        "min": 13989162.666666666,
+        "p50": 14001936,
+        "p95": 14014053.333333334,
+        "p99": 14014053.333333334,
+        "max": 14014053.333333334
+      },
+      "list_requests_per_op": {
+        "samples": 5,
+        "mean": 2,
+        "stdev": 0,
+        "cv": 0,
+        "min": 2,
+        "p50": 2,
+        "p95": 2,
+        "p99": 2,
+        "max": 2
+      },
+      "rows_read_per_op": {
+        "samples": 5,
+        "mean": 1000,
+        "stdev": 0,
+        "cv": 0,
+        "min": 1000,
+        "p50": 1000,
+        "p95": 1000,
+        "p99": 1000,
+        "max": 1000
+      },
+      "response_bytes_per_op": {
+        "samples": 5,
+        "mean": 4362076,
+        "stdev": 0,
+        "cv": 0,
+        "min": 4362076,
+        "p50": 4362076,
+        "p95": 4362076,
+        "p99": 4362076,
+        "max": 4362076
+      },
+      "checks": [
+        {
+          "name": "the_conflict_read_uses_the_expected_pages",
+          "passed": true,
+          "detail": "2 list requests per operation, want 2"
+        },
+        {
+          "name": "the_conflict_read_reads_the_expected_rows",
+          "passed": true,
+          "detail": "1000 rows per operation, want 1000 of 1000"
+        },
+        {
+          "name": "the_read_cost_is_positive",
+          "passed": true,
+          "detail": "p50 latency 8.200ms, 4362076 response bytes per operation"
+        }
+      ]
+    },
+    {
+      "policy": "reject",
+      "mode": "single_page",
+      "history_runs": 10000,
+      "page_size": 0,
+      "operations": 3,
+      "repetitions": 5,
+      "latency_ms": {
+        "samples": 15,
+        "mean": 85.73557506666667,
+        "stdev": 25.085952391325307,
+        "cv": 0.2925967706149851,
+        "min": 56.701792,
+        "p50": 83.117333,
+        "p95": 137.954625,
+        "p99": 137.954625,
+        "max": 137.954625
+      },
+      "allocated_bytes_per_op": {
+        "samples": 5,
+        "mean": 166829944,
+        "stdev": 12807.801178267202,
+        "cv": 0.0000767715967000936,
+        "min": 166809853.33333334,
+        "p50": 166834888,
+        "p95": 166847586.66666666,
+        "p99": 166847586.66666666,
+        "max": 166847586.66666666
+      },
+      "list_requests_per_op": {
+        "samples": 5,
+        "mean": 1,
+        "stdev": 0,
+        "cv": 0,
+        "min": 1,
+        "p50": 1,
+        "p95": 1,
+        "p99": 1,
+        "max": 1
+      },
+      "rows_read_per_op": {
+        "samples": 5,
+        "mean": 10000,
+        "stdev": 0,
+        "cv": 0,
+        "min": 10000,
+        "p50": 10000,
+        "p95": 10000,
+        "p99": 10000,
+        "max": 10000
+      },
+      "response_bytes_per_op": {
+        "samples": 5,
+        "mean": 43630206,
+        "stdev": 0,
+        "cv": 0,
+        "min": 43630206,
+        "p50": 43630206,
+        "p95": 43630206,
+        "p99": 43630206,
+        "max": 43630206
+      },
+      "checks": [
+        {
+          "name": "the_conflict_read_uses_the_expected_pages",
+          "passed": true,
+          "detail": "1 list requests per operation, want 1"
+        },
+        {
+          "name": "the_conflict_read_reads_the_expected_rows",
+          "passed": true,
+          "detail": "10000 rows per operation, want 10000 of 10000"
+        },
+        {
+          "name": "the_read_cost_is_positive",
+          "passed": true,
+          "detail": "p50 latency 83.117ms, 43630206 response bytes per operation"
+        }
+      ]
+    },
+    {
+      "policy": "reject",
+      "mode": "paged",
+      "history_runs": 10000,
+      "page_size": 500,
+      "operations": 3,
+      "repetitions": 5,
+      "latency_ms": {
+        "samples": 15,
+        "mean": 4.833672133333334,
+        "stdev": 0.9208639187147301,
+        "cv": 0.19051021528009512,
+        "min": 3.526292,
+        "p50": 4.847584,
+        "p95": 6.834458,
+        "p99": 6.834458,
+        "max": 6.834458
+      },
+      "allocated_bytes_per_op": {
+        "samples": 5,
+        "mean": 7019578.666666666,
+        "stdev": 5050.695388865916,
+        "cv": 0.0007195154622099707,
+        "min": 7009477.333333333,
+        "p50": 7022085.333333333,
+        "p95": 7022128,
+        "p99": 7022128,
+        "max": 7022128
+      },
+      "list_requests_per_op": {
+        "samples": 5,
+        "mean": 1,
+        "stdev": 0,
+        "cv": 0,
+        "min": 1,
+        "p50": 1,
+        "p95": 1,
+        "p99": 1,
+        "max": 1
+      },
+      "rows_read_per_op": {
+        "samples": 5,
+        "mean": 500,
+        "stdev": 0,
+        "cv": 0,
+        "min": 500,
+        "p50": 500,
+        "p95": 500,
+        "p99": 500,
+        "max": 500
+      },
+      "response_bytes_per_op": {
+        "samples": 5,
+        "mean": 2181789,
+        "stdev": 0,
+        "cv": 0,
+        "min": 2181789,
+        "p50": 2181789,
+        "p95": 2181789,
+        "p99": 2181789,
+        "max": 2181789
+      },
+      "checks": [
+        {
+          "name": "the_conflict_read_uses_the_expected_pages",
+          "passed": true,
+          "detail": "1 list requests per operation, want 1"
+        },
+        {
+          "name": "the_conflict_read_reads_the_expected_rows",
+          "passed": true,
+          "detail": "500 rows per operation, want 500 of 10000"
+        },
+        {
+          "name": "the_read_cost_is_positive",
+          "passed": true,
+          "detail": "p50 latency 4.848ms, 2181789 response bytes per operation"
+        }
+      ]
+    },
+    {
+      "policy": "replace",
+      "mode": "single_page",
+      "history_runs": 10000,
+      "page_size": 0,
+      "operations": 3,
+      "repetitions": 5,
+      "latency_ms": {
+        "samples": 15,
+        "mean": 77.44027793333333,
+        "stdev": 9.654235411216206,
+        "cv": 0.12466684868470293,
+        "min": 63.284125,
+        "p50": 77.051917,
+        "p95": 100.13725,
+        "p99": 100.13725,
+        "max": 100.13725
+      },
+      "allocated_bytes_per_op": {
+        "samples": 5,
+        "mean": 167399576,
+        "stdev": 14427.90106857003,
+        "cv": 0.00008618839672909345,
+        "min": 167377256,
+        "p50": 167402056,
+        "p95": 167414434.66666666,
+        "p99": 167414434.66666666,
+        "max": 167414434.66666666
+      },
+      "list_requests_per_op": {
+        "samples": 5,
+        "mean": 1,
+        "stdev": 0,
+        "cv": 0,
+        "min": 1,
+        "p50": 1,
+        "p95": 1,
+        "p99": 1,
+        "max": 1
+      },
+      "rows_read_per_op": {
+        "samples": 5,
+        "mean": 10000,
+        "stdev": 0,
+        "cv": 0,
+        "min": 10000,
+        "p50": 10000,
+        "p95": 10000,
+        "p99": 10000,
+        "max": 10000
+      },
+      "response_bytes_per_op": {
+        "samples": 5,
+        "mean": 43630206,
+        "stdev": 0,
+        "cv": 0,
+        "min": 43630206,
+        "p50": 43630206,
+        "p95": 43630206,
+        "p99": 43630206,
+        "max": 43630206
+      },
+      "checks": [
+        {
+          "name": "the_conflict_read_uses_the_expected_pages",
+          "passed": true,
+          "detail": "1 list requests per operation, want 1"
+        },
+        {
+          "name": "the_conflict_read_reads_the_expected_rows",
+          "passed": true,
+          "detail": "10000 rows per operation, want 10000 of 10000"
+        },
+        {
+          "name": "the_read_cost_is_positive",
+          "passed": true,
+          "detail": "p50 latency 77.052ms, 43630206 response bytes per operation"
+        }
+      ]
+    },
+    {
+      "policy": "replace",
+      "mode": "paged",
+      "history_runs": 10000,
+      "page_size": 500,
+      "operations": 3,
+      "repetitions": 5,
+      "latency_ms": {
+        "samples": 15,
+        "mean": 100.70124726666664,
+        "stdev": 5.81602364784974,
+        "cv": 0.057755229510200075,
+        "min": 90.958042,
+        "p50": 100.129208,
+        "p95": 112.003417,
+        "p99": 112.003417,
+        "max": 112.003417
+      },
+      "allocated_bytes_per_op": {
+        "samples": 5,
+        "mean": 141652397.33333334,
+        "stdev": 23027.680842367874,
+        "cv": 0.00016256470964045626,
+        "min": 141625602.66666666,
+        "p50": 141661016,
+        "p95": 141685893.33333334,
+        "p99": 141685893.33333334,
+        "max": 141685893.33333334
+      },
+      "list_requests_per_op": {
+        "samples": 5,
+        "mean": 20,
+        "stdev": 0,
+        "cv": 0,
+        "min": 20,
+        "p50": 20,
+        "p95": 20,
+        "p99": 20,
+        "max": 20
+      },
+      "rows_read_per_op": {
+        "samples": 5,
+        "mean": 10000,
+        "stdev": 0,
+        "cv": 0,
+        "min": 10000,
+        "p50": 10000,
+        "p95": 10000,
+        "p99": 10000,
+        "max": 10000
+      },
+      "response_bytes_per_op": {
+        "samples": 5,
+        "mean": 43630206,
+        "stdev": 0,
+        "cv": 0,
+        "min": 43630206,
+        "p50": 43630206,
+        "p95": 43630206,
+        "p99": 43630206,
+        "max": 43630206
+      },
+      "checks": [
+        {
+          "name": "the_conflict_read_uses_the_expected_pages",
+          "passed": true,
+          "detail": "20 list requests per operation, want 20"
+        },
+        {
+          "name": "the_conflict_read_reads_the_expected_rows",
+          "passed": true,
+          "detail": "10000 rows per operation, want 10000 of 10000"
+        },
+        {
+          "name": "the_read_cost_is_positive",
+          "passed": true,
+          "detail": "p50 latency 100.129ms, 43630206 response bytes per operation"
+        }
+      ]
+    }
+  ],
+  "comparisons": [
+    {
+      "name": "reject: paged over single page",
+      "baseline": "reject/single_page/1000",
+      "candidate": "reject/paged/1000",
+      "latency_p50_ratio": 0.2414329789643297,
+      "response_bytes_ratio": 0.4999167827428958,
+      "rows_read_ratio": 0.5
+    },
+    {
+      "name": "replace: paged over single page",
+      "baseline": "replace/single_page/1000",
+      "candidate": "replace/paged/1000",
+      "latency_p50_ratio": 1.105376000539238,
+      "response_bytes_ratio": 1,
+      "rows_read_ratio": 1
+    },
+    {
+      "name": "reject: paged over single page",
+      "baseline": "reject/single_page/10000",
+      "candidate": "reject/paged/10000",
+      "latency_p50_ratio": 0.058322179322091584,
+      "response_bytes_ratio": 0.05000638777639509,
+      "rows_read_ratio": 0.05
+    },
+    {
+      "name": "replace: paged over single page",
+      "baseline": "replace/single_page/10000",
+      "candidate": "replace/paged/10000",
+      "latency_p50_ratio": 1.2995031389030853,
+      "response_bytes_ratio": 1,
+      "rows_read_ratio": 1
+    },
+    {
+      "name": "reject over replace: single_page",
+      "baseline": "replace/single_page/1000",
+      "candidate": "reject/single_page/1000",
+      "latency_p50_ratio": 1.7399580068415819,
+      "response_bytes_ratio": 1,
+      "rows_read_ratio": 1
+    },
+    {
+      "name": "reject over replace: paged",
+      "baseline": "replace/paged/1000",
+      "candidate": "reject/paged/1000",
+      "latency_p50_ratio": 0.38003651667818966,
+      "response_bytes_ratio": 0.4999167827428958,
+      "rows_read_ratio": 0.5
+    },
+    {
+      "name": "reject over replace: single_page",
+      "baseline": "replace/single_page/10000",
+      "candidate": "reject/single_page/10000",
+      "latency_p50_ratio": 1.0787185606297116,
+      "response_bytes_ratio": 1,
+      "rows_read_ratio": 1
+    },
+    {
+      "name": "reject over replace: paged",
+      "baseline": "replace/paged/10000",
+      "candidate": "reject/paged/10000",
+      "latency_p50_ratio": 0.04841328616121682,
+      "response_bytes_ratio": 0.05000638777639509,
+      "rows_read_ratio": 0.05
+    }
+  ],
+  "limitations": [
+    "Kubernetes requests go to the in-process fake clientset: request and row counts are real, but response bytes are the JSON size of the runs returned, not wire framing, and latencies are not an API server's.",
+    "Latency times the conflict read the server calls, not the whole submit handler, a live API server round trip or the controller.",
+    "The single-page mode sends a limit that the fake server ignores, returning the whole history in one response as the Phase 1 server read it.",
+    "Replace is measured as its lookup alone: the stops it makes afterwards are unchanged by pagination and cost one request per active run.",
+    "Each case's operations run in one process on the container's CPUs; variance is recorded per case and absolute values do not transfer to a live cluster."
+  ]
+}

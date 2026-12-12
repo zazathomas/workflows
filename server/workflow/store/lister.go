@@ -30,6 +30,9 @@ type WorkflowPage struct {
 	Items           wfv1.Workflows
 	Count           int64
 	ResourceVersion string
+	// Projected reports that Items are compact projections rather than decoded workflows: they hold
+	// only the fields a supported list field mask selects, and their node status was never hydrated.
+	Projected bool
 }
 
 // WorkflowPageLister is a WorkflowLister that reads a list request's count, page and version
@@ -37,6 +40,20 @@ type WorkflowPage struct {
 // including when nothing matched.
 type WorkflowPageLister interface {
 	ListWorkflowPage(ctx context.Context, namespace, nameFilter, createdAfter, finishedBefore string, listOptions metav1.ListOptions) (*WorkflowPage, error)
+}
+
+// WorkflowProjector reads compact projections of workflows: the scalar columns and labels a
+// supported list field mask selects. It never reads or decodes the stored workflow JSON.
+type WorkflowProjector interface {
+	ListWorkflowProjections(ctx context.Context, namespace, nameFilter, createdAfter, finishedBefore string, listOptions metav1.ListOptions) (wfv1.Workflows, error)
+}
+
+// WorkflowProjectionPageLister is a WorkflowPageLister that reads a page as a compact projection
+// when its whole page lies within the live workflows. A page that reaches the archive is read in
+// full, because the archive has no compact read.
+type WorkflowProjectionPageLister interface {
+	WorkflowPageLister
+	ListWorkflowProjectionPage(ctx context.Context, namespace, nameFilter, createdAfter, finishedBefore string, listOptions metav1.ListOptions) (*WorkflowPage, error)
 }
 
 type kubeLister struct {

@@ -135,6 +135,23 @@ func (h *workflowWatchHub) CountWorkflows(ctx context.Context, namespace, nameFi
 func (h *workflowWatchHub) ListWorkflowPage(ctx context.Context, namespace, nameFilter, createdAfter, finishedBefore string, listOptions metav1.ListOptions) (*store.WorkflowPage, error) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
+	return h.readWorkflowPage(ctx, namespace, nameFilter, createdAfter, finishedBefore, listOptions, false)
+}
+
+// ListWorkflowProjectionPage reads the same count, version and page as ListWorkflowPage, but a
+// page that lies entirely within the live workflows is read as a compact projection when the store
+// can project it. A page that reaches the archive is read in full, because only the store keeps the
+// scalar columns a projection needs.
+func (h *workflowWatchHub) ListWorkflowProjectionPage(ctx context.Context, namespace, nameFilter, createdAfter, finishedBefore string, listOptions metav1.ListOptions) (*store.WorkflowPage, error) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.readWorkflowPage(ctx, namespace, nameFilter, createdAfter, finishedBefore, listOptions, true)
+}
+
+// readWorkflowPage reads one page under the read lock that couples the store rows with rv. When
+// project is set and the page ends inside the live rows, the rows are read from the store's compact
+// projection; otherwise they are decoded in full.
+func (h *workflowWatchHub) readWorkflowPage(ctx context.Context, namespace, nameFilter, createdAfter, finishedBefore string, listOptions metav1.ListOptions, project bool) (*store.WorkflowPage, error) {
 	page := &store.WorkflowPage{ResourceVersion: h.rv}
 	count, err := h.lister.CountWorkflows(ctx, namespace, nameFilter, createdAfter, finishedBefore, listOptions)
 	if err != nil {
@@ -148,6 +165,19 @@ func (h *workflowWatchHub) ListWorkflowPage(ctx context.Context, namespace, name
 	// A page that starts beyond every match is left to the archive.
 	if count > 0 && options.Limit != 0 && options.Offset >= int(count) {
 		return page, nil
+	}
+	if project {
+		// A page that ends inside the live rows contains no archived workflow, so the compact
+		// read selects exactly the rows the full read would.
+		if projector, ok := h.lister.(store.WorkflowProjector); ok && options.Limit > 0 && int64(options.Offset+options.Limit) <= count {
+			items, err := projector.ListWorkflowProjections(ctx, namespace, nameFilter, createdAfter, finishedBefore, listOptions)
+			if err != nil {
+				return nil, err
+			}
+			page.Items = items
+			page.Projected = true
+			return page, nil
+		}
 	}
 	list, err := h.lister.ListWorkflows(ctx, namespace, nameFilter, createdAfter, finishedBefore, listOptions)
 	if err != nil {

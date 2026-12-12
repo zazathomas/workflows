@@ -93,23 +93,21 @@ type apiServer struct {
 	reviews *reviewLog
 }
 
-// AuthorizationV1 returns a client that answers only self-reviews, the one kind of authorization
+// AuthorizationV1 returns a client that answers self-reviews itself, the one kind of authorization
 // review a fleet action sends.
-func (a *apiServer) AuthorizationV1() typedauth.AuthorizationV1Interface { return reviewsClient{a} }
+func (a *apiServer) AuthorizationV1() typedauth.AuthorizationV1Interface {
+	return reviewsClient{AuthorizationV1Interface: nil, api: a}
+}
 
-// reviewsClient answers the other three kinds of authorization review with a nil client: a fleet
-// action never sends them, and the test fails at once if one ever does.
-type reviewsClient struct{ api *apiServer }
+// reviewsClient leaves the other three kinds of authorization review, which a fleet action never
+// sends, to a nil embedded client, so a test fails at once if one is ever asked for.
+type reviewsClient struct {
+	typedauth.AuthorizationV1Interface
+	api *apiServer
+}
 
 func (c reviewsClient) SelfSubjectAccessReviews() typedauth.SelfSubjectAccessReviewInterface {
 	return selfReviews{c.api}
-}
-func (reviewsClient) SelfSubjectRulesReviews() typedauth.SelfSubjectRulesReviewInterface {
-	return nil
-}
-func (reviewsClient) SubjectAccessReviews() typedauth.SubjectAccessReviewInterface { return nil }
-func (reviewsClient) LocalSubjectAccessReviews() typedauth.LocalSubjectAccessReviewInterface {
-	return nil
 }
 
 // selfReviews answers a review from what the caller holds, and records what it was asked.
@@ -239,7 +237,13 @@ func TestFleetPermissionsFollowTheCaller(t *testing.T) {
 		for _, pool := range resp.Pools {
 			assert.Equal(t, Permissions{}, pool.Permissions, pool.Pool)
 		}
-		assert.Equal(t, []string{`get argoproj.io/runnerpools builds name=""`}, bobReviews.all())
+		assert.Equal(t, []string{
+			`get argoproj.io/runnerpools builds name=""`,
+			`update argoproj.io/runnerpools builds name=""`,
+			`get argoproj.io/runnercredentials builds name=""`,
+			`update argoproj.io/runnercredentials builds name=""`,
+			`update argoproj.io/runnerenrollments builds name=""`,
+		}, bobReviews.all(), "a viewer is asked about each action once, to learn what the page may offer")
 		assert.Equal(t, int32(1), buildAsks.Load(), "the snapshot was not fetched again")
 		assert.Equal(t, int32(1), gpuAsks.Load(), "the snapshot was not fetched again")
 
@@ -269,16 +273,18 @@ func TestFleetActionsFollowTheCaller(t *testing.T) {
 	readCredentials := fleetGrant{"get", resourceRunnerCredentials, "builds"}
 	writeCredentials := fleetGrant{"update", resourceRunnerCredentials, "builds"}
 	enroll := fleetGrant{"update", resourceRunnerEnrollments, "builds"}
-	// The Roles of deploy/runner-broker/fleet-rbac.yaml, as the grants they give in builds.
+	// The Roles of deploy/runner-broker/fleet-rbac.yaml, as the grants they give in builds and the
+	// permissions the fleet reply then reports for the pool.
 	roles := []struct {
-		name   string
-		grants []fleetGrant
+		name    string
+		grants  []fleetGrant
+		allowed Permissions
 	}{
-		{"runner-fleet-viewer", []fleetGrant{view}},
-		{"runner-fleet-operator", []fleetGrant{view, manageWorkers}},
-		{"runner-fleet-credential-reader", []fleetGrant{view, readCredentials}},
-		{"runner-fleet-credential-writer", []fleetGrant{view, readCredentials, writeCredentials}},
-		{"runner-fleet-enroller", []fleetGrant{view, enroll}},
+		{"runner-fleet-viewer", []fleetGrant{view}, Permissions{}},
+		{"runner-fleet-operator", []fleetGrant{view, manageWorkers}, Permissions{ManageWorkers: true}},
+		{"runner-fleet-credential-reader", []fleetGrant{view, readCredentials}, Permissions{ReadCredentials: true}},
+		{"runner-fleet-credential-writer", []fleetGrant{view, readCredentials, writeCredentials}, Permissions{ReadCredentials: true, WriteCredentials: true}},
+		{"runner-fleet-enroller", []fleetGrant{view, enroll}, Permissions{ManageEnrollment: true}},
 	}
 	changes := []struct {
 		method, verb, resource string
@@ -311,7 +317,7 @@ func TestFleetActionsFollowTheCaller(t *testing.T) {
 			ep := BrokerEndpoint{Namespace: "builds", Pool: "build", BaseURL: srv.URL, Mode: ModeManaged, Token: adminToken, WriteToken: writeToken, Client: srv.Client()}
 			h := NewHandler([]BrokerEndpoint{ep}, "", nil)
 			ctx, _ := newCaller(t, role.grants...)
-			var reached []string
+			reached := []string{}
 			for i, change := range changes {
 				rec := request(t, h, ctx, change.method, paths[i], bodies[i])
 				if slices.Contains(role.grants, fleetGrant{change.verb, change.resource, "builds"}) {
@@ -323,6 +329,12 @@ func TestFleetActionsFollowTheCaller(t *testing.T) {
 				}
 			}
 			assert.Equal(t, reached, methodPaths(calls()))
+
+			// The fleet reply reports exactly the permissions of the Role for the pool.
+			status, resp := listFleet(t, h, ctx, PathPrefix)
+			require.Equal(t, http.StatusOK, status)
+			require.Len(t, resp.Pools, 1)
+			assert.Equal(t, role.allowed, resp.Pools[0].Permissions)
 		})
 	}
 

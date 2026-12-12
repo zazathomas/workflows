@@ -4,7 +4,7 @@ import * as React from 'react';
 
 import {Context} from '../shared/context';
 import {services} from '../shared/services';
-import {CredentialMetadata} from '../shared/services/runner-fleet-service';
+import {CredentialMetadata, PoolPermissions} from '../shared/services/runner-fleet-service';
 import {CredentialPanel, describeLoadError, parseEnvEntries, parseScopeList, validateCredentialName} from './credential-panel';
 
 const registry: CredentialMetadata = {
@@ -38,16 +38,23 @@ const cache: CredentialMetadata = {
     updatedAt: '2026-04-05T08:00:00Z'
 };
 
-function renderPanel(options: {confirmResult?: boolean; list?: jest.Mock} = {}) {
+type Grants = Pick<PoolPermissions, 'readCredentials' | 'writeCredentials'>;
+
+const ALL_GRANTS: Grants = {readCredentials: true, writeCredentials: true};
+
+function renderPanel(options: {confirmResult?: boolean; list?: jest.Mock; permissions?: Grants} = {}) {
     const confirm = jest.fn().mockResolvedValue(options.confirmResult ?? true);
     const show = jest.fn();
     const list = jest.spyOn(services.runnerFleet, 'listCredentials').mockImplementation(options.list || jest.fn().mockResolvedValue({credentials: [registry, dockerHub, cache]}));
-    render(
+    const view = (permissions: Grants) => (
         <Context.Provider value={{popup: {confirm}, notifications: {show}, navigation: {goto: jest.fn()}} as any}>
-            <CredentialPanel namespace='builds' pool='build' />
+            <CredentialPanel namespace='builds' pool='build' permissions={permissions} />
         </Context.Provider>
     );
-    return {confirm, show, list};
+    const {rerender} = render(view(options.permissions || ALL_GRANTS));
+    // Re-renders the panel as the page does when a later fleet reply changes the caller's grants.
+    const setPermissions = (permissions: Grants) => rerender(view(permissions));
+    return {confirm, show, list, setPermissions};
 }
 
 async function waitForTable() {
@@ -280,9 +287,101 @@ test('pre-fills the scope when the name of a stored credential is typed and keep
     expect(serviceAccounts).toHaveValue('build-bot\ndeploy-bot');
 });
 
+test('offers no change to a caller who may only read credential metadata', async () => {
+    renderPanel({permissions: {readCredentials: true, writeCredentials: false}});
+
+    const table = await waitForTable();
+    expect(within(table).queryByRole('columnheader', {name: 'Actions'})).not.toBeInTheDocument();
+    expect(within(table).queryByRole('button', {name: 'Update'})).not.toBeInTheDocument();
+    expect(within(table).queryByRole('button', {name: 'Delete'})).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', {name: 'Add or update credential'})).not.toBeInTheDocument();
+    expect(screen.getByRole('button', {name: 'Refresh credentials'})).toBeInTheDocument();
+});
+
+test('requests no list for a caller who may only write credentials, and still stores one', async () => {
+    const {list, show} = renderPanel({
+        permissions: {readCredentials: false, writeCredentials: true},
+        list: jest.fn().mockRejectedValue({status: 403})
+    });
+    const setCredential = jest.spyOn(services.runnerFleet, 'setCredential').mockResolvedValue({...registry, version: 4});
+
+    expect(await screen.findByRole('button', {name: 'Add or update credential'})).toBeInTheDocument();
+    expect(screen.queryByRole('button', {name: 'Refresh credentials'})).not.toBeInTheDocument();
+    expect(screen.queryByRole('table', {name: 'Credentials for builds/build'})).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByText(/needs another permission/)).toHaveTextContent('get argoproj.io/runnercredentials');
+
+    // Without a list there is no stored scope to send, so the write leaves both lists out.
+    fireEvent.click(screen.getByRole('button', {name: 'Add or update credential'}));
+    const {name, values} = formFields();
+    fireEvent.change(name, {target: {value: 'registry'}});
+    fireEvent.change(values, {target: {value: 'REGISTRY_PASSWORD=s3cret'}});
+    fireEvent.click(screen.getByRole('button', {name: 'Save credential'}));
+
+    await waitFor(() => expect(setCredential).toHaveBeenCalledWith('builds', 'build', 'registry', [{name: 'REGISTRY_PASSWORD', value: 's3cret'}], {}));
+    await waitFor(() => expect(show).toHaveBeenCalledWith({content: 'Saved credential registry (version 4)', type: NotificationType.Success}));
+    expect(list).not.toHaveBeenCalled();
+});
+
+test('drops the form and whatever was typed into it when the write grant is withdrawn', async () => {
+    const {setPermissions, show} = renderPanel();
+    await waitForTable();
+
+    const {name, values} = openForm();
+    fireEvent.change(name, {target: {value: 'registry'}});
+    fireEvent.change(values, {target: {value: 'REGISTRY_PASSWORD=s3cret'}});
+    expect(screen.getByRole('textbox', {name: 'Values'})).toHaveValue('REGISTRY_PASSWORD=s3cret');
+
+    setPermissions({readCredentials: true, writeCredentials: false});
+    expect(screen.queryByRole('textbox', {name: 'Values'})).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', {name: 'Add or update credential'})).not.toBeInTheDocument();
+    expect(within(screen.getByRole('table', {name: 'Credentials for builds/build'})).queryByRole('button', {name: 'Update'})).not.toBeInTheDocument();
+
+    // A grant given back starts from an empty form, not from the withdrawn one.
+    setPermissions(ALL_GRANTS);
+    fireEvent.click(screen.getByRole('button', {name: 'Add or update credential'}));
+    expect(formFields().name).toHaveValue('');
+    expect(formFields().values).toHaveValue('');
+    expect(show).not.toHaveBeenCalled();
+});
+
+test('forgets the list when the read grant is withdrawn and loads it afresh when the grant returns', async () => {
+    const {list, setPermissions} = renderPanel();
+    await waitForTable();
+    expect(list).toHaveBeenCalledTimes(1);
+
+    setPermissions({readCredentials: false, writeCredentials: true});
+    expect(screen.queryByRole('table', {name: 'Credentials for builds/build'})).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', {name: 'Refresh credentials'})).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(list).toHaveBeenCalledTimes(1);
+
+    setPermissions(ALL_GRANTS);
+    await waitForTable();
+    expect(list).toHaveBeenCalledTimes(2);
+});
+
+test('shows no reply that arrived after the read grant was withdrawn', async () => {
+    let resolveList: (value: {credentials: CredentialMetadata[]}) => void = () => undefined;
+    const late = new Promise<{credentials: CredentialMetadata[]}>(resolve => (resolveList = resolve));
+    const {list, setPermissions} = renderPanel({permissions: ALL_GRANTS, list: jest.fn().mockReturnValue(late)});
+    expect(list).toHaveBeenCalledTimes(1);
+
+    setPermissions({readCredentials: false, writeCredentials: false});
+    resolveList({credentials: [registry]});
+    await late;
+    expect(screen.queryByRole('table', {name: 'Credentials for builds/build'})).not.toBeInTheDocument();
+    expect(screen.queryByText('registry')).not.toBeInTheDocument();
+
+    // A grant given back asks for the list again instead of keeping the late reply.
+    setPermissions({readCredentials: true, writeCredentials: false});
+    expect(await screen.findByRole('table', {name: 'Credentials for builds/build'})).toBeInTheDocument();
+    expect(list).toHaveBeenCalledTimes(2);
+});
+
 test('reports a rejected save with the server message', async () => {
     const {show} = renderPanel();
-    jest.spyOn(services.runnerFleet, 'setCredential').mockRejectedValue({status: 403, response: {body: {message: 'operator permission required (update secrets)'}}});
+    jest.spyOn(services.runnerFleet, 'setCredential').mockRejectedValue({status: 403, response: {body: {message: 'operator permission required (update runnercredentials)'}}});
     await waitForTable();
 
     const {name, values} = openForm();
@@ -291,7 +390,7 @@ test('reports a rejected save with the server message', async () => {
     fireEvent.click(screen.getByRole('button', {name: 'Save credential'}));
 
     await waitFor(() =>
-        expect(show).toHaveBeenCalledWith({content: 'Failed to save credential registry: operator permission required (update secrets)', type: NotificationType.Error})
+        expect(show).toHaveBeenCalledWith({content: 'Failed to save credential registry: operator permission required (update runnercredentials)', type: NotificationType.Error})
     );
     // The form stays open so the values are not lost.
     expect(screen.getByRole('textbox', {name: 'Values'})).toHaveValue('TOKEN=a');
@@ -324,9 +423,9 @@ test('explains that the broker has no credential key when the list request fails
 });
 
 test('shows the server message when reading credentials is forbidden', async () => {
-    renderPanel({list: jest.fn().mockRejectedValue({status: 403, response: {status: 403, body: {message: 'operator permission required (update secrets)'}}})});
+    renderPanel({list: jest.fn().mockRejectedValue({status: 403, response: {status: 403, body: {message: 'operator permission required (get runnercredentials)'}}})});
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('operator permission required (update secrets)');
+    expect(await screen.findByRole('alert')).toHaveTextContent('operator permission required (get runnercredentials)');
     expect(screen.queryByRole('button', {name: 'Add or update credential'})).not.toBeInTheDocument();
 });
 
@@ -353,7 +452,10 @@ describe('describeLoadError', () => {
     });
 
     test('falls back to a permission hint when a 403 carries no message', () => {
-        expect(describeLoadError({response: {status: 403}})).toEqual({kind: 'forbidden', message: 'Operator permission required (update secrets in this namespace)'});
+        expect(describeLoadError({response: {status: 403}})).toEqual({
+            kind: 'forbidden',
+            message: 'Permission required: get argoproj.io/runnercredentials in this namespace'
+        });
     });
 
     test('falls back to a generic message for errors without one', () => {

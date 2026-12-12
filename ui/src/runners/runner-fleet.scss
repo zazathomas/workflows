@@ -189,6 +189,20 @@
         margin-top: 2px;
     }
 
+    // A queued job that waits for its credentials: the fixed reason, and under
+    // it when the broker retries, beneath the state pill.
+    &__delay {
+        margin-top: 2px;
+        font-size: var(--text-xs);
+        color: var(--text-secondary);
+
+        > div:first-child {
+            display: inline-flex;
+            align-items: center;
+            gap: var(--space-1);
+        }
+    }
+
     &__labels {
         display: flex;
         flex-wrap: wrap;

@@ -1,12 +1,12 @@
 import {NotificationType} from 'argo-ui/src/components/notifications/notifications';
 import * as React from 'react';
-import {useCallback, useContext, useEffect, useId, useState} from 'react';
+import {useCallback, useContext, useEffect, useId, useRef, useState} from 'react';
 
 import {Loading} from '../shared/components/loading';
 import {Timestamp} from '../shared/components/timestamp';
 import {Context} from '../shared/context';
 import {services} from '../shared/services';
-import {CredentialEntry, CredentialMetadata, CredentialScope} from '../shared/services/runner-fleet-service';
+import {CredentialEntry, CredentialMetadata, CredentialScope, fleetErrorMessage, PoolPermissions} from '../shared/services/runner-fleet-service';
 
 import './credential-panel.scss';
 
@@ -164,15 +164,9 @@ function formatScopeList(items: string[] | undefined): string {
 
 type LoadError = {kind: 'not-configured'} | {kind: 'forbidden' | 'failed'; message: string};
 
-function serverMessage(err: any): string {
-    const bodyMessage = err?.response?.body?.message;
-    const message = typeof bodyMessage === 'string' ? bodyMessage : err?.message;
-    return typeof message === 'string' ? message.trim() : '';
-}
-
 export function describeLoadError(err: any): LoadError {
     const status = err?.status ?? err?.response?.status;
-    const message = serverMessage(err);
+    const message = fleetErrorMessage(err);
     // argo-server's worker-action proxy folds every broker 5xx into 502 while
     // keeping the body, so the broker's message is recognised as well in case the
     // credentials route does the same.
@@ -180,13 +174,13 @@ export function describeLoadError(err: any): LoadError {
         return {kind: 'not-configured'};
     }
     if (status === 403) {
-        return {kind: 'forbidden', message: message || 'Operator permission required (update secrets in this namespace)'};
+        return {kind: 'forbidden', message: message || 'Permission required: get argoproj.io/runnercredentials in this namespace'};
     }
     return {kind: 'failed', message: message || 'Failed to load credentials.'};
 }
 
 function actionFailure(prefix: string, err: any): string {
-    return `${prefix}: ${serverMessage(err) || 'Unknown error'}`;
+    return `${prefix}: ${fleetErrorMessage(err) || 'Unknown error'}`;
 }
 
 function hasItems(items: string[] | undefined): boolean {
@@ -196,12 +190,19 @@ function hasItems(items: string[] | undefined): boolean {
 interface Props {
     namespace: string;
     pool: string;
+    // What argo-server reported the caller may do with this pool's credentials.
+    // The page mounts a panel only while at least one of the two is granted.
+    permissions: Pick<PoolPermissions, 'readCredentials' | 'writeCredentials'>;
 }
 
 // Lists the credentials a broker holds for one pool and offers create/replace and
-// delete. Only metadata is ever read; values travel in the PUT body alone.
-export function CredentialPanel({namespace, pool}: Props) {
+// delete. Only metadata is ever read; values travel in the PUT body alone. Reading
+// the list and changing a credential are separate permissions, and each control
+// is offered only while argo-server reports its grant.
+export function CredentialPanel({namespace, pool, permissions}: Props) {
     const {popup, notifications} = useContext(Context);
+    const canRead = permissions.readCredentials === true;
+    const canWrite = permissions.writeCredentials === true;
     const baseId = useId();
     const nameInputId = `${baseId}-name`;
     const nameHelpId = `${baseId}-name-help`;
@@ -228,19 +229,38 @@ export function CredentialPanel({namespace, pool}: Props) {
     const [attempted, setAttempted] = useState(false);
     const [saving, setSaving] = useState(false);
     const [deleting, setDeleting] = useState<string | null>(null);
+    const loadSeq = useRef(0);
 
-    const load = useCallback(async () => {
-        setLoading(true);
-        try {
-            const response = await services.runnerFleet.listCredentials(namespace, pool);
-            setCredentials(response.credentials || []);
-            setLoadError(null);
-        } catch (err: any) {
-            setLoadError(describeLoadError(err));
-        } finally {
-            setLoading(false);
-        }
-    }, [namespace, pool]);
+    // Reading metadata is a permission of its own: without it the list is never
+    // requested. Only the newest request lands; one that a later request or a
+    // withdrawn grant has outraced is dropped.
+    const load = useCallback(
+        async () => {
+            if (!canRead) {
+                return;
+            }
+            const request = ++loadSeq.current;
+            setLoading(true);
+            try {
+                const response = await services.runnerFleet.listCredentials(namespace, pool);
+                if (request !== loadSeq.current) {
+                    return;
+                }
+                setCredentials(response.credentials || []);
+                setLoadError(null);
+            } catch (err: any) {
+                if (request !== loadSeq.current) {
+                    return;
+                }
+                setLoadError(describeLoadError(err));
+            } finally {
+                if (request === loadSeq.current) {
+                    setLoading(false);
+                }
+            }
+        },
+        [namespace, pool, canRead]
+    );
 
     useEffect(() => {
         load();
@@ -276,6 +296,29 @@ export function CredentialPanel({namespace, pool}: Props) {
         setScopeEdited({serviceAccounts: false, templates: false});
         setAttempted(false);
     }
+
+    // A grant that argo-server withdraws takes its controls away at once. The
+    // form closes and drops whatever was typed into it, and the stored list is
+    // forgotten, so a grant given back starts from a fresh request rather than
+    // from what was shown before.
+    useEffect(() => {
+        if (canWrite) {
+            return;
+        }
+        setFormOpen(false);
+        resetForm();
+        setDeleting(null);
+    }, [canWrite]);
+
+    useEffect(() => {
+        if (canRead) {
+            return;
+        }
+        loadSeq.current++;
+        setCredentials(null);
+        setLoadError(null);
+        setLoading(false);
+    }, [canRead]);
 
     function openForm(credential?: CredentialMetadata) {
         resetForm();
@@ -351,26 +394,35 @@ export function CredentialPanel({namespace, pool}: Props) {
                     <p className='ui-eyebrow'>{poolLabel}</p>
                     <h3 className='ui-section-title'>Credentials</h3>
                 </div>
-                <button type='button' className='argo-button argo-button--base-o argo-button--sm' disabled={loading} aria-busy={loading} onClick={() => load()}>
-                    <i className='fa fa-sync' aria-hidden='true' /> Refresh credentials
-                </button>
+                {canRead && (
+                    <button type='button' className='argo-button argo-button--base-o argo-button--sm' disabled={loading} aria-busy={loading} onClick={() => load()}>
+                        <i className='fa fa-sync' aria-hidden='true' /> Refresh credentials
+                    </button>
+                )}
             </div>
 
-            {loading && !credentials && !loadError && <Loading />}
+            {!canRead && (
+                <p className='credential-panel__help'>
+                    Listing this pool’s credentials needs another permission (<code>get argoproj.io/runnercredentials</code>), so the credentials it already holds are not shown
+                    here. Saving with the name of a stored credential replaces it.
+                </p>
+            )}
 
-            {loadError?.kind === 'not-configured' && (
+            {canRead && loading && !credentials && !loadError && <Loading />}
+
+            {canRead && loadError?.kind === 'not-configured' && (
                 <div className='runner-fleet__notice' role='alert'>
                     Credentials are not configured on this broker (set <code>BROKER_CREDENTIAL_KEY_FILE</code>).
                 </div>
             )}
 
-            {loadError && loadError.kind !== 'not-configured' && (
+            {canRead && loadError && loadError.kind !== 'not-configured' && (
                 <div className='runner-fleet__notice' role='alert'>
                     {loadError.message}
                 </div>
             )}
 
-            {credentials && (
+            {canRead && credentials && (
                 <div className='runner-fleet__table-wrap'>
                     {credentials.length === 0 ? (
                         <div className='runner-fleet__empty'>No credentials are stored for this pool.</div>
@@ -383,7 +435,7 @@ export function CredentialPanel({namespace, pool}: Props) {
                                     <th>Usable by</th>
                                     <th>Version</th>
                                     <th>Updated</th>
-                                    <th>Actions</th>
+                                    {canWrite && <th>Actions</th>}
                                 </tr>
                             </thead>
                             <tbody>
@@ -420,25 +472,27 @@ export function CredentialPanel({namespace, pool}: Props) {
                                         <td>
                                             <Timestamp date={credential.updatedAt} />
                                         </td>
-                                        <td>
-                                            <div className='runner-fleet__actions'>
-                                                <button
-                                                    type='button'
-                                                    className='argo-button argo-button--base-o argo-button--sm'
-                                                    disabled={deleting !== null}
-                                                    onClick={() => openForm(credential)}>
-                                                    Update
-                                                </button>
-                                                <button
-                                                    type='button'
-                                                    className='argo-button argo-button--base-o argo-button--sm'
-                                                    disabled={deleting !== null}
-                                                    aria-busy={deleting === credential.name}
-                                                    onClick={() => handleDelete(credential)}>
-                                                    Delete
-                                                </button>
-                                            </div>
-                                        </td>
+                                        {canWrite && (
+                                            <td>
+                                                <div className='runner-fleet__actions'>
+                                                    <button
+                                                        type='button'
+                                                        className='argo-button argo-button--base-o argo-button--sm'
+                                                        disabled={deleting !== null}
+                                                        onClick={() => openForm(credential)}>
+                                                        Update
+                                                    </button>
+                                                    <button
+                                                        type='button'
+                                                        className='argo-button argo-button--base-o argo-button--sm'
+                                                        disabled={deleting !== null}
+                                                        aria-busy={deleting === credential.name}
+                                                        onClick={() => handleDelete(credential)}>
+                                                        Delete
+                                                    </button>
+                                                </div>
+                                            </td>
+                                        )}
                                     </tr>
                                 ))}
                             </tbody>
@@ -447,7 +501,7 @@ export function CredentialPanel({namespace, pool}: Props) {
                 </div>
             )}
 
-            {formOpen ? (
+            {canWrite && formOpen ? (
                 <form className='credential-panel__form' noValidate onSubmit={handleSubmit}>
                     {existing && (
                         <p id={replaceHintId} className='credential-panel__help' role='status'>
@@ -570,13 +624,16 @@ export function CredentialPanel({namespace, pool}: Props) {
                     </div>
                 </form>
             ) : (
-                credentials && (
-                    <div>
-                        <button type='button' className='argo-button argo-button--base-o' onClick={() => openForm()}>
-                            <i className='fa fa-plus' aria-hidden='true' /> Add or update credential
-                        </button>
-                    </div>
-                )
+                // The form opens from the button once the list is in, or at once for a
+                // caller who may write but not read this pool's credentials.
+                canWrite &&
+                    (!canRead || credentials) && (
+                        <div>
+                            <button type='button' className='argo-button argo-button--base-o' onClick={() => openForm()}>
+                                <i className='fa fa-plus' aria-hidden='true' /> Add or update credential
+                            </button>
+                        </div>
+                    )
             )}
 
             <p className='credential-panel__note'>

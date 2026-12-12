@@ -3,7 +3,10 @@ package workflow
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/go-jose/go-jose/v4/jwt"
 	"github.com/stretchr/testify/assert"
@@ -16,7 +19,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
+	k8stypes "k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/rand"
+	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/kubernetes/fake"
 	ktesting "k8s.io/client-go/testing"
 
@@ -1535,4 +1540,530 @@ func getWorkflowServerWithArtifacts(t *testing.T, template runtime.Object, defau
 	server := NewServer(ctx, instanceid.NewService("my-instanceid"), offloadNodeStatusRepo, archivedRepo, wfClientset, wfStore, wfStore, wftmplStore, cwftmplStore, nil, &namespaceAll, artifactRepos)
 
 	return server, ctx
+}
+
+type capturingWatchWorkflowServer struct {
+	testServerStream
+	sent chan *workflowpkg.WorkflowWatchEvent
+}
+
+func (c *capturingWatchWorkflowServer) Send(ev *workflowpkg.WorkflowWatchEvent) error {
+	c.sent <- ev
+	return nil
+}
+
+// scriptedWatch stands in for the watch Kubernetes would open for the caller.
+type scriptedWatch struct {
+	events chan watch.Event
+	once   sync.Once
+}
+
+func newScriptedWatch() *scriptedWatch {
+	return &scriptedWatch{events: make(chan watch.Event, 16)}
+}
+
+func (w *scriptedWatch) ResultChan() <-chan watch.Event { return w.events }
+
+func (w *scriptedWatch) Stop() { w.once.Do(func() { close(w.events) }) }
+
+// nativeWatches records the watches the server asks Kubernetes for with the caller's client.
+type nativeWatches struct {
+	mu       sync.Mutex
+	requests []metav1.ListOptions
+	watchers []*scriptedWatch
+}
+
+func (n *nativeWatches) record(opts metav1.ListOptions) *scriptedWatch {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.requests = append(n.requests, opts)
+	n.watchers = append(n.watchers, newScriptedWatch())
+	return n.watchers[len(n.watchers)-1]
+}
+
+func (n *nativeWatches) count() int {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return len(n.requests)
+}
+
+func (n *nativeWatches) request(i int) metav1.ListOptions {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.requests[i]
+}
+
+// syncedWorkflowServer returns a workflow server whose watch hub is synced at hubVersion with no
+// workflows, and records every watch it asks Kubernetes for.
+const hubVersion = "opaque-hub-1"
+
+func syncedWorkflowServer(t *testing.T) (*workflowServer, context.Context, *nativeWatches) {
+	t.Helper()
+	server, ctx := getWorkflowServer(t)
+	s := server.(*workflowServer)
+	native := &nativeWatches{}
+	wfClientset := ctx.Value(auth.WfKey).(versioned.Interface).(*v1alpha.Clientset)
+	wfClientset.PrependWatchReactor("workflows", func(action ktesting.Action) (bool, watch.Interface, error) {
+		r := action.(ktesting.WatchAction).GetWatchRestrictions()
+		opts := metav1.ListOptions{ResourceVersion: r.ResourceVersion, LabelSelector: r.Labels.String(), FieldSelector: r.Fields.String()}
+		return true, native.record(opts), nil
+	})
+	require.NoError(t, s.watchHub.Replace(nil, hubVersion))
+	return s, ctx, native
+}
+
+func hubTestWorkflow(name, version string) *v1alpha1.Workflow {
+	return &v1alpha1.Workflow{ObjectMeta: metav1.ObjectMeta{
+		UID: k8stypes.UID("uid-" + name), Name: name, Namespace: "test", ResourceVersion: version,
+		Labels: map[string]string{common.LabelKeyControllerInstanceID: "my-instanceid"},
+	}}
+}
+
+// startWatch runs WatchWorkflows the way the gRPC server does and returns the channel its result
+// arrives on.
+func startWatch(ctx context.Context, s *workflowServer, req *workflowpkg.WatchWorkflowsRequest, sent chan *workflowpkg.WorkflowWatchEvent) <-chan error {
+	done := make(chan error, 1)
+	go func() { done <- s.WatchWorkflows(req, &capturingWatchWorkflowServer{testServerStream{ctx}, sent}) }()
+	return done
+}
+
+func requireSubscribers(t *testing.T, s *workflowServer, n int) {
+	t.Helper()
+	require.Eventually(t, func() bool { return s.watchHub.subscriberCount() == n }, 5*time.Second, 10*time.Millisecond)
+}
+
+// TestWatchWorkflowsHubEmitsInitialAddedForRV0 covers a single-run watch from the present: the
+// initial event is the hub's row, read under the same lock as the subscription, so a change made
+// after the lookup but before the subscription is neither lost nor announced twice.
+func TestWatchWorkflowsHubEmitsInitialAddedForRV0(t *testing.T) {
+	s, ctx, native := syncedWorkflowServer(t)
+	require.NoError(t, s.watchHub.Add(hubTestWorkflow("hello-world-9tql2-test", "opaque-2")))
+	// The change lands between the server's lookup of the workflow and its subscription.
+	changed := hubTestWorkflow("hello-world-9tql2-test", "opaque-3")
+	changed.Status.Phase = v1alpha1.WorkflowSucceeded
+	require.NoError(t, s.watchHub.Update(changed))
+
+	sent := make(chan *workflowpkg.WorkflowWatchEvent, 16)
+	startWatch(ctx, s, &workflowpkg.WatchWorkflowsRequest{
+		Namespace: "test",
+		ListOptions: &metav1.ListOptions{
+			FieldSelector:   util.GenerateFieldSelectorFromWorkflowName("hello-world-9tql2-test"),
+			ResourceVersion: "0",
+		},
+	}, sent)
+	requireSubscribers(t, s, 1)
+	assert.Equal(t, 0, native.count(), "the hub serves a snapshot without a Kubernetes watch")
+
+	ev := <-sent
+	assert.Equal(t, string(watch.Added), ev.Type)
+	assert.Equal(t, v1alpha1.WorkflowSucceeded, ev.Object.Status.Phase)
+
+	require.NoError(t, s.watchHub.Delete(changed))
+	select {
+	case ev := <-sent:
+		assert.Equal(t, string(watch.Deleted), ev.Type)
+	case <-time.After(5 * time.Second):
+		t.Fatal("expected the change made after the subscription")
+	}
+}
+
+// TestWatchWorkflowsFromListVersion covers the list/watch hand-off: a watch from a list's version
+// is served by the hub only while the hub is still at exactly that version; a change in between
+// sends the watch to Kubernetes from the list's version, which streams the change.
+func TestWatchWorkflowsFromListVersion(t *testing.T) {
+	s, ctx, native := syncedWorkflowServer(t)
+	wf := hubTestWorkflow("hello-world-9tql2-test", "opaque-2")
+	require.NoError(t, s.watchHub.Add(wf))
+	list, err := s.ListWorkflows(ctx, &workflowpkg.WorkflowListRequest{Namespace: "test"})
+	require.NoError(t, err)
+	require.Equal(t, "opaque-2", list.ResourceVersion, "a list is labelled with the version its live rows were read at")
+
+	t.Run("Exact version is served by the hub", func(t *testing.T) {
+		watchCtx, cancel := context.WithCancel(ctx)
+		sent := make(chan *workflowpkg.WorkflowWatchEvent, 16)
+		done := startWatch(watchCtx, s, &workflowpkg.WatchWorkflowsRequest{
+			Namespace:   "test",
+			ListOptions: &metav1.ListOptions{ResourceVersion: list.ResourceVersion},
+		}, sent)
+		requireSubscribers(t, s, 1)
+		assert.Equal(t, 0, native.count())
+		finished := hubTestWorkflow("hello-world-9tql2-test", "opaque-3")
+		finished.Status.Phase = v1alpha1.WorkflowSucceeded
+		require.NoError(t, s.watchHub.Update(finished))
+		select {
+		case ev := <-sent:
+			assert.Equal(t, string(watch.Modified), ev.Type)
+			assert.Equal(t, "opaque-3", ev.Object.ResourceVersion)
+		case <-time.After(5 * time.Second):
+			t.Fatal("expected the change made after the subscription")
+		}
+		cancel()
+		select {
+		case err := <-done:
+			assert.NoError(t, err)
+		case <-time.After(5 * time.Second):
+			t.Fatal("watch did not end")
+		}
+		require.Eventually(t, func() bool { return s.watchHub.subscriberCount() == 0 }, 5*time.Second, 10*time.Millisecond)
+	})
+
+	t.Run("Change between list and watch goes to Kubernetes", func(t *testing.T) {
+		missed := hubTestWorkflow("hello-world-9tql2-test", "opaque-3")
+		missed.Status.Phase = v1alpha1.WorkflowSucceeded
+		require.NoError(t, s.watchHub.Update(missed))
+
+		watchCtx, cancel := context.WithCancel(ctx)
+		sent := make(chan *workflowpkg.WorkflowWatchEvent, 16)
+		done := startWatch(watchCtx, s, &workflowpkg.WatchWorkflowsRequest{
+			Namespace:   "test",
+			ListOptions: &metav1.ListOptions{ResourceVersion: list.ResourceVersion},
+		}, sent)
+		require.Eventually(t, func() bool { return native.count() == 1 }, 5*time.Second, 10*time.Millisecond)
+		require.Equal(t, 0, s.watchHub.subscriberCount(), "the hub cannot serve a version it has moved on from")
+		assert.Equal(t, "opaque-2", native.request(0).ResourceVersion)
+		assert.Contains(t, native.request(0).LabelSelector, common.LabelKeyControllerInstanceID)
+		// Kubernetes streams the change the hub applied after the list.
+		native.watchers[0].events <- watch.Event{Type: watch.Modified, Object: missed}
+		select {
+		case ev := <-sent:
+			assert.Equal(t, string(watch.Modified), ev.Type)
+			assert.Equal(t, v1alpha1.WorkflowSucceeded, ev.Object.Status.Phase)
+		case <-time.After(5 * time.Second):
+			t.Fatal("expected the change missing from the list")
+		}
+		cancel()
+		select {
+		case err := <-done:
+			assert.NoError(t, err)
+		case <-time.After(5 * time.Second):
+			t.Fatal("watch did not end")
+		}
+	})
+}
+
+func TestWatchWorkflowsDenied(t *testing.T) {
+	s, ctx, native := syncedWorkflowServer(t)
+	denied := fake.NewClientset()
+	denied.PrependReactor("create", "selfsubjectaccessreviews", func(action ktesting.Action) (bool, runtime.Object, error) {
+		return true, &authorizationv1.SelfSubjectAccessReview{Status: authorizationv1.SubjectAccessReviewStatus{Allowed: false}}, nil
+	})
+	ctx = context.WithValue(ctx, auth.KubeKey, denied)
+	for _, resourceVersion := range []string{"", hubVersion} {
+		done := startWatch(ctx, s, &workflowpkg.WatchWorkflowsRequest{Namespace: "test", ListOptions: &metav1.ListOptions{ResourceVersion: resourceVersion}}, make(chan *workflowpkg.WorkflowWatchEvent, 1))
+		select {
+		case err := <-done:
+			assert.Equal(t, codes.PermissionDenied, status.Code(err), resourceVersion)
+		case <-time.After(5 * time.Second):
+			t.Fatal("watch did not end")
+		}
+	}
+	assert.Equal(t, 0, s.watchHub.subscriberCount())
+	assert.Equal(t, 0, native.count())
+}
+
+// TestWatchWorkflowsReconnectsFromLastVersion covers the end of a hub stream: the client re-watches
+// from the last version it processed, and the server streams from Kubernetes at that version.
+func TestWatchWorkflowsReconnectsFromLastVersion(t *testing.T) {
+	s, ctx, native := syncedWorkflowServer(t)
+	// The stream's consumer reads slowly, so the hub's buffer for the subscriber overflows however
+	// quickly the server reads: one event is in flight, the buffer holds the rest.
+	sent := make(chan *workflowpkg.WorkflowWatchEvent)
+	var last *workflowpkg.WorkflowWatchEvent
+	drained := make(chan struct{})
+	done := startWatch(ctx, s, &workflowpkg.WatchWorkflowsRequest{Namespace: "test"}, sent)
+	requireSubscribers(t, s, 1)
+	// Nobody reads the stream until the burst is over.
+	for i := range watchHubSubscriberBuffer + 2 {
+		require.NoError(t, s.watchHub.Add(hubTestWorkflow(fmt.Sprintf("run-%d", i), fmt.Sprintf("opaque-%d", i))))
+	}
+	go func() {
+		for ev := range sent {
+			last = ev
+		}
+		close(drained)
+	}()
+	select {
+	case err := <-done:
+		assert.Equal(t, codes.ResourceExhausted, status.Code(err))
+	case <-time.After(5 * time.Second):
+		t.Fatal("an overflowing subscriber must be detached")
+	}
+	close(sent)
+	<-drained
+	require.NotNil(t, last)
+	before := native.count()
+	reconnected := make(chan *workflowpkg.WorkflowWatchEvent, 1)
+	done = startWatch(ctx, s, &workflowpkg.WatchWorkflowsRequest{
+		Namespace:   "test",
+		ListOptions: &metav1.ListOptions{ResourceVersion: last.Object.ResourceVersion},
+	}, reconnected)
+	require.Eventually(t, func() bool { return native.count() == before+1 }, 5*time.Second, 10*time.Millisecond)
+	require.Equal(t, last.Object.ResourceVersion, native.request(before).ResourceVersion)
+	late := hubTestWorkflow("run-late", "opaque-late")
+	native.watchers[before].events <- watch.Event{Type: watch.Added, Object: late}
+	select {
+	case ev := <-reconnected:
+		assert.Equal(t, "run-late", ev.Object.Name)
+	case <-time.After(5 * time.Second):
+		t.Fatal("expected the change the overflow lost")
+	}
+}
+
+// TestWatchWorkflowsExpiredVersionRequiresList covers a version Kubernetes no longer holds: the
+// stream ends, and a client that lists again receives a version the hub serves.
+func TestWatchWorkflowsExpiredVersionRequiresList(t *testing.T) {
+	s, ctx, native := syncedWorkflowServer(t)
+	sent := make(chan *workflowpkg.WorkflowWatchEvent, 1)
+	done := startWatch(ctx, s, &workflowpkg.WatchWorkflowsRequest{
+		Namespace:   "test",
+		ListOptions: &metav1.ListOptions{ResourceVersion: "opaque-stale"},
+	}, sent)
+	require.Eventually(t, func() bool { return native.count() == 1 }, 5*time.Second, 10*time.Millisecond)
+	native.watchers[0].events <- watch.Event{Type: watch.Error, Object: &metav1.Status{
+		Status: metav1.StatusFailure, Code: http.StatusGone, Reason: metav1.StatusReasonExpired, Message: "too old resource version: 1",
+	}}
+	select {
+	case err := <-done:
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "too old resource version")
+	case <-time.After(5 * time.Second):
+		t.Fatal("watch did not end")
+	}
+	// A client that starts over watches from the present, which the hub serves.
+	startWatch(ctx, s, &workflowpkg.WatchWorkflowsRequest{Namespace: "test"}, sent)
+	requireSubscribers(t, s, 1)
+	assert.Equal(t, 1, native.count(), "no further Kubernetes watch is needed")
+}
+
+func namedWatchRequest(namespace, name, resourceVersion string) *workflowpkg.WatchWorkflowsRequest {
+	return &workflowpkg.WatchWorkflowsRequest{
+		Namespace:   namespace,
+		ListOptions: &metav1.ListOptions{FieldSelector: util.GenerateFieldSelectorFromWorkflowName(name), ResourceVersion: resourceVersion},
+	}
+}
+
+func TestWatchWorkflowsFieldSelectorsStayWithKubernetes(t *testing.T) {
+	s, ctx, native := syncedWorkflowServer(t)
+	// The name is one requirement among others: the hub evaluates a name only, so the whole
+	// selector, the other requirements included, goes to Kubernetes unchanged.
+	compound := "metadata.name=hello-world-9tql2-test,metadata.namespace!=other"
+	sent := make(chan *workflowpkg.WorkflowWatchEvent, 1)
+	watchCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	startWatch(watchCtx, s, &workflowpkg.WatchWorkflowsRequest{
+		Namespace:   "test",
+		ListOptions: &metav1.ListOptions{FieldSelector: compound, ResourceVersion: "0"},
+	}, sent)
+	require.Eventually(t, func() bool { return native.count() == 1 }, 5*time.Second, 10*time.Millisecond)
+	assert.Equal(t, compound, native.request(0).FieldSelector)
+	assert.Equal(t, 0, s.watchHub.subscriberCount())
+}
+
+func TestWatchWorkflowsSendInitialEvents(t *testing.T) {
+	s, ctx, native := syncedWorkflowServer(t)
+	require.NoError(t, s.watchHub.Add(hubTestWorkflow("run-1", "opaque-2")))
+
+	t.Run("Explicitly false streams changes only", func(t *testing.T) {
+		sent := make(chan *workflowpkg.WorkflowWatchEvent, 4)
+		watchCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		var sendInitialEvents bool
+		startWatch(watchCtx, s, &workflowpkg.WatchWorkflowsRequest{
+			Namespace:   "test",
+			ListOptions: &metav1.ListOptions{SendInitialEvents: &sendInitialEvents},
+		}, sent)
+		requireSubscribers(t, s, 1)
+		assert.Equal(t, 0, native.count(), "the hub serves a stream without initial events")
+		select {
+		case ev := <-sent:
+			t.Fatalf("no initial event is expected, got %s", ev.Type)
+		case <-time.After(200 * time.Millisecond):
+		}
+		require.NoError(t, s.watchHub.Update(hubTestWorkflow("run-1", "opaque-3")))
+		select {
+		case ev := <-sent:
+			assert.Equal(t, string(watch.Modified), ev.Type)
+		case <-time.After(5 * time.Second):
+			t.Fatal("expected the change after the subscription")
+		}
+	})
+
+	t.Run("True asks for a bookmark the hub cannot send", func(t *testing.T) {
+		watchCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		sendInitialEvents := true
+		startWatch(watchCtx, s, &workflowpkg.WatchWorkflowsRequest{
+			Namespace:   "test",
+			ListOptions: &metav1.ListOptions{SendInitialEvents: &sendInitialEvents, ResourceVersionMatch: metav1.ResourceVersionMatchNotOlderThan},
+		}, make(chan *workflowpkg.WorkflowWatchEvent, 1))
+		require.Eventually(t, func() bool { return native.count() == 1 }, 5*time.Second, 10*time.Millisecond)
+	})
+}
+
+// TestWatchWorkflowsNamedSnapshotAnnouncesOnlyWhatExists covers a single-workflow watch from the
+// present. Its initial event is the workflow as it exists when the stream starts, never a version
+// looked up earlier: a workflow deleted in between stays deleted, and an archived workflow is
+// reported only when the cluster does not hold it and the archive's record matches the request.
+func TestWatchWorkflowsNamedSnapshotAnnouncesOnlyWhatExists(t *testing.T) {
+	s, ctx, native := syncedWorkflowServer(t)
+	archive, ok := s.wfArchive.(*mocks.WorkflowArchive)
+	require.True(t, ok)
+
+	t.Run("Deleted after the lookup", func(t *testing.T) {
+		// The cluster still returns the workflow to a get, but it is gone by the time the stream starts.
+		sent := make(chan *workflowpkg.WorkflowWatchEvent, 2)
+		watchCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		startWatch(watchCtx, s, namedWatchRequest("test", "hello-world-9tql2-test", "0"), sent)
+		requireSubscribers(t, s, 1)
+		select {
+		case ev := <-sent:
+			t.Fatalf("a deleted workflow must not be announced, got %s", ev.Type)
+		case <-time.After(200 * time.Millisecond):
+		}
+		// The workflow is created again: that is the first event.
+		require.NoError(t, s.watchHub.Add(hubTestWorkflow("hello-world-9tql2-test", "opaque-2")))
+		select {
+		case ev := <-sent:
+			assert.Equal(t, string(watch.Added), ev.Type)
+		case <-time.After(5 * time.Second):
+			t.Fatal("expected the recreated workflow")
+		}
+	})
+
+	for name, tc := range map[string]struct {
+		labels    map[string]string
+		selector  string
+		announced bool
+	}{
+		"matching archive": {labels: map[string]string{common.LabelKeyControllerInstanceID: "my-instanceid", "team": "core"}, announced: true},
+		"other label":      {labels: map[string]string{common.LabelKeyControllerInstanceID: "my-instanceid", "team": "other"}, selector: "team=core"},
+		"other instance":   {labels: map[string]string{common.LabelKeyControllerInstanceID: "other-instanceid"}},
+	} {
+		t.Run("Archived: "+name, func(t *testing.T) {
+			record := &v1alpha1.Workflow{ObjectMeta: metav1.ObjectMeta{
+				Name: "archived-run", Namespace: "test", UID: "uid-archived", Labels: tc.labels,
+			}}
+			archive.On("GetWorkflow", mock.Anything, "", "test", "archived-run").Return(record, nil).Once()
+			sent := make(chan *workflowpkg.WorkflowWatchEvent, 2)
+			watchCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			req := namedWatchRequest("test", "archived-run", "0")
+			req.ListOptions.LabelSelector = tc.selector
+			startWatch(watchCtx, s, req, sent)
+			requireSubscribers(t, s, 1)
+			select {
+			case ev := <-sent:
+				require.True(t, tc.announced, "the archive record must not be announced")
+				assert.Equal(t, string(watch.Added), ev.Type)
+				assert.Equal(t, "uid-archived", string(ev.Object.UID))
+			case <-time.After(200 * time.Millisecond):
+				require.False(t, tc.announced, "the archive record is announced once")
+			}
+		})
+	}
+	assert.Equal(t, 0, native.count())
+}
+
+// TestListWorkflowsEmptyPageCarriesVersion covers a list that matches nothing: it still carries the
+// version at which it was found empty, and a watch from that version receives what appears next.
+func TestListWorkflowsEmptyPageCarriesVersion(t *testing.T) {
+	s, ctx, native := syncedWorkflowServer(t)
+	s.wfArchive.(*mocks.WorkflowArchive).On("ListWorkflows", mock.Anything, mock.Anything).Return(v1alpha1.Workflows{}, nil)
+	list, err := s.ListWorkflows(ctx, &workflowpkg.WorkflowListRequest{
+		Namespace:   "test",
+		ListOptions: &metav1.ListOptions{LabelSelector: "team=core"},
+	})
+	require.NoError(t, err)
+	assert.Empty(t, list.Items)
+	require.Equal(t, hubVersion, list.ResourceVersion)
+
+	// A matching workflow appears after the list: the hub has moved on, so the watch from the
+	// list's version is streamed by Kubernetes from that version.
+	appeared := hubTestWorkflow("run-1", "opaque-2")
+	appeared.Labels["team"] = "core"
+	require.NoError(t, s.watchHub.Add(appeared))
+	sent := make(chan *workflowpkg.WorkflowWatchEvent, 2)
+	watchCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	startWatch(watchCtx, s, &workflowpkg.WatchWorkflowsRequest{
+		Namespace:   "test",
+		ListOptions: &metav1.ListOptions{LabelSelector: "team=core", ResourceVersion: list.ResourceVersion},
+	}, sent)
+	require.Eventually(t, func() bool { return native.count() == 1 }, 5*time.Second, 10*time.Millisecond)
+	assert.Equal(t, hubVersion, native.request(0).ResourceVersion)
+	native.watchers[0].events <- watch.Event{Type: watch.Added, Object: appeared}
+	select {
+	case ev := <-sent:
+		assert.Equal(t, "run-1", ev.Object.Name)
+	case <-time.After(5 * time.Second):
+		t.Fatal("expected the workflow that appeared after the list")
+	}
+}
+
+// TestWatchWorkflowsRelistEndsStreamAndClientConverges covers a reflector relist: the hub ends the
+// stream rather than invent events, and the client's set matches a fresh list once it re-watches
+// from the last version it saw.
+func TestWatchWorkflowsRelistEndsStreamAndClientConverges(t *testing.T) {
+	s, ctx, native := syncedWorkflowServer(t)
+	s.wfArchive.(*mocks.WorkflowArchive).On("ListWorkflows", mock.Anything, mock.Anything).Return(v1alpha1.Workflows{}, nil)
+	require.NoError(t, s.watchHub.Add(hubTestWorkflow("run-0", "opaque-1")))
+	require.NoError(t, s.watchHub.Add(hubTestWorkflow("run-1", "opaque-2")))
+	list, err := s.ListWorkflows(ctx, &workflowpkg.WorkflowListRequest{Namespace: "test"})
+	require.NoError(t, err)
+	require.Len(t, list.Items, 2)
+	held := map[string]string{"run-0": "opaque-1", "run-1": "opaque-2"}
+
+	sent := make(chan *workflowpkg.WorkflowWatchEvent, 16)
+	watchCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done := startWatch(watchCtx, s, &workflowpkg.WatchWorkflowsRequest{
+		Namespace:   "test",
+		ListOptions: &metav1.ListOptions{ResourceVersion: list.ResourceVersion},
+	}, sent)
+	requireSubscribers(t, s, 1)
+
+	// The reflector's watch restarts and its relist lands at another version: a workflow has
+	// changed and another has been deleted in between, and the hub never saw those events.
+	require.NoError(t, s.watchHub.Replace([]any{hubTestWorkflow("run-1", "opaque-4"), hubTestWorkflow("run-2", "opaque-4")}, "opaque-4"))
+	select {
+	case err := <-done:
+		assert.Equal(t, codes.ResourceExhausted, status.Code(err))
+	case <-time.After(5 * time.Second):
+		t.Fatal("the relist must end the stream")
+	}
+	assert.Empty(t, sent, "the hub invents no events for a relist")
+	assert.Equal(t, 0, s.watchHub.subscriberCount())
+
+	// The client, which processed no event, re-watches from the version of its list; Kubernetes
+	// streams the changes the hub skipped from there.
+	done = startWatch(watchCtx, s, &workflowpkg.WatchWorkflowsRequest{
+		Namespace:   "test",
+		ListOptions: &metav1.ListOptions{ResourceVersion: list.ResourceVersion},
+	}, sent)
+	require.Eventually(t, func() bool { return native.count() == 1 }, 5*time.Second, 10*time.Millisecond)
+	assert.Equal(t, list.ResourceVersion, native.request(0).ResourceVersion)
+	for _, ev := range []watch.Event{
+		{Type: watch.Deleted, Object: hubTestWorkflow("run-0", "opaque-3")},
+		{Type: watch.Modified, Object: hubTestWorkflow("run-1", "opaque-4")},
+		{Type: watch.Added, Object: hubTestWorkflow("run-2", "opaque-4")},
+	} {
+		native.watchers[0].events <- ev
+		update := <-sent
+		if ev.Type == watch.Deleted {
+			delete(held, update.Object.Name)
+		} else {
+			held[update.Object.Name] = update.Object.ResourceVersion
+		}
+	}
+	cancel()
+
+	fresh, err := s.ListWorkflows(ctx, &workflowpkg.WorkflowListRequest{Namespace: "test"})
+	require.NoError(t, err)
+	freshSet := map[string]string{}
+	for _, wf := range fresh.Items {
+		freshSet[wf.Name] = wf.ResourceVersion
+	}
+	assert.Equal(t, freshSet, held)
+	assert.Equal(t, map[string]string{"run-1": "opaque-4", "run-2": "opaque-4"}, held)
 }

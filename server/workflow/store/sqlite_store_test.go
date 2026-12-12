@@ -469,3 +469,34 @@ func generateWorkflow(now time.Time, uid int) *wfv1.Workflow {
 		},
 	}, Status: wfv1.WorkflowStatus{FinishedAt: metav1.NewTime(ts)}}
 }
+
+func TestWorkflowsByUID(t *testing.T) {
+	store, err := NewSQLiteStore(instanceid.NewService("my-instanceid"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	ctx := logging.TestContext(t.Context())
+	now := time.Now().UTC()
+	for uid := range 3 {
+		require.NoError(t, store.Add(generateWorkflow(now, uid)))
+	}
+
+	byUID, err := store.WorkflowsByUID(ctx, []types.UID{"uid-2", "uid-0", "uid-missing"})
+	require.NoError(t, err)
+	// Only the stored UIDs come back; a missing one is not an error.
+	assert.ElementsMatch(t, []string{"workflow-0", "workflow-2"}, []string{byUID[0].Name, byUID[1].Name})
+
+	// A row whose JSON does not decode is left out and logged without its content.
+	execTestQuery(t, store, `update argo_workflows set workflow = ? where uid = 'uid-1'`, &sqlitex.ExecOptions{Args: []any{`{"metadata":{"uid":"TOPSECRET-MARKER"`}})
+	hook := logging.NewTestHook()
+	ctx = logging.WithLogger(t.Context(), logging.NewTestLogger(logging.Info, logging.Text, hook))
+	byUID, err = store.WorkflowsByUID(ctx, []types.UID{"uid-1"})
+	require.NoError(t, err)
+	assert.Empty(t, byUID)
+	entries := hook.AllEntries()
+	require.Len(t, entries, 1)
+	assert.NotContains(t, renderLogEntry(entries[0]), "TOPSECRET-MARKER")
+
+	none, err := store.WorkflowsByUID(ctx, nil)
+	require.NoError(t, err)
+	assert.Empty(t, none)
+}

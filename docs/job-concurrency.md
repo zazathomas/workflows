@@ -34,6 +34,25 @@ With `replace`, it stops every other active run of the Job, not only the runs ol
 
 Neither dry-run option (`--dry-run`, `--server-dry-run`) enforces `on-conflict`: a dry run is neither refused by nor stops an existing run.
 
+## Simultaneous replacements
+
+Kubernetes records the creation time of a run to the second.
+Two runs created within the same second, for example by two users who submit at once to different server replicas, have the same creation time.
+When each replica lists the runs of the Job after both runs exist, exactly one run survives: the server stops the other run and leaves the surviving run untouched.
+The surviving run is the one created later.
+When both runs have the same creation time, the surviving run is the one with the lexicographically greater UID.
+The API server assigns the UID and never changes it, so every server replica picks the same run for the same pair of runs, whatever order the API server lists the runs in.
+This order resolves ties only: it does not show which request reached the servers first.
+
+The order does not make `replace` one atomic decision.
+A server that lists before the other run exists stops nothing.
+The server that lists later stops the other run only if its own run comes after it in this order.
+If its own run comes before it, both runs stay active and only the Job's lock decides which one holds the mutex.
+
+A retry re-activates a run in place and stops every other active run of the Job, so this order does not apply to a retry.
+`reject` is checked before the run is created, so this order plays no part in it.
+A creation time or UID that you set in a workflow manifest does not change the check: the API server assigns both when it creates the run.
+
 ## Replace warnings
 
 `replace` is best-effort.

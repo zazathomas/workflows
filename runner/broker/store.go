@@ -73,6 +73,8 @@ CREATE TABLE IF NOT EXISTS runner_broker_jobs (
   log_bytes bigint NOT NULL DEFAULT 0
 );
 ALTER TABLE runner_broker_jobs ADD COLUMN IF NOT EXISTS log_bytes bigint NOT NULL DEFAULT 0;
+ALTER TABLE runner_broker_jobs ADD COLUMN IF NOT EXISTS blocked_reason text NOT NULL DEFAULT '';
+ALTER TABLE runner_broker_jobs ADD COLUMN IF NOT EXISTS retry_at timestamptz;
 CREATE INDEX IF NOT EXISTS runner_broker_queue ON runner_broker_jobs(scope, created) WHERE result IS NULL;
 CREATE INDEX IF NOT EXISTS runner_broker_finished ON runner_broker_jobs(scope, finished) WHERE finished IS NOT NULL;
 CREATE INDEX IF NOT EXISTS runner_broker_jobs_active_worker ON runner_broker_jobs(scope, worker) WHERE result IS NULL AND lease IS NOT NULL;
@@ -309,111 +311,195 @@ func (s *Server) touchWorker(ctx context.Context, worker string) error {
 	return err
 }
 
+// claimable is what makes a job eligible for worker $2 of scope $1, in the
+// lock-free probe and in the locked recheck alike: queued, with attempts
+// left, inside its deadline and interest window, free of a live lease, not
+// waiting for a credential retry, and matched by the active worker's
+// labels. $3 is api.MaxAttempts. One predicate for both reads is what lets
+// a claim lock and recheck the exact job it examined.
+const claimable = `j.scope=$1 AND j.result IS NULL AND j.attempt<$3 AND j.deadline>clock_timestamp() AND j.interest>clock_timestamp()
+AND (j.lease IS NULL OR j.lease<=clock_timestamp()) AND (j.retry_at IS NULL OR j.retry_at<=clock_timestamp())
+AND j.capabilities <@ w.labels AND w.id=$2 AND w.scope=$1 AND w.active AND NOT w.draining`
+
+const candidateJoin = `FROM runner_broker_jobs j JOIN runner_broker_workers w ON w.id=$2 AND w.scope=$1`
+
+// claimCandidate is the first job a worker may claim, as read outside any
+// lock. credentials are the names the job requests; a claim unwraps their
+// data keys before it takes the pool lock.
+type claimCandidate struct {
+	id string
+	// attempt is the job's attempt count when the claim examined it: a job
+	// that was claimed and released since then is not the same candidate.
+	attempt     int
+	credentials []string
+}
+
+// claim hands the worker one job it may run, or nil when there is none for
+// it right now. Each pass examines the first eligible job: it unwraps any
+// key-management-wrapped data key before taking the pool lock, then locks,
+// rechecks that exact job, and claims, fails or delays it. A pass that fails
+// or delays a job, or finds a credential changed since it was unwrapped, looks
+// again, so a job whose credentials cannot be read never holds back the
+// jobs behind it.
 func (s *Server) claim(ctx context.Context, worker string) (*api.JobSpec, error) {
-	// Fast lock-free check: idle workers polling /claim should not serialize
-	// on the pool-wide advisory lock when no eligible job exists. Also pick up
-	// the next candidate's credential names so any KMS-wrapped DEKs can be
-	// unwrapped outside the pool advisory lock.
-	var credJSON []byte
-	err := s.db.QueryRowContext(ctx, `SELECT coalesce(j.request->'credentials', '[]'::jsonb)
-		FROM runner_broker_jobs j JOIN runner_broker_workers w ON w.id=$2 AND w.scope=$1 AND w.active AND NOT w.draining
-		WHERE j.scope=$1 AND j.result IS NULL AND j.attempt<$3 AND j.deadline>clock_timestamp() AND j.interest>clock_timestamp()
-		AND (j.lease IS NULL OR j.lease<=clock_timestamp()) AND j.capabilities <@ w.labels
-		ORDER BY j.created, j.id LIMIT 1`, s.scope, worker, api.MaxAttempts).Scan(&credJSON)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
+	for range maxClaimPasses {
+		job, more, err := s.claimPass(ctx, worker)
+		if err != nil || job != nil || !more {
+			return job, err
+		}
 	}
-	if err != nil {
-		return nil, err
+	return nil, nil
+}
+
+// claimPass examines the first job the worker may claim. more reports that
+// the pass changed the queue, or found the candidate changed under it, so
+// another pass may find work.
+func (s *Server) claimPass(ctx context.Context, worker string) (job *api.JobSpec, more bool, err error) {
+	cand, err := s.claimCandidate(ctx, worker)
+	if err != nil || cand.id == "" {
+		return nil, false, err
 	}
-	if len(credJSON) > 2 {
-		var creds []string
-		if json.Unmarshal(credJSON, &creds) == nil && len(creds) > 0 {
-			if err := s.prewarmCredentials(ctx, creds); err != nil {
-				return nil, err
-			}
+	// Remote work stays outside every transaction: unwrapping the
+	// candidate's data keys now leaves the locked section below with local
+	// decryptions alone.
+	if c := s.cipher.Load(); c != nil && c.wrapper != nil && len(cand.credentials) > 0 {
+		if err := s.prewarmCandidate(ctx, cand.credentials); err != nil {
+			return s.credentialRetryPass(ctx, worker, cand, err)
 		}
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	if err := s.lock(ctx, tx); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	var allowed, draining bool
 	if err := tx.QueryRowContext(ctx, `SELECT active, draining FROM runner_broker_workers WHERE id=$1 AND scope=$2 FOR SHARE`, worker, s.scope).Scan(&allowed, &draining); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if !allowed {
-		return nil, errProof
+		return nil, false, errProof
 	}
 	if draining {
-		return nil, tx.Commit()
+		return nil, false, tx.Commit()
 	}
-	var count, owned int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*),count(*) FILTER(WHERE worker=$2) FROM runner_broker_jobs WHERE scope=$1 AND result IS NULL AND lease>clock_timestamp()`, s.scope, worker).Scan(&count, &owned); err != nil {
-		return nil, err
+	room, err := s.hasRoom(ctx, tx, worker)
+	if err != nil {
+		return nil, false, err
 	}
-	if count >= s.concurrency || owned > 0 {
-		return nil, tx.Commit()
+	if !room {
+		return nil, false, tx.Commit()
 	}
-	var job api.JobSpec
+	// The pool lock serialises claims, so only a result or a completion can
+	// have touched the candidate since the probe. The row is rechecked
+	// against the same eligibility, with the worker's current labels, and
+	// locked for the rest of the transaction.
 	var raw []byte
-	job.Token = api.RandomHex(32)
-	err = tx.QueryRowContext(ctx, `UPDATE runner_broker_jobs SET attempt=attempt+1, worker=$2,token=$3,lease=LEAST(deadline,clock_timestamp()+make_interval(secs=>$4)),logs=''::bytea,log_bytes=0
-	WHERE id=(SELECT j.id FROM runner_broker_jobs j JOIN runner_broker_workers w ON w.id=$2 AND w.active AND NOT w.draining
-	WHERE j.scope=$1 AND j.result IS NULL AND j.attempt<$5 AND j.deadline>clock_timestamp() AND j.interest>clock_timestamp()
-	AND (j.lease IS NULL OR j.lease<=clock_timestamp()) AND j.capabilities <@ w.labels
-	ORDER BY j.created,j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED)
-	RETURNING id,attempt,deadline,request`, s.scope, worker, api.HashToken(job.Token), leaseSeconds, api.MaxAttempts).Scan(&job.ID, &job.Attempt, &job.Deadline, &raw)
+	err = tx.QueryRowContext(ctx, `SELECT j.request `+candidateJoin+` WHERE `+claimable+` AND j.id=$4 AND j.attempt=$5 FOR UPDATE OF j`, s.scope, worker, api.MaxAttempts, cand.id, cand.attempt).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, tx.Commit()
+		// Claimed, finished, expired or delayed since the probe: look again.
+		return nil, true, tx.Commit()
 	}
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	var in submission
 	if err := json.Unmarshal(raw, &in); err != nil {
-		return nil, err
+		return nil, false, err
 	}
+	job = &api.JobSpec{Token: api.RandomHex(32)}
 	job.Workflow, job.NodeID, job.Task, job.RunnerID, job.Pool = in.Workflow, in.Node, in.Task, worker, s.pool
 	if len(in.Credentials) > 0 {
-		// The values join the claim response only. A request that can never be
-		// satisfied fails here instead of occupying a worker; anything else
-		// (a database or decryption failure) leaves the job queued.
-		if err := s.injectCredentials(ctx, tx, &job, &in); err != nil {
+		// The values join the claim response only. A request that can never
+		// be satisfied fails here without an attempt, instead of occupying a
+		// worker. A credential that cannot be read right now releases the
+		// lock before the job is delayed; a database failure or a cancelled
+		// claim leaves the job as it was.
+		if err := s.injectCredentials(ctx, tx, job, &in); err != nil {
 			var rejected *rejectedJob
-			if !errors.As(err, &rejected) {
-				return nil, err
+			if errors.As(err, &rejected) {
+				return nil, true, s.failQueued(ctx, tx, cand.id, rejected.message)
 			}
-			return nil, s.failQueued(ctx, tx, job.ID, job.Attempt, rejected.message)
+			_ = tx.Rollback()
+			return s.credentialRetryPass(ctx, worker, cand, err)
 		}
 	}
+	// A claim ends any credential delay the job accumulated. The deadline and
+	// the interest window are checked once more in the same statement, as
+	// time passes while the credentials are resolved.
+	err = tx.QueryRowContext(ctx, `UPDATE runner_broker_jobs SET attempt=attempt+1, worker=$2, token=$3, lease=LEAST(deadline,clock_timestamp()+make_interval(secs=>$4)),logs=''::bytea,log_bytes=0,
+	blocked_reason='', retry_at=NULL
+	WHERE scope=$1 AND id=$5 AND result IS NULL AND deadline>clock_timestamp() AND interest>clock_timestamp()
+	RETURNING id,attempt,deadline`, s.scope, worker, api.HashToken(job.Token), leaseSeconds, cand.id).Scan(&job.ID, &job.Attempt, &job.Deadline)
+	if errors.Is(err, sql.ErrNoRows) {
+		// The job expired while its credentials were resolved: it is left for
+		// maintenance to end, like any other queued job past its time.
+		return nil, true, tx.Commit()
+	}
+	if err != nil {
+		return nil, false, err
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM runner_broker_outputs WHERE job=$1 AND attempt<$2`, job.ID, job.Attempt); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM runner_broker_log_chunks WHERE job_id=$1 AND attempt<$2`, job.ID, job.Attempt); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if err := tx.Commit(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return &job, nil
+	return job, false, nil
 }
 
-// failQueued terminates a job the broker just selected but cannot hand out.
-// The claim already locked the row and counted the attempt; the result is
-// written only while none exists. Committing lets the worker's claim loop
-// move on to the next job.
-func (s *Server) failQueued(ctx context.Context, tx *sql.Tx, jobID string, attempt int, message string) error {
+// hasRoom reports whether worker, whose row the caller holds FOR SHARE, may
+// take a job now: the pool is below its concurrency and the worker holds no
+// live lease.
+func (s *Server) hasRoom(ctx context.Context, tx *sql.Tx, worker string) (bool, error) {
+	var count, owned int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*),count(*) FILTER(WHERE worker=$2) FROM runner_broker_jobs WHERE scope=$1 AND result IS NULL AND lease>clock_timestamp()`, s.scope, worker).Scan(&count, &owned); err != nil {
+		return false, err
+	}
+	return count < s.concurrency && owned == 0, nil
+}
+
+// claimCandidate returns the first job the worker may claim with the names
+// of the credentials it requests, reading outside any lock: an idle worker
+// polling /claim neither waits for the pool advisory lock nor takes a row
+// lock. The pass that follows rechecks the job under the lock, so nothing
+// here has to be exact.
+func (s *Server) claimCandidate(ctx context.Context, worker string) (claimCandidate, error) {
+	var (
+		cand     claimCandidate
+		credJSON []byte
+	)
+	err := s.db.QueryRowContext(ctx, `SELECT j.id, j.attempt, coalesce(j.request->'credentials', '[]'::jsonb) `+candidateJoin+` WHERE `+claimable+` ORDER BY j.created, j.id LIMIT 1`, s.scope, worker, api.MaxAttempts).Scan(&cand.id, &cand.attempt, &credJSON)
+	if errors.Is(err, sql.ErrNoRows) {
+		return claimCandidate{}, nil
+	}
+	if err != nil {
+		return claimCandidate{}, err
+	}
+	// A submission's credential names are validated when it is queued; a list
+	// that does not decode is left to the locked pass, which reads the whole
+	// request.
+	_ = json.Unmarshal(credJSON, &cand.credentials)
+	return cand, nil
+}
+
+// failQueued terminates a job the broker selected but can never hand out,
+// such as one that requests a credential the pool does not hold. The row is
+// locked and has no result, so the failure is written exactly once. Nothing
+// ran for the job, so it keeps the attempts it had. Committing lets the
+// worker's claim move on to the next job.
+func (s *Server) failQueued(ctx context.Context, tx *sql.Tx, jobID, message string) error {
 	result, err := json.Marshal(api.Result{Phase: api.PhaseError, Message: message})
 	if err != nil {
 		return err
 	}
-	r, err := tx.ExecContext(ctx, `UPDATE runner_broker_jobs SET result=$4, finished=clock_timestamp()
-	WHERE scope=$1 AND id=$2 AND attempt=$3 AND result IS NULL`, s.scope, jobID, attempt, string(result))
+	r, err := tx.ExecContext(ctx, `UPDATE runner_broker_jobs SET result=$3, finished=clock_timestamp(), blocked_reason='', retry_at=NULL
+	WHERE scope=$1 AND id=$2 AND result IS NULL`, s.scope, jobID, string(result))
 	if err != nil {
 		return err
 	}

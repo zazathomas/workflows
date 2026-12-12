@@ -157,17 +157,22 @@ func jobMutexName(wf *wfv1.Workflow) string {
 	return "job-wf-" + wf.GenerateName
 }
 
-// runActivation distinguishes a run that is about to be created, or was just
-// created, from one that a retry re-activated in place. Both are excluded
-// from their own conflicts by name. A new run does not supersede runs created
-// after it, which won a race against it; a re-activated run keeps the name
-// and creation time of the run it retried, and supersedes every other active
-// run of its Job.
+// runActivation distinguishes a run the server has just created, a run a
+// retry re-activated in place and a run that is not created yet. Each is
+// excluded from its own conflicts by name. A new run supersedes the active
+// runs of its Job that come before it and loses to the ones that come after
+// it, which won a race against it: by creation time, then by UID for runs
+// created in the same second (see createdAfter). A re-activated run keeps
+// the name and creation time of the run it retried, and supersedes every
+// other active run of its Job, whatever their creation times and UIDs. A
+// run that is not created yet is not placed in that order: every other
+// active run conflicts with it.
 type runActivation int
 
 const (
 	newRun runActivation = iota
 	reactivatedRun
+	requestedRun
 )
 
 // enforceOnConflictReject applies on-conflict=reject before a run is created
@@ -183,6 +188,13 @@ func (s *workflowServer) enforceOnConflictReject(ctx context.Context, wfClient v
 	}
 	if onConflict != OnConflictReject {
 		return nil
+	}
+	// A run that is not created yet cannot be placed in the order of the
+	// created runs: the API server assigns its creation time and UID when it
+	// creates it, and discards what the request carries. Every other active
+	// run of the Job conflicts with it.
+	if activation == newRun {
+		activation = requestedRun
 	}
 	running, err := listRunningWorkflowsOfJob(ctx, wfClient, wf, activation)
 	if err != nil {
@@ -269,8 +281,8 @@ func withLogger(ctx context.Context) context.Context {
 
 // listRunningWorkflowsOfJob lists the active runs of the workflow's Job (by
 // template label) that conflict with it, leaving out the run itself. A new
-// run also leaves out runs created after it (see runActivation). A workflow
-// with no Job label returns nothing.
+// run also leaves out the runs that come after it (see createdAfter). A
+// workflow with no Job label returns nothing.
 func listRunningWorkflowsOfJob(ctx context.Context, wfClient versioned.Interface, wf *wfv1.Workflow, activation runActivation) ([]wfv1.Workflow, error) {
 	labelSelector := jobLabelSelector(wf)
 	if labelSelector == "" {
@@ -288,7 +300,7 @@ func listRunningWorkflowsOfJob(ctx context.Context, wfClient versioned.Interface
 	var running []wfv1.Workflow
 	for i := range list.Items {
 		candidate := list.Items[i]
-		if candidate.Name == wf.Name || (activation == newRun && !wf.CreationTimestamp.IsZero() && candidate.CreationTimestamp.After(wf.CreationTimestamp.Time)) {
+		if candidate.Name == wf.Name || (activation == newRun && createdAfter(&candidate, wf)) {
 			continue
 		}
 		switch candidate.Status.Phase {
@@ -297,6 +309,33 @@ func listRunningWorkflowsOfJob(ctx context.Context, wfClient versioned.Interface
 		}
 	}
 	return running, nil
+}
+
+// createdAfter reports whether candidate comes after run in the order that
+// decides which of two created runs of a Job supersedes the other: by
+// creation time, then by UID.
+//
+// Kubernetes records creation times to the second, so two runs created in
+// one second, for example by two server replicas handling two submissions
+// at once, carry equal times. Each replica then lists both runs and, with
+// no tie-breaker, each stops the other. The UID is assigned by the API
+// server and never changes, so the run with the lexicographically greater
+// UID comes after the other one and supersedes it. Every replica reaches
+// the same decision for the same two runs, whatever order the API server
+// lists them in. The order resolves ties only: it does not show which
+// request reached the servers first.
+//
+// A run that has no creation time of its own cannot be placed in the order,
+// so nothing comes after it. Two runs with equal times and no UID to tell
+// them apart are not ordered either: they conflict as they always did.
+func createdAfter(candidate, run *wfv1.Workflow) bool {
+	if run.CreationTimestamp.IsZero() {
+		return false
+	}
+	if !candidate.CreationTimestamp.Time.Equal(run.CreationTimestamp.Time) {
+		return candidate.CreationTimestamp.Time.After(run.CreationTimestamp.Time)
+	}
+	return candidate.UID != "" && run.UID != "" && candidate.UID > run.UID
 }
 
 // jobLabelSelector returns the label selector of a workflow's Job runs

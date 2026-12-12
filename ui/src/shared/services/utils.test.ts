@@ -5,6 +5,12 @@ import {queryParams} from './utils';
 global.TextEncoder = TextEncoder;
 
 describe('workflow query parameters', () => {
+    it('preserves opaque versions as a single parameter', () => {
+        const resourceVersion = 'a+b/=&#%';
+        const params = new URLSearchParams(queryParams({resourceVersion}).join('&'));
+        expect(params.get('listOptions.resourceVersion')).toBe(resourceVersion);
+    });
+
     it('requests an accurate remaining count when scanning all pages', () => {
         expect(queryParams({pagination: {limit: 200, includeRemainingItemCount: true}})).toEqual([
             'listOptions.fieldSelector=ext.showRemainingItemCount=true',

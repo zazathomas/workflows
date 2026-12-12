@@ -36,6 +36,19 @@ describe('workflow service', () => {
         expect(url.searchParams.get('logOptions.follow')).toBe('true');
     });
 
+    test('scopes watches with the URL path without forcing native watches for simple selectors', () => {
+        const stream = (requests.loadEventSource as jest.Mock).mockClear().mockReturnValue(of(null));
+        service.watch({namespace: 'argo', name: 'run'});
+        service.watchFields({namespace: 'argo', resourceVersion: 'rv+/='});
+        const [single, list] = stream.mock.calls.map(([path]) => new URL(path, 'https://ui.test'));
+        expect(single.pathname).toBe('/api/v1/workflow-events/argo');
+        expect(single.searchParams.get('listOptions.fieldSelector')).toBe('metadata.name=run');
+        expect(list.pathname).toBe(single.pathname);
+        expect(list.searchParams.has('listOptions.fieldSelector')).toBe(false);
+        expect(list.searchParams.get('listOptions.resourceVersion')).toBe('rv+/=');
+        stream.mockClear();
+    });
+
     test('getArtifactLogsUrl', () => {
         expect(service.getArtifactLogsPath(workflow('hello-world', 'argo', 'test-uid'), 'test-node', 'test-container', false)).toBe(
             'artifact-files/argo/workflows/hello-world/test-node/outputs/test-container-logs'

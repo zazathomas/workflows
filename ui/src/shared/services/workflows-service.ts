@@ -101,7 +101,9 @@ export const WorkflowsService = {
         resourceVersion?: string;
         archiveFilter?: 'all' | 'live' | 'archived';
     }): Observable<models.kubernetes.WatchEvent<Workflow>> {
-        const url = `api/v1/workflow-events/${query.namespace || ''}?${queryParams(query).join('&')}`;
+        // The path scopes the watch. Repeating the namespace as a field selector bypasses the shared watch hub.
+        const {namespace, ...filters} = query;
+        const url = `api/v1/workflow-events/${namespace || ''}?${queryParams(filters).join('&')}`;
         return requests.loadEventSource(url).pipe(map(data => data && (JSON.parse(data).result as models.kubernetes.WatchEvent<Workflow>)));
     },
 
@@ -119,7 +121,8 @@ export const WorkflowsService = {
         resourceVersion?: string;
         archiveFilter?: 'all' | 'live' | 'archived';
     }): Observable<models.kubernetes.WatchEvent<Workflow>> {
-        const params = queryParams(query);
+        const {namespace, ...filters} = query;
+        const params = queryParams(filters);
         const fields = [
             'result.object.metadata.name',
             'result.object.metadata.namespace',
@@ -139,7 +142,7 @@ export const WorkflowsService = {
             'result.object.spec.arguments'
         ];
         params.push(`fields=${fields.join(',')}`);
-        const url = `api/v1/workflow-events/${query.namespace || ''}?${params.join('&')}`;
+        const url = `api/v1/workflow-events/${namespace || ''}?${params.join('&')}`;
         return requests.loadEventSource(url).pipe(map(data => data && (JSON.parse(data).result as models.kubernetes.WatchEvent<Workflow>)));
     },
 

@@ -47,7 +47,8 @@ A workflow deleted from the cluster leaves with its last state.
 3. When a stream ends, call `WatchWorkflows` again with the version of the last event you processed, or the version of the list when you processed none.
 4. When that stream fails with an error that rejects the version, list again and start over.
 
-The bundled UI and the `argo watch` command follow this protocol.
+The UI’s list watcher fetches a fresh list after each disconnect because the browser does not expose the HTTP status of a failed event stream.
+It replaces the displayed rows before watching the new version, so it can remove workflows that disappeared during the gap.
 
 ## When a stream ends
 
@@ -62,8 +63,9 @@ The bundled UI and the `argo watch` command follow this protocol.
 Both paths authorize with the caller's identity: a `watch` check on `workflows.argoproj.io` for the namespace, and one name for a single-workflow watch.
 
 - The shared cache holds only workflows managed by this server's controller instance ID, and it filters streams by the instance label, the namespace, the name and the label selector.
-- The Kubernetes path enforces the caller's RBAC on every request, including label-selector restrictions that a `SelfSubjectAccessReview` cannot express.
-- Kubernetes label-selector RBAC restrictions therefore apply only to streams served from Kubernetes; cache-served streams and lists require `watch` and `list` on the namespace.
+- Kubernetes authorizes the native watch request directly.
+- Treat selectors as filters, not as a security boundary.
+  Use namespace RBAC to isolate workflow access.
 
 ## Watch load
 

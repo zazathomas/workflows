@@ -50,7 +50,7 @@ export function queryParams(filter: {
         queryParams.push(`nameFilter=${filter.nameFilter}`);
     }
     if (filter.resourceVersion) {
-        queryParams.push(`listOptions.resourceVersion=${filter.resourceVersion}`);
+        queryParams.push(new URLSearchParams({'listOptions.resourceVersion': filter.resourceVersion}).toString());
     }
     if (filter.createdAfter) {
         queryParams.push(`createdAfter=${filter.createdAfter.toISOString()}`);

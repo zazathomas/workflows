@@ -47,6 +47,39 @@ describe('ListWatch', () => {
         listWatch.stop();
     });
 
+    it.each(['disconnect', 'expired', 'complete'])('replaces stale rows after %s and watches the new snapshot', async reason => {
+        jest.useFakeTimers();
+        try {
+            const first = new Subject<any>();
+            const second = new Subject<any>();
+            const watch = jest.fn().mockReturnValueOnce(first).mockReturnValueOnce(second);
+            const oldRun = {metadata: {name: 'run', uid: 'old'}};
+            const newRun = {metadata: {name: 'run', uid: 'new'}};
+            const list = jest
+                .fn()
+                .mockResolvedValueOnce({metadata: {resourceVersion: 'old/rv'}, items: [oldRun]})
+                .mockResolvedValueOnce({metadata: {resourceVersion: 'new/rv'}, items: [newRun]});
+            const changed = jest.fn();
+            const lw = new ListWatch<any>(list, watch, jest.fn(), jest.fn(), changed, jest.fn());
+            lw.start();
+            await Promise.resolve();
+            expect(watch).toHaveBeenCalledWith('old/rv');
+            if (reason === 'disconnect') first.error(new Error('stream closed'));
+            else if (reason === 'expired') first.next({type: 'ERROR', object: {code: 410}});
+            else first.complete();
+            jest.advanceTimersByTime(3000);
+            await Promise.resolve();
+            expect(changed).toHaveBeenLastCalledWith([newRun]);
+            expect(watch).toHaveBeenLastCalledWith('new/rv');
+            second.error(new Error('disconnected'));
+            lw.stop();
+            jest.advanceTimersByTime(60000);
+            expect(list).toHaveBeenCalledTimes(2);
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+
     it('batches rapid watch events and enforces maxItems cap', async () => {
         jest.useFakeTimers();
         try {

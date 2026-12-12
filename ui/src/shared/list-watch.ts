@@ -1,7 +1,5 @@
 import * as kubernetes from 'argo-ui/src/models/kubernetes';
-import {Observable} from 'rxjs';
-
-import {RetryWatch} from './retry-watch';
+import {Observable, Subscription} from 'rxjs';
 
 interface Resource {
     metadata: kubernetes.ObjectMeta;
@@ -32,7 +30,7 @@ export class ListWatch<T extends Resource> {
     private readonly batchMs: number;
     private readonly maxItems?: number;
     private items: T[];
-    private retryWatch: RetryWatch<T>;
+    private subscription?: Subscription;
     private timeout: any;
     private flushTimeout: any;
     private lastEvent?: {item: T; type: Type};
@@ -42,9 +40,9 @@ export class ListWatch<T extends Resource> {
 
     constructor(
         list: () => Promise<{metadata: kubernetes.ListMeta; items: T[]}>,
-        watch: (resourceVersion?: string) => Observable<kubernetes.WatchEvent<T>>,
+        private readonly watch: (resourceVersion?: string) => Observable<kubernetes.WatchEvent<T>>,
         onLoad: (metadata: kubernetes.ListMeta) => void, // called when the list is loaded
-        onOpen: () => void, //  called, when watches is re-established after error,  so should clear any errors
+        private readonly onOpen: () => void, //  called, when watches is re-established after error,  so should clear any errors
         onChange: (items: T[], item?: T, type?: Type) => void, // called whenever items change, any users that changes state should use [...items]
         onError: (error: Error) => void, // called on any error
         sorter: Sorter = sortByYouth, // show the youngest first by default
@@ -57,27 +55,39 @@ export class ListWatch<T extends Resource> {
         this.sorter = sorter;
         this.batchMs = options?.batchMs ?? 0;
         this.maxItems = options?.maxItems;
-        this.retryWatch = new RetryWatch<T>(
-            watch,
-            onOpen,
-            e => {
-                if (e.type === 'ERROR') {
-                    return;
-                }
-                this.items = mergeItem(e.object, e.type, this.items);
-                this.lastEvent = {item: e.object, type: e.type};
-                this.dirty = true;
-                if (this.batchMs <= 0) {
-                    this.flush();
-                } else if (!this.flushTimeout) {
-                    this.flushTimeout = setTimeout(() => {
-                        this.flushTimeout = undefined;
-                        this.flush();
-                    }, this.batchMs);
-                }
-            },
-            onError
-        );
+    }
+
+    private receive(event: kubernetes.WatchEvent<T>) {
+        if (!event) {
+            this.reconnectAfterMs = 3000;
+            this.onOpen();
+            return;
+        }
+        if (event.type === 'ERROR') {
+            this.relist();
+            return;
+        }
+        this.items = mergeItem(event.object, event.type, this.items);
+        this.lastEvent = {item: event.object, type: event.type};
+        this.dirty = true;
+        if (this.batchMs <= 0) {
+            this.flush();
+        } else if (!this.flushTimeout) {
+            this.flushTimeout = setTimeout(() => {
+                this.flushTimeout = undefined;
+                this.flush();
+            }, this.batchMs);
+        }
+    }
+
+    // EventSource does not expose the HTTP status. A disconnect can mean the
+    // version expired, so replace the whole set before opening another stream.
+    private relist(error?: Error) {
+        this.stop();
+        this.reconnect();
+        if (error) {
+            this.onError(error);
+        }
     }
 
     private flush() {
@@ -105,13 +115,26 @@ export class ListWatch<T extends Resource> {
                 this.items = (x.items || []).sort(this.sorter);
                 this.onLoad(x.metadata);
                 this.onChange(this.items);
-                this.retryWatch.start(x.metadata.resourceVersion);
+                if (generation !== this.generation) return;
+                const subscription = new Subscription();
+                this.subscription = subscription;
+                subscription.add(
+                    this.watch(x.metadata.resourceVersion).subscribe({
+                        next: event => {
+                            if (!subscription.closed) this.receive(event);
+                        },
+                        error: error => {
+                            if (!subscription.closed) this.relist(error);
+                        },
+                        complete: () => {
+                            if (!subscription.closed) this.relist();
+                        }
+                    })
+                );
             })
             .catch(e => {
                 if (generation !== this.generation) return;
-                this.stop();
-                this.onError(e);
-                this.reconnect();
+                this.relist(e);
             });
     }
 
@@ -124,7 +147,9 @@ export class ListWatch<T extends Resource> {
         clearTimeout(this.flushTimeout);
         this.flushTimeout = undefined;
         this.dirty = false;
-        this.retryWatch.stop();
+        this.lastEvent = undefined;
+        this.subscription?.unsubscribe();
+        this.subscription = undefined;
     }
 
     private reconnect() {

@@ -86,11 +86,15 @@ func NewServer(ctx context.Context, instanceIDService instanceid.Service, offloa
 		artifactRepositories:  artifactRepositories,
 	}
 	if wfStore != nil && namespace != nil {
-		hub := newWorkflowWatchHub(wfStore)
-		lw := informerutil.WorkflowListWatch(wfClientSet.ArgoprojV1alpha1().Workflows(*namespace), instanceIDService, "api")
-		wfReflector := cache.NewReflector(lw, &wfv1.Workflow{}, hub, reSyncDuration)
-		ws.wfReflector = wfReflector
-		ws.watchHub = hub
+		if lister, ok := wfStore.(store.WorkflowLister); ok {
+			hub := newWorkflowWatchHub(ctx, wfStore, lister, instanceIDService)
+			lw := informerutil.WorkflowListWatch(wfClientSet.ArgoprojV1alpha1().Workflows(*namespace), instanceIDService, "api")
+			wfReflector := cache.NewReflector(lw, &wfv1.Workflow{}, hub, reSyncDuration)
+			ws.wfReflector = wfReflector
+			ws.watchHub = hub
+			// A list read through the hub carries the version the hub pairs with its rows.
+			ws.wfLister = hub
+		}
 	}
 	return ws
 }
@@ -269,10 +273,10 @@ func (s *workflowServer) ListWorkflows(ctx context.Context, req *workflowpkg.Wor
 		}
 		wfs = append(wfs, archivedWfList...)
 	}
+	// The version belongs to the live rows of this page: they were read together, so a watch
+	// started from it neither misses nor repeats a change. A page with no live rows carries no
+	// version, and a watch started from it begins with a fresh snapshot.
 	meta := metav1.ListMeta{ResourceVersion: liveWfList.ResourceVersion}
-	if s.wfReflector != nil {
-		meta.ResourceVersion = s.wfReflector.LastSyncResourceVersion()
-	}
 	var remainCount int64
 	if options.ShowRemainingItemCount {
 		// Calculate exact remaining count when requested
@@ -335,25 +339,41 @@ func (s *workflowServer) ListWorkflows(ctx context.Context, req *workflowpkg.Wor
 func (s *workflowServer) WatchWorkflows(req *workflowpkg.WatchWorkflowsRequest, ws workflowpkg.WorkflowService_WatchWorkflowsServer) error {
 	ctx := ws.Context()
 	wfClient := auth.GetWfClient(ctx)
+	logger := logging.RequireLoggerFromContext(ctx)
 	opts := &metav1.ListOptions{}
-	var (
-		wfName    string
-		initialWf *wfv1.Workflow
-	)
 	if req.ListOptions != nil {
 		opts = req.ListOptions
-		wfName = argoutil.RecoverWorkflowNameFromSelectorStringIfAny(opts.FieldSelector)
-		if wfName != "" {
-			// If we are using an alias (such as `@latest`) we need to dereference it.
-			// s.getWorkflow does that for us
+	}
+	// As at Kubernetes, a watch with no version, or with "0", opens with one ADDED event per
+	// existing matching workflow. Any other value streams the changes that follow it.
+	snapshot := opts.ResourceVersion == "" || opts.ResourceVersion == "0"
+	var (
+		wfName  string
+		knownWf *wfv1.Workflow
+	)
+	wfName = argoutil.RecoverWorkflowNameFromSelectorStringIfAny(opts.FieldSelector)
+	if wfName != "" {
+		// If we are using an alias (such as `@latest`) we need to dereference it.
+		// s.getWorkflow does that for us
+		if wfName == latestAlias {
 			wf, err := s.getWorkflow(ctx, wfClient, req.Namespace, wfName, "", metav1.GetOptions{})
 			if err != nil {
 				return sutils.ToStatusError(err, codes.Internal)
 			}
-			wfName = wf.Name
-			initialWf = wf
-			opts.FieldSelector = argoutil.GenerateFieldSelectorFromWorkflowName(wf.Name)
+			wfName, knownWf = wf.Name, wf
+		} else if snapshot {
+			// A watch for one workflow that starts from the present fails now, rather than waiting,
+			// when the workflow is neither in the cluster nor in the archive. A watch from a version
+			// does not look the workflow up: the workflow may have been deleted since that version,
+			// and the watch must then deliver its DELETED event.
+			wf, err := s.getWorkflow(ctx, wfClient, req.Namespace, wfName, "", metav1.GetOptions{})
+			if err != nil {
+				return sutils.ToStatusError(err, codes.Internal)
+			}
+			knownWf = wf
 		}
+		// One workflow name is the only field selector the shared hub evaluates, in this form.
+		opts.FieldSelector = argoutil.GenerateFieldSelectorFromWorkflowName(wfName)
 	}
 	s.instanceIDService.With(opts)
 
@@ -361,15 +381,16 @@ func (s *workflowServer) WatchWorkflows(req *workflowpkg.WatchWorkflowsRequest, 
 		resultCh <-chan watch.Event
 		stopFn   func()
 		fromHub  bool
+		initial  wfv1.Workflows
 	)
-	// Kubernetes Watch with resourceVersion "" or "0" must emit initial ADDED
-	// events for existing matching objects. Use the shared reflector hub for
-	// non-zero resourceVersion watches (ListWatch) and single-workflow watches
-	// (where we already have initialWf to emit as ADDED).
-	wantsInitialSnapshot := opts.ResourceVersion == "" || opts.ResourceVersion == "0"
-	if s.watchHub != nil && s.watchHub.IsSynced() &&
-		(opts.FieldSelector == "" || (wfName != "" && opts.FieldSelector == argoutil.GenerateFieldSelectorFromWorkflowName(wfName))) &&
-		(!wantsInitialSnapshot || initialWf != nil) {
+	// The shared hub serves a watch only when it can guarantee the caller every change after the
+	// version the caller holds: the hub is still at exactly that version, or the caller starts from
+	// the present. Otherwise the watch goes to Kubernetes from the version supplied, with the
+	// caller's own client: the hub keeps no history to replay the changes it has already applied.
+	// The hub emits no bookmark, so a stream of initial events that a bookmark must close needs
+	// Kubernetes as well.
+	bookmarkClosed := opts.SendInitialEvents != nil && *opts.SendInitialEvents
+	if s.watchHub != nil && s.watchHub.IsSynced() && (opts.FieldSelector == "" || wfName != "") && !bookmarkClosed {
 		if sel, selErr := labels.Parse(opts.LabelSelector); selErr == nil {
 			allowed, authErr := auth.CanI(ctx, "watch", workflow.WorkflowPlural, req.Namespace, wfName)
 			if authErr != nil {
@@ -378,10 +399,16 @@ func (s *workflowServer) WatchWorkflows(req *workflowpkg.WatchWorkflowsRequest, 
 			if !allowed {
 				return status.Error(codes.PermissionDenied, fmt.Sprintf("Permission denied, you are not allowed to watch workflows in namespace %q", req.Namespace))
 			}
-			sub, unsub := s.watchHub.Subscribe(req.Namespace, wfName, sel)
-			resultCh = sub.ch
-			stopFn = unsub
-			fromHub = true
+			if snapshot {
+				rows, sub, unsub, snapErr := s.watchHub.subscribeSnapshot(ctx, req.Namespace, wfName, sel)
+				if snapErr != nil {
+					logger.WithError(snapErr).Warn(ctx, "Falling back to a Kubernetes watch: the workflow cache could not be read")
+				} else if sub != nil {
+					initial, resultCh, stopFn, fromHub = rows, sub.ch, unsub, true
+				}
+			} else if sub, unsub, exact := s.watchHub.subscribeAt(opts.ResourceVersion, req.Namespace, wfName, sel); exact {
+				resultCh, stopFn, fromHub = sub.ch, unsub, true
+			}
 		}
 	}
 	if !fromHub {
@@ -405,7 +432,6 @@ func (s *workflowServer) WatchWorkflows(req *workflowpkg.WatchWorkflowsRequest, 
 		}
 		return x, nil
 	}
-	logger := logging.RequireLoggerFromContext(ctx)
 	logger.Debug(ctx, "Piping events to channel")
 	defer logger.Debug(ctx, "Result channel done")
 
@@ -437,9 +463,17 @@ func (s *workflowServer) WatchWorkflows(req *workflowpkg.WatchWorkflowsRequest, 
 		return nil
 	}
 
-	if fromHub && wantsInitialSnapshot && initialWf != nil {
-		if err := sendEvent(watch.Added, initialWf); err != nil {
-			return err
+	if fromHub && snapshot {
+		// The hub read these rows before anything that follows them, so each is announced once.
+		if len(initial) == 0 && knownWf != nil && s.instanceIDService.Validate(knownWf) == nil {
+			// The hub holds live workflows only: a named watch on an archived one reports what is
+			// known of it once, then waits for a workflow of that name to appear.
+			initial = wfv1.Workflows{knownWf}
+		}
+		for _, wf := range initial {
+			if err := sendEvent(watch.Added, wf); err != nil {
+				return err
+			}
 		}
 	}
 

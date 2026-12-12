@@ -214,6 +214,7 @@ var requiredMetrics = map[string][]string{
 	"hub_fanout":      {"events_delivered", "store_lookups"},
 	"hub_subscribe":   {"rows_returned"},
 	"watch_gap":       {"native_watch_requests", "hub_served_watches", "events_replayed"},
+	"watch_current":   {"native_watch_requests", "hub_served_watches"},
 	"store_list_page": {"rows_returned"},
 	"store_list_all":  {"rows_returned"},
 	"store_count":     nil,

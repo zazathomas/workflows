@@ -290,7 +290,7 @@ func listRunningWorkflowsOfJob(ctx context.Context, wfClient versioned.Interface
 	var running []wfv1.Workflow
 	for i := range list.Items {
 		candidate := list.Items[i]
-		if candidate.Name == wf.Name || (activation == newRun && createdAfter(candidate, wf)) {
+		if candidate.Name == wf.Name || (activation == newRun && createdAfter(&candidate, wf)) {
 			continue
 		}
 		switch candidate.Status.Phase {

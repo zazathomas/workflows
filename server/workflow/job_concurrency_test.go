@@ -653,7 +653,9 @@ func (s *jobStore) hold(verb string) error {
 	select {
 	case <-gate:
 		return nil
-	case <-time.After(15 * time.Second):
+	// A server that waits longer than this for the other one fails its
+	// request instead of leaving the test stuck.
+	case <-time.After(10 * time.Second):
 		return errors.New("the other server never made its request")
 	}
 }
@@ -766,7 +768,7 @@ func TestOnConflictReplaceSimultaneousRuns(t *testing.T) {
 		},
 	}
 	listOrders := []struct {
-		name   string
+		name    string
 		reverse bool
 	}{
 		{name: "listed in name order", reverse: false},

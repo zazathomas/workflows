@@ -112,7 +112,7 @@ type SQLiteStore struct {
 
 var _ WorkflowStore = &SQLiteStore{}
 var _ WorkflowLister = &SQLiteStore{}
-var _ WorkflowVersions = &SQLiteStore{}
+var _ WorkflowReader = &SQLiteStore{}
 
 // workflowsByUIDChunk bounds the UIDs one statement binds at a time.
 const workflowsByUIDChunk = 500
@@ -364,29 +364,6 @@ where instanceid = ?
 		return 0, err
 	}
 	return total, nil
-}
-
-// WorkflowResourceVersions returns the opaque Kubernetes resourceVersion each stored workflow was
-// written with, by UID.
-func (s *SQLiteStore) WorkflowResourceVersions(ctx context.Context) (map[k8stypes.UID]string, error) {
-	versions := make(map[k8stypes.UID]string)
-	s.mtx.RLock()
-	defer s.mtx.RUnlock()
-	conn, err := s.pool.Take(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer s.pool.Put(conn)
-	err = sqlitex.Execute(conn, `select uid, resourceversion from argo_workflows`, &sqlitex.ExecOptions{
-		ResultFunc: func(stmt *sqlite.Stmt) error {
-			versions[k8stypes.UID(stmt.ColumnText(0))] = stmt.ColumnText(1)
-			return nil
-		},
-	})
-	if err != nil {
-		return nil, err
-	}
-	return versions, nil
 }
 
 // WorkflowsByUID returns the stored workflows with the given UIDs. As in a list, a stored workflow

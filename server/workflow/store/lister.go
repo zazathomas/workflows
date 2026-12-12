@@ -15,15 +15,28 @@ type WorkflowLister interface {
 	CountWorkflows(ctx context.Context, namespace, nameFilter, createdAfter, finishedBefore string, listOptions metav1.ListOptions) (int64, error)
 }
 
-// WorkflowVersions reports the workflows a store holds, and at which version, without decoding
-// every workflow. argo-server's watch hub uses it to carry subscribers across a reflector relist.
-type WorkflowVersions interface {
-	// WorkflowResourceVersions returns the opaque Kubernetes resourceVersion each stored workflow
-	// was written with, by UID.
-	WorkflowResourceVersions(ctx context.Context) (map[types.UID]string, error)
+// WorkflowReader reads stored workflows back by UID. argo-server's watch hub
+// uses it to tell a subscriber how a store write changes what it already holds.
+type WorkflowReader interface {
 	// WorkflowsByUID returns the stored workflows with the given UIDs. A stored workflow whose JSON
 	// does not decode is logged and left out rather than failing the read.
 	WorkflowsByUID(ctx context.Context, uids []types.UID) (wfv1.Workflows, error)
+}
+
+// WorkflowPage is what one list request reads from the live workflows: the number that match its
+// filters, the page of them its limit and continuation select, and the resourceVersion all of it
+// was read at.
+type WorkflowPage struct {
+	Items           wfv1.Workflows
+	Count           int64
+	ResourceVersion string
+}
+
+// WorkflowPageLister is a WorkflowLister that reads a list request's count, page and version
+// together, so that a watch started from that version receives every change made after the read,
+// including when nothing matched.
+type WorkflowPageLister interface {
+	ListWorkflowPage(ctx context.Context, namespace, nameFilter, createdAfter, finishedBefore string, listOptions metav1.ListOptions) (*WorkflowPage, error)
 }
 
 type kubeLister struct {

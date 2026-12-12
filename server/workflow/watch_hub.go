@@ -2,8 +2,6 @@ package workflow
 
 import (
 	"context"
-	"fmt"
-	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -13,8 +11,8 @@ import (
 	"k8s.io/apimachinery/pkg/watch"
 
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
+	sutils "github.com/argoproj/argo-workflows/v4/server/utils"
 	"github.com/argoproj/argo-workflows/v4/server/workflow/store"
-	argoutil "github.com/argoproj/argo-workflows/v4/util"
 	"github.com/argoproj/argo-workflows/v4/util/instanceid"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
@@ -32,60 +30,24 @@ type watchSubscriber struct {
 	ch        chan watch.Event
 }
 
-func (sub *watchSubscriber) matches(wf *wfv1.Workflow) bool {
-	if sub.namespace != "" && wf.Namespace != sub.namespace {
+func (sub *watchSubscriber) matches(namespace, name string, lbls map[string]string) bool {
+	if sub.namespace != "" && namespace != sub.namespace {
 		return false
 	}
-	if sub.name != "" && wf.Name != sub.name {
+	if sub.name != "" && name != sub.name {
 		return false
 	}
-	if sub.selector != nil && !sub.selector.Empty() && !sub.selector.Matches(labels.Set(wf.Labels)) {
-		return false
-	}
-	return true
+	return sub.selector == nil || sub.selector.Empty() || sub.selector.Matches(labels.Set(lbls))
 }
 
-// eventFor returns the event a replacement produces for the subscriber, or false when it produces
-// none: a workflow the subscriber was never shown stays unshown unless the replacement makes it
-// match.
-func (sub *watchSubscriber) eventFor(r replacement) (watch.Event, bool) {
-	var (
-		eventType watch.EventType
-		wf        *wfv1.Workflow
-	)
-	switch {
-	case r.after == nil:
-		// The store no longer holds the workflow.
-		if !sub.matches(r.before) {
-			return watch.Event{}, false
-		}
-		eventType, wf = watch.Deleted, r.before
-	case r.before == nil:
-		if !sub.matches(r.after) {
-			return watch.Event{}, false
-		}
-		eventType, wf = watch.Added, r.after
-	default:
-		was, is := sub.matches(r.before), sub.matches(r.after)
-		switch {
-		case was && is:
-			eventType, wf = watch.Modified, r.after
-		case was:
-			// The workflow no longer matches the subscriber's selector: remove what it was shown.
-			eventType, wf = watch.Deleted, r.after
-		case is:
-			eventType, wf = watch.Added, r.after
-		default:
-			return watch.Event{}, false
-		}
-	}
-	return watch.Event{Type: eventType, Object: wf}, true
-}
-
-// replacement is one workflow as the store held it before a relist and as the store holds it
-// afterwards. Either side is nil when the store does not hold the workflow on that side.
-type replacement struct {
-	before, after *wfv1.Workflow
+// storeChange is one write to the store. before is the workflow as the store
+// held it, written the object of the write: for a removal, its last state.
+// version is the version of the change.
+type storeChange struct {
+	before  *wfv1.Workflow
+	written *wfv1.Workflow
+	version string
+	removed bool
 }
 
 // workflowWatchHub tees Add/Update/Delete events from argo-server's single
@@ -101,6 +63,7 @@ type replacement struct {
 type workflowWatchHub struct {
 	store.WorkflowStore
 	lister     store.WorkflowLister
+	versions   store.WorkflowReader
 	instanceID string
 	logger     logging.Logger
 
@@ -111,10 +74,11 @@ type workflowWatchHub struct {
 	subs map[*watchSubscriber]struct{}
 }
 
-func newWorkflowWatchHub(ctx context.Context, inner store.WorkflowStore, lister store.WorkflowLister, instanceIDService instanceid.Service) *workflowWatchHub {
+func newWorkflowWatchHub(ctx context.Context, inner store.WorkflowStore, lister store.WorkflowLister, versions store.WorkflowReader, instanceIDService instanceid.Service) *workflowWatchHub {
 	return &workflowWatchHub{
 		WorkflowStore: inner,
 		lister:        lister,
+		versions:      versions,
 		instanceID:    instanceIDService.InstanceID(),
 		logger:        logging.RequireLoggerFromContext(ctx),
 		subs:          make(map[*watchSubscriber]struct{}),
@@ -125,13 +89,21 @@ func (h *workflowWatchHub) IsSynced() bool {
 	return h.synced.Load()
 }
 
-// manages reports whether the workflow belongs to the Argo Server instance the hub reflects.
-func (h *workflowWatchHub) manages(wf *wfv1.Workflow) bool {
+// visible reports whether the subscriber currently holds the workflow: only
+// workflows of this server's controller instance reach a subscriber.
+func (h *workflowWatchHub) visible(sub *watchSubscriber, wf *wfv1.Workflow) bool {
+	if wf == nil {
+		return false
+	}
 	value, labelled := wf.Labels[common.LabelKeyControllerInstanceID]
 	if h.instanceID == "" {
-		return !labelled
+		if labelled {
+			return false
+		}
+	} else if !labelled || value != h.instanceID {
+		return false
 	}
-	return labelled && value == h.instanceID
+	return sub.matches(wf.Namespace, wf.Name, wf.Labels)
 }
 
 // ListWorkflows returns the store's workflows with the version they were read
@@ -154,6 +126,37 @@ func (h *workflowWatchHub) ListWorkflows(ctx context.Context, namespace, nameFil
 
 func (h *workflowWatchHub) CountWorkflows(ctx context.Context, namespace, nameFilter, createdAfter, finishedBefore string, listOptions metav1.ListOptions) (int64, error) {
 	return h.lister.CountWorkflows(ctx, namespace, nameFilter, createdAfter, finishedBefore, listOptions)
+}
+
+// ListWorkflowPage reads the count of matches, then the page the count and the
+// request's continuation allow, in one read lock together with the version. The
+// page is read even when nothing matches, so an empty page still carries the
+// version at which it was found empty and a watch from it sees what appears next.
+func (h *workflowWatchHub) ListWorkflowPage(ctx context.Context, namespace, nameFilter, createdAfter, finishedBefore string, listOptions metav1.ListOptions) (*store.WorkflowPage, error) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	page := &store.WorkflowPage{ResourceVersion: h.rv}
+	count, err := h.lister.CountWorkflows(ctx, namespace, nameFilter, createdAfter, finishedBefore, listOptions)
+	if err != nil {
+		return nil, err
+	}
+	page.Count = count
+	options, err := sutils.BuildListOptions(listOptions, namespace, "", nameFilter, createdAfter, finishedBefore)
+	if err != nil {
+		return nil, err
+	}
+	// A page that starts beyond every match is left to the archive.
+	if count > 0 && options.Limit != 0 && options.Offset >= int(count) {
+		return page, nil
+	}
+	list, err := h.lister.ListWorkflows(ctx, namespace, nameFilter, createdAfter, finishedBefore, listOptions)
+	if err != nil {
+		return nil, err
+	}
+	if list != nil {
+		page.Items = list.Items
+	}
+	return page, nil
 }
 
 // subscribeAt attaches a subscriber to the changes that follow version. It succeeds only while
@@ -182,16 +185,21 @@ func (h *workflowWatchHub) subscribeSnapshot(ctx context.Context, namespace, nam
 	}
 	listOptions := metav1.ListOptions{LabelSelector: selector.String()}
 	if name != "" {
-		listOptions.FieldSelector = argoutil.GenerateFieldSelectorFromWorkflowName(name)
+		// The server passes a name only for a selector that is exactly this requirement.
+		listOptions.FieldSelector = "metadata.name=" + name
 	}
 	list, err := h.lister.ListWorkflows(ctx, namespace, "", "", "", listOptions)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	sub, unsubscribe = h.attach(namespace, name, selector)
+	if list == nil {
+		return nil, sub, unsubscribe, nil
+	}
 	initial = make(wfv1.Workflows, 0, len(list.Items))
 	for _, wf := range list.Items {
-		if h.manages(&wf) && sub.matches(&wf) {
+		// The store's selector and the subscriber's must agree on what is streamed.
+		if h.visible(sub, &wf) {
 			initial = append(initial, wf)
 		}
 	}
@@ -222,28 +230,37 @@ func (h *workflowWatchHub) unsubscribe(sub *watchSubscriber) func() {
 	}
 }
 
-// advance moves rv to the version of the change just written. A change without
-// a version cannot position the changes after it, so the previous version is
-// kept: a client that watches from it sees the change again rather than
-// missing what follows.
+// advance records the version of the change just written. A change without a
+// version cannot place the changes after it, so it leaves the hub without one:
+// a list read afterwards carries no version and is watched from the present,
+// rather than being labelled with a version a client could hold while a change
+// it has not seen is applied.
 func (h *workflowWatchHub) advance(version string) {
-	if version != "" {
-		h.rv = version
-	}
+	h.rv = version
 }
 
-// broadcast tees a store event to every subscriber it concerns; it is called with the write lock
-// held.
-func (h *workflowWatchHub) broadcast(eventType watch.EventType, wf *wfv1.Workflow) {
-	if !h.manages(wf) {
-		return
+// eventFor returns the event a store change produces for the subscriber, or
+// false when it produces none. The subscriber is told how the change alters
+// what it holds: a workflow it holds that no longer matches is removed with the
+// object it holds, not with the object written, so the change never shows the
+// subscriber what it is no longer allowed to match.
+func (h *workflowWatchHub) eventFor(sub *watchSubscriber, change storeChange) (watch.Event, bool) {
+	was, is := h.visible(sub, change.before), h.visible(sub, change.written)
+	switch {
+	case change.removed && is:
+		// The workflow's last state, as Kubernetes sends it.
+		return watch.Event{Type: watch.Deleted, Object: change.written}, true
+	case was && !is:
+		// Removed from the store, or from the subscriber's match: forget the version it holds, at the version of the change.
+		last := change.before.DeepCopy()
+		last.ResourceVersion = change.version
+		return watch.Event{Type: watch.Deleted, Object: last}, true
+	case !change.removed && was && is:
+		return watch.Event{Type: watch.Modified, Object: change.written}, true
+	case !change.removed && !was && is:
+		return watch.Event{Type: watch.Added, Object: change.written}, true
 	}
-	event := watch.Event{Type: eventType, Object: wf}
-	for sub := range h.subs {
-		if sub.matches(wf) {
-			h.offer(sub, event)
-		}
-	}
+	return watch.Event{}, false
 }
 
 // offer queues an event for a subscriber without blocking; it is called with the write lock held.
@@ -258,172 +275,84 @@ func (h *workflowWatchHub) offer(sub *watchSubscriber, event watch.Event) {
 	}
 }
 
-// apply writes an object to the store and tees the event, both under the
-// lock that couples the store with rv.
-func (h *workflowWatchHub) apply(eventType watch.EventType, obj any, write func(any) error) error {
+// announce tees a store change to every subscriber it alters the set of; it is called with the
+// write lock held.
+func (h *workflowWatchHub) announce(change storeChange) {
+	for sub := range h.subs {
+		if event, ok := h.eventFor(sub, change); ok {
+			h.offer(sub, event)
+		}
+	}
+}
+
+// write applies one change to the store and tees it to the subscribers, both under the lock that
+// couples the store with rv.
+func (h *workflowWatchHub) write(obj any, removed bool, write func(any) error) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	change := storeChange{removed: removed}
+	if wf, ok := obj.(*wfv1.Workflow); ok && wf != nil {
+		change.written, change.version = wf, wf.ResourceVersion
+	}
+	if len(h.subs) > 0 && change.written != nil {
+		// Telling a subscriber how the write changes what it holds needs what the store held before it.
+		before, err := h.versions.WorkflowsByUID(h.logger.NewBackgroundContext(), []types.UID{change.written.UID})
+		switch {
+		case err != nil:
+			// What the subscribers hold can no longer be told from the store: end their streams, so each client re-watches from the last version it saw.
+			h.detachAll(err)
+		case len(before) == 1:
+			change.before = &before[0]
+		}
+	}
 	if err := write(obj); err != nil {
 		return err
 	}
-	if wf, ok := obj.(*wfv1.Workflow); ok && wf != nil {
-		h.advance(wf.ResourceVersion)
-		h.broadcast(eventType, wf)
-	}
+	h.advance(change.version)
+	h.announce(change)
 	return nil
 }
 
 func (h *workflowWatchHub) Add(obj any) error {
-	return h.apply(watch.Added, obj, h.WorkflowStore.Add)
+	return h.write(obj, false, h.WorkflowStore.Add)
 }
 
 func (h *workflowWatchHub) Update(obj any) error {
-	return h.apply(watch.Modified, obj, h.WorkflowStore.Update)
+	return h.write(obj, false, h.WorkflowStore.Update)
 }
 
 func (h *workflowWatchHub) Delete(obj any) error {
-	return h.apply(watch.Deleted, obj, h.WorkflowStore.Delete)
-}
-
-// relist is what a reflector relist changes for subscribers that hold the store's rows.
-type relist struct {
-	versions store.WorkflowVersions
-	// before holds the resourceVersion of every workflow the store held before the relist.
-	before map[types.UID]string
-	// previous holds the stored workflows that the relist may remove or change.
-	previous map[types.UID]*wfv1.Workflow
-	// incoming holds the relisted workflows by UID.
-	incoming map[types.UID]*wfv1.Workflow
+	return h.write(obj, true, h.WorkflowStore.Delete)
 }
 
 // Replace installs the list the reflector relisted.
 //
-// Subscribers hold the store's rows as they stood at rv. A relist at another
-// version may have skipped changes the reflector never broadcast, because the
-// hub keeps no history to replay. Each subscriber is therefore brought from
-// the rows it holds to the rows the store now holds. When that difference
-// cannot be determined, every subscriber's stream ends instead, and each client
-// re-watches from the last version it saw.
+// Subscribers hold the store's rows as they stood at rv. A relist at that same version leaves them
+// current. A relist at another version can have skipped changes the reflector never broadcast,
+// and the hub keeps no history to replay them, nor can it invent events a subscriber could safely
+// resume from: every stream then ends here, and each client re-watches from the last version it
+// saw, which the server streams from Kubernetes.
 func (h *workflowWatchHub) Replace(list []any, resourceVersion string) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-
-	var pending *relist
-	if h.synced.Load() && len(h.subs) > 0 && resourceVersion != h.rv {
-		var err error
-		if pending, err = h.readRelist(list); err != nil {
-			h.detachAll(err)
-			pending = nil
-		}
-	}
 	if err := h.WorkflowStore.Replace(list, resourceVersion); err != nil {
 		return err
 	}
+	if h.synced.Load() && len(h.subs) > 0 && resourceVersion != h.rv {
+		h.detachAll(nil)
+	}
 	h.advance(resourceVersion)
 	h.synced.Store(true)
-	if pending == nil {
-		return nil
-	}
-	replacements, err := h.replacements(pending)
-	if err != nil {
-		h.detachAll(err)
-		return nil
-	}
-	for _, r := range replacements {
-		for sub := range h.subs {
-			if event, ok := sub.eventFor(r); ok {
-				h.offer(sub, event)
-			}
-		}
-	}
 	return nil
-}
-
-// readRelist reads what the store holds that the relist may remove or change. It must run before
-// the relist is installed. An error means the difference the relist makes cannot be known.
-func (h *workflowWatchHub) readRelist(list []any) (*relist, error) {
-	versions, ok := h.WorkflowStore.(store.WorkflowVersions)
-	if !ok {
-		return nil, fmt.Errorf("store %T does not report workflow versions", h.WorkflowStore)
-	}
-	ctx := h.logger.NewBackgroundContext()
-	before, err := versions.WorkflowResourceVersions(ctx)
-	if err != nil {
-		return nil, err
-	}
-	pending := &relist{versions: versions, before: before, incoming: make(map[types.UID]*wfv1.Workflow, len(list))}
-	for _, obj := range list {
-		if wf, isWf := obj.(*wfv1.Workflow); isWf && wf != nil {
-			pending.incoming[wf.UID] = wf
-		}
-	}
-	// A stored workflow that the relist omits, or relists at another version, may differ afterwards.
-	// The other stored workflows need not be decoded.
-	mayDiffer := make([]types.UID, 0, len(before))
-	for uid, rv := range before {
-		if wf := pending.incoming[uid]; wf == nil || wf.ResourceVersion != rv {
-			mayDiffer = append(mayDiffer, uid)
-		}
-	}
-	previous, err := versions.WorkflowsByUID(ctx, mayDiffer)
-	if err != nil {
-		return nil, err
-	}
-	if len(previous) != len(mayDiffer) {
-		return nil, fmt.Errorf("%d of %d stored workflows did not read back before the relist", len(mayDiffer)-len(previous), len(mayDiffer))
-	}
-	pending.previous = make(map[types.UID]*wfv1.Workflow, len(previous))
-	for i := range previous {
-		pending.previous[previous[i].UID] = &previous[i]
-	}
-	return pending, nil
-}
-
-// replacements reports how the rows the store holds now differ from those it held before the
-// relist was installed. The store decides which relisted workflows it keeps, so both sides are
-// read from it rather than assumed from the list.
-func (h *workflowWatchHub) replacements(pending *relist) ([]replacement, error) {
-	after, err := pending.versions.WorkflowResourceVersions(h.logger.NewBackgroundContext())
-	if err != nil {
-		return nil, err
-	}
-	var replacements []replacement
-	for uid, rv := range pending.before {
-		stored, held := after[uid]
-		if held && stored == rv {
-			continue
-		}
-		r := replacement{before: pending.previous[uid]}
-		if held {
-			r.after = pending.incoming[uid]
-			if r.after == nil {
-				return nil, fmt.Errorf("workflow %s is stored but was not relisted", uid)
-			}
-		}
-		replacements = append(replacements, r)
-	}
-	for uid := range after {
-		if _, held := pending.before[uid]; !held {
-			replacements = append(replacements, replacement{after: pending.incoming[uid]})
-		}
-	}
-	// A workflow recreated under the same name must leave a subscriber's set
-	// before the new one enters it, so workflows the store held come first.
-	held := func(r replacement) int {
-		if r.before == nil {
-			return 1
-		}
-		return 0
-	}
-	slices.SortStableFunc(replacements, func(a, b replacement) int {
-		return held(a) - held(b)
-	})
-	return replacements, nil
 }
 
 // detachAll ends every subscriber's stream; it is called with the write lock held.
 func (h *workflowWatchHub) detachAll(reason error) {
-	h.logger.WithError(reason).Warn(h.logger.NewBackgroundContext(), "Detaching workflow watch subscribers")
+	logger := h.logger
+	if reason != nil {
+		logger = logger.WithError(reason)
+	}
+	logger.Info(h.logger.NewBackgroundContext(), "Detaching workflow watch subscribers")
 	for sub := range h.subs {
 		delete(h.subs, sub)
 		close(sub.ch)

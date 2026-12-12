@@ -24,7 +24,7 @@ func newTestWatchHub(t *testing.T, instanceID string) (*workflowWatchHub, *store
 	inner, err := store.NewSQLiteStore(instanceid.NewService(instanceID))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = inner.Close() })
-	hub := newWorkflowWatchHub(logging.TestContext(t.Context()), inner, inner, instanceid.NewService(instanceID))
+	hub := newWorkflowWatchHub(logging.TestContext(t.Context()), inner, inner, inner, instanceid.NewService(instanceID))
 	return hub, inner
 }
 
@@ -84,27 +84,39 @@ func (h *workflowWatchHub) subscriberCount() int {
 	return len(h.subs)
 }
 
+func (h *workflowWatchHub) version() string {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.rv
+}
+
+func hubList(t *testing.T, hub *workflowWatchHub, namespace string, listOptions metav1.ListOptions) (*store.WorkflowPage, error) {
+	t.Helper()
+	return hub.ListWorkflowPage(logging.TestContext(t.Context()), namespace, "", "", "", listOptions)
+}
+
 func TestWorkflowWatchHubFanOut(t *testing.T) {
 	hub, _ := newTestWatchHub(t, "my-instanceid")
+	ctx := logging.TestContext(t.Context())
 
 	// Nothing is served before the reflector's first relist.
-	list, err := hub.ListWorkflows(logging.TestContext(t.Context()), "", "", "", "", metav1.ListOptions{})
+	page, err := hubList(t, hub, "", metav1.ListOptions{})
 	require.NoError(t, err)
-	assert.Empty(t, list.ResourceVersion)
+	assert.Empty(t, page.ResourceVersion)
 	_, _, exact := hub.subscribeAt("", "ns-a", "", labels.Everything())
 	assert.False(t, exact)
 
-	// A zero-item snapshot still carries the version it was read at.
+	// An empty page still carries the version it was read at.
 	require.NoError(t, hub.Replace(nil, "opaque-zz"))
 	require.True(t, hub.IsSynced())
-	list, err = hub.ListWorkflows(logging.TestContext(t.Context()), "", "", "", "", metav1.ListOptions{})
+	page, err = hubList(t, hub, "", metav1.ListOptions{})
 	require.NoError(t, err)
-	assert.Empty(t, list.Items)
-	assert.Equal(t, "opaque-zz", list.ResourceVersion)
+	assert.Empty(t, page.Items)
+	assert.EqualValues(t, 0, page.Count)
+	assert.Equal(t, "opaque-zz", page.ResourceVersion)
 
 	sel, err := labels.Parse("team=core")
 	require.NoError(t, err)
-	ctx := logging.TestContext(t.Context())
 	rows, subAll, unsubAll, err := hub.subscribeSnapshot(ctx, "ns-a", "", labels.Everything())
 	require.NoError(t, err)
 	defer unsubAll()
@@ -128,6 +140,7 @@ func TestWorkflowWatchHubFanOut(t *testing.T) {
 
 	require.NoError(t, hub.Delete(wf))
 	assert.Equal(t, watch.Deleted, nextEvent(t, subAll.ch).Type)
+	assert.Equal(t, watch.Deleted, nextEvent(t, subFiltered.ch).Type)
 }
 
 // TestWorkflowWatchHubCouplesListWithVersion covers the list/subscribe hand-off. Versions are
@@ -164,16 +177,49 @@ func TestWorkflowWatchHubCouplesListWithVersion(t *testing.T) {
 	require.NoError(t, hub.Delete(hubWorkflow("uid-1", "ns-a", "run-1", "opaque-bb", nil)))
 	assert.Equal(t, watch.Deleted, nextEvent(t, subscribed.ch).Type)
 
-	// A change that carries no version cannot position later changes: the hub keeps its version.
-	assert.Equal(t, "opaque-bb", func() string {
-		list, err := hub.ListWorkflows(ctx, "ns-a", "", "", "", metav1.ListOptions{})
-		require.NoError(t, err)
-		return list.ResourceVersion
-	}())
+	// A change without a version cannot place the changes after it: the hub drops its version
+	// rather than leave one a client could hold while a change it has not seen is applied.
 	require.NoError(t, hub.Add(hubWorkflow("uid-2", "ns-a", "run-2", "", nil)))
 	list, err = hub.ListWorkflows(ctx, "ns-a", "", "", "", metav1.ListOptions{})
 	require.NoError(t, err)
-	assert.Equal(t, "opaque-bb", list.ResourceVersion)
+	assert.Empty(t, list.ResourceVersion)
+	_, _, exact = hub.subscribeAt("opaque-bb", "ns-a", "", labels.Everything())
+	assert.False(t, exact)
+
+	// The next versioned change restores it.
+	require.NoError(t, hub.Update(hubWorkflow("uid-2", "ns-a", "run-2", "opaque-cc", nil)))
+	assert.Equal(t, "opaque-cc", hub.version())
+}
+
+// TestWorkflowWatchHubPageReadsEmptyMatchAtVersion covers the page a list request reads: the
+// count, the page and the version come from one read, so a page found empty carries the version
+// at which it was empty.
+func TestWorkflowWatchHubPageReadsEmptyMatchAtVersion(t *testing.T) {
+	hub, _ := newTestWatchHub(t, "my-instanceid")
+	require.NoError(t, hub.Replace(nil, "opaque-1"))
+
+	page, err := hubList(t, hub, "ns-a", metav1.ListOptions{LabelSelector: "team=core", Limit: 10})
+	require.NoError(t, err)
+	require.Empty(t, page.Items)
+	assert.EqualValues(t, 0, page.Count)
+	assert.Equal(t, "opaque-1", page.ResourceVersion)
+
+	// A workflow that matches appears: the same read is no longer at that version, so a client
+	// watching from the version of the empty page is streamed the change instead of attaching.
+	require.NoError(t, hub.Add(hubWorkflow("uid-1", "ns-a", "run-1", "opaque-2", map[string]string{"team": "core"})))
+	page, err = hubList(t, hub, "ns-a", metav1.ListOptions{LabelSelector: "team=core", Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, page.Items, 1)
+	assert.Equal(t, "opaque-2", page.ResourceVersion)
+	_, _, exact := hub.subscribeAt("opaque-1", "ns-a", "", labels.Everything())
+	assert.False(t, exact)
+
+	// A page that starts beyond every match is not read, but the count it is based on is.
+	beyond, err := hubList(t, hub, "ns-a", metav1.ListOptions{LabelSelector: "team=core", Limit: 10, Continue: "5"})
+	require.NoError(t, err)
+	assert.Empty(t, beyond.Items)
+	assert.EqualValues(t, 1, beyond.Count)
+	assert.Equal(t, "opaque-2", beyond.ResourceVersion)
 }
 
 func TestWorkflowWatchHubSnapshotMatchesFollowingEvents(t *testing.T) {
@@ -184,9 +230,7 @@ func TestWorkflowWatchHubSnapshotMatchesFollowingEvents(t *testing.T) {
 	foreign.Labels[common.LabelKeyControllerInstanceID] = "other-instanceid"
 	require.NoError(t, hub.Replace([]any{managed, foreign}, "opaque-1"))
 
-	sel, err := labels.Parse("team=core")
-	require.NoError(t, err)
-	rows, sub, unsub, err := hub.subscribeSnapshot(ctx, "ns-a", "", sel)
+	rows, sub, unsub, err := hub.subscribeSnapshot(ctx, "ns-a", "", labels.Everything())
 	require.NoError(t, err)
 	defer unsub()
 	// Another Argo Server instance's workflow is neither announced nor streamed.
@@ -199,94 +243,162 @@ func TestWorkflowWatchHubSnapshotMatchesFollowingEvents(t *testing.T) {
 	defer unsubNamed()
 	require.Len(t, named, 1)
 
-	// The workflow leaves the selector and a new one enters it.
-	require.NoError(t, hub.Update(hubWorkflow("uid-1", "ns-a", "run-1", "opaque-2", nil)))
-	require.NoError(t, hub.Add(hubWorkflow("uid-2", "ns-a", "run-2", "opaque-3", map[string]string{"team": "core"})))
+	// The workflow changes; only the subscriber that watches its name is told.
+	require.NoError(t, hub.Update(hubWorkflow("uid-1", "ns-a", "run-1", "opaque-2", map[string]string{"team": "core"})))
 	assert.Equal(t, watch.Modified, nextEvent(t, namedSub.ch).Type)
+	assert.Equal(t, watch.Modified, nextEvent(t, sub.ch).Type)
+
+	require.NoError(t, hub.Add(hubWorkflow("uid-2", "ns-a", "run-2", "opaque-3", nil)))
+	assert.Equal(t, watch.Added, nextEvent(t, sub.ch).Type)
 	requireNoEvent(t, namedSub.ch)
-	assert.Equal(t, "run-2", nextEvent(t, sub.ch).Object.(*wfv1.Workflow).Name)
-	requireNoEvent(t, sub.ch)
 
 	unsub()
 	requireDetached(t, sub.ch)
 	assert.Equal(t, 1, hub.subscriberCount())
 }
 
-// TestWorkflowWatchHubRelistKeepsSubscribersCurrent covers a relist that skipped changes the
-// reflector never streamed: the hub has no history to replay, so each subscriber is brought to
-// the relisted rows instead.
-func TestWorkflowWatchHubRelistKeepsSubscribersCurrent(t *testing.T) {
+// TestWorkflowWatchHubLabelTransitions covers a workflow that enters and leaves a subscriber's
+// label selector between the hub's rows: the subscriber's set follows, and a workflow it is no
+// longer allowed to match leaves with the object it last had, never with the object written.
+func TestWorkflowWatchHubLabelTransitions(t *testing.T) {
 	hub, _ := newTestWatchHub(t, "my-instanceid")
-	ctx := logging.TestContext(t.Context())
-	old := func() []any {
-		return []any{
-			hubWorkflow("uid-gone", "ns-a", "gone", "opaque-1", nil),
-			hubWorkflow("uid-old", "ns-a", "recreated", "opaque-1", nil),
-			hubWorkflow("uid-exits", "ns-a", "exits", "opaque-1", map[string]string{"team": "core"}),
-			hubWorkflow("uid-enters", "ns-a", "enters", "opaque-1", nil),
-			hubWorkflow("uid-same", "ns-a", "same", "opaque-1", nil),
-		}
-	}
-	require.NoError(t, hub.Replace(old(), "opaque-1"))
 	sel, err := labels.Parse("team=core")
 	require.NoError(t, err)
-	all, unsubAll, exact := hub.subscribeAt("opaque-1", "ns-a", "", labels.Everything())
-	require.True(t, exact)
-	defer unsubAll()
+	require.NoError(t, hub.Replace([]any{hubWorkflow("uid-1", "ns-a", "run-1", "opaque-1", nil)}, "opaque-1"))
 	core, unsubCore, exact := hub.subscribeAt("opaque-1", "ns-a", "", sel)
 	require.True(t, exact)
 	defer unsubCore()
-
-	// Relisted rows: one workflow was deleted, one recreated under its name, one left and one
-	// entered the label selector, one changed and one is unchanged.
-	relisted := []any{
-		hubWorkflow("uid-new", "ns-a", "recreated", "opaque-2", nil),
-		hubWorkflow("uid-exits", "ns-a", "exits", "opaque-2", nil),
-		hubWorkflow("uid-enters", "ns-a", "enters", "opaque-2", map[string]string{"team": "core"}),
-		hubWorkflow("uid-same", "ns-a", "same", "opaque-2", nil),
-	}
-	require.NoError(t, hub.Replace(relisted, "opaque-2"))
-	require.Equal(t, 2, hub.subscriberCount())
-
-	// An unfiltered subscriber keeps the relisted set, and the old workflow leaves it before
-	// the one recreated under its name enters.
-	var delivered []string
-	for range 6 {
-		ev := nextEvent(t, all.ch)
-		wf := ev.Object.(*wfv1.Workflow)
-		delivered = append(delivered, string(ev.Type)+":"+string(wf.UID))
-	}
-	assert.Equal(t, "ADDED:uid-new", delivered[5])
-	assert.ElementsMatch(t, []string{"DELETED:uid-gone", "DELETED:uid-old", "MODIFIED:uid-exits", "MODIFIED:uid-enters", "MODIFIED:uid-same"}, delivered[:5])
-	requireNoEvent(t, all.ch)
-
-	// A selector subscriber removes the workflow that left its selector and gains the one that entered.
-	var filtered []string
-	for range 2 {
-		ev := nextEvent(t, core.ch)
-		filtered = append(filtered, string(ev.Type)+":"+ev.Object.(*wfv1.Workflow).Name)
-	}
-	assert.ElementsMatch(t, []string{"DELETED:exits", "ADDED:enters"}, filtered)
+	all, unsubAll, exact := hub.subscribeAt("opaque-1", "ns-a", "", labels.Everything())
+	require.True(t, exact)
+	defer unsubAll()
 	requireNoEvent(t, core.ch)
 
-	// The subscribers now hold exactly what a fresh snapshot and a fresh list return.
-	fresh, err := hub.ListWorkflows(ctx, "ns-a", "", "", "", metav1.ListOptions{})
+	// Entry.
+	entered := hubWorkflow("uid-1", "ns-a", "run-1", "opaque-2", map[string]string{"team": "core"})
+	require.NoError(t, hub.Update(entered))
+	assert.Equal(t, watch.Added, nextEvent(t, core.ch).Type)
+	assert.Equal(t, watch.Modified, nextEvent(t, all.ch).Type)
+
+	// Exit: the written object carries data the subscriber must no longer see.
+	exited := hubWorkflow("uid-1", "ns-a", "run-1", "opaque-3", map[string]string{"team": "other"})
+	exited.Annotations = map[string]string{"newly": "EXCLUDED-MARKER"}
+	require.NoError(t, hub.Update(exited))
+	event := nextEvent(t, core.ch)
+	require.Equal(t, watch.Deleted, event.Type)
+	visible := event.Object.(*wfv1.Workflow)
+	assert.Equal(t, "opaque-3", visible.ResourceVersion, "the subscriber resumes after the change")
+	assert.Equal(t, "core", visible.Labels["team"])
+	assert.NotContains(t, visible.Annotations, "newly")
+	assert.Equal(t, watch.Modified, nextEvent(t, all.ch).Type)
+
+	// The workflow is deleted while it does not match: only the subscriber that still holds a
+	// version of it needs to be told, and again with what it holds.
+	lastState := hubWorkflow("uid-1", "ns-a", "run-1", "opaque-4", map[string]string{"team": "other"})
+	require.NoError(t, hub.Delete(lastState))
+	requireNoEvent(t, core.ch)
+	event = nextEvent(t, all.ch)
+	require.Equal(t, watch.Deleted, event.Type)
+	assert.Same(t, lastState, event.Object, "the workflow's last state, as Kubernetes sends it")
+
+	// Deletion of a workflow the store holds under a match that its last state no longer has.
+	require.NoError(t, hub.Replace([]any{hubWorkflow("uid-2", "ns-a", "run-2", "opaque-5", map[string]string{"team": "core"})}, "opaque-5"))
+	held, unsubHeld, exact := hub.subscribeAt("opaque-5", "ns-a", "", sel)
+	require.True(t, exact)
+	defer unsubHeld()
+	require.NoError(t, hub.Delete(hubWorkflow("uid-2", "ns-a", "run-2", "opaque-6", nil)))
+	event = nextEvent(t, held.ch)
+	require.Equal(t, watch.Deleted, event.Type)
+	visible = event.Object.(*wfv1.Workflow)
+	assert.Equal(t, "opaque-6", visible.ResourceVersion)
+	assert.Equal(t, "run-2", visible.Name)
+}
+
+// TestWorkflowWatchHubInstanceBoundary covers the controller instance ID, which is the hub's own
+// match: a workflow that moves to another server's instance leaves every subscriber.
+func TestWorkflowWatchHubInstanceBoundary(t *testing.T) {
+	hub, _ := newTestWatchHub(t, "my-instanceid")
+	ctx := logging.TestContext(t.Context())
+	require.NoError(t, hub.Replace(nil, "opaque-1"))
+	sub, unsub, exact := hub.subscribeAt("opaque-1", "", "", labels.Everything())
+	require.True(t, exact)
+	defer unsub()
+
+	// Another instance's workflow never arrives.
+	foreign := hubWorkflow("uid-9", "ns-a", "run-9", "opaque-2", nil)
+	foreign.Labels[common.LabelKeyControllerInstanceID] = "other-instanceid"
+	require.NoError(t, hub.Add(foreign))
+	requireNoEvent(t, sub.ch)
+
+	require.NoError(t, hub.Replace(nil, "opaque-3"))
+	again, unsubAgain, exact := hub.subscribeAt("opaque-3", "", "", labels.Everything())
+	require.True(t, exact)
+	defer unsubAgain()
+	require.NoError(t, hub.Add(hubWorkflow("uid-1", "ns-a", "run-1", "opaque-4", nil)))
+	assert.Equal(t, watch.Added, nextEvent(t, again.ch).Type)
+
+	// A workflow handed to another instance is removed with the object the subscriber held.
+	moved := hubWorkflow("uid-1", "ns-a", "run-1", "opaque-5", nil)
+	moved.Labels[common.LabelKeyControllerInstanceID] = "other-instanceid"
+	require.NoError(t, hub.Update(moved))
+	event := nextEvent(t, again.ch)
+	require.Equal(t, watch.Deleted, event.Type)
+	visible := event.Object.(*wfv1.Workflow)
+	assert.Equal(t, "my-instanceid", visible.Labels[common.LabelKeyControllerInstanceID])
+	assert.Equal(t, "opaque-5", visible.ResourceVersion)
+
+	// A workflow without an instance label belongs to no server that has one.
+	unlabelled := hubWorkflow("uid-2", "ns-a", "run-2", "opaque-6", nil)
+	delete(unlabelled.Labels, common.LabelKeyControllerInstanceID)
+	require.NoError(t, hub.Add(unlabelled))
+	requireNoEvent(t, again.ch)
+
+	// A server without an instance ID serves only workflows that carry no instance label.
+	shared, _ := newTestWatchHub(t, "")
+	require.NoError(t, shared.Replace(nil, "opaque-1"))
+	rows, sharedSub, unsubShared, err := shared.subscribeSnapshot(ctx, "", "", labels.Everything())
 	require.NoError(t, err)
-	assert.Equal(t, "opaque-2", fresh.ResourceVersion)
-	var freshUIDs []string
-	for _, wf := range fresh.Items {
-		freshUIDs = append(freshUIDs, string(wf.UID))
-	}
-	assert.ElementsMatch(t, []string{"uid-new", "uid-exits", "uid-enters", "uid-same"}, freshUIDs)
+	defer unsubShared()
+	require.Empty(t, rows)
+	require.NoError(t, shared.Add(hubWorkflow("uid-1", "ns-a", "run-1", "opaque-2", nil)))
+	requireNoEvent(t, sharedSub.ch)
+	require.NoError(t, shared.Add(unlabelled))
+	assert.Equal(t, watch.Added, nextEvent(t, sharedSub.ch).Type)
+}
 
-	// A relist at the version the hub is already at skipped nothing.
+// TestWorkflowWatchHubRelistEndsStreams covers a reflector relist. The hub has no history, so it
+// cannot bring a subscriber across a relist that may have skipped changes: the stream ends and
+// the client re-watches from the version it last saw. A relist at the hub's own version skipped
+// nothing and leaves every subscriber attached.
+func TestWorkflowWatchHubRelistEndsStreams(t *testing.T) {
+	hub, _ := newTestWatchHub(t, "my-instanceid")
+	ctx := logging.TestContext(t.Context())
+	list := []any{hubWorkflow("uid-1", "ns-a", "run-1", "opaque-1", nil)}
+	require.NoError(t, hub.Replace(list, "opaque-1"))
+	rows, sub, unsub, err := hub.subscribeSnapshot(ctx, "ns-a", "", labels.Everything())
+	require.NoError(t, err)
+	defer unsub()
+	require.Len(t, rows, 1)
+
+	// A relist at the version the hub is at leaves the subscriber current.
+	require.NoError(t, hub.Replace(list, "opaque-1"))
+	requireNoEvent(t, sub.ch)
+	assert.Equal(t, 1, hub.subscriberCount())
+
+	// A relist at another version may have skipped changes that were never broadcast.
+	relisted := []any{hubWorkflow("uid-2", "ns-a", "run-1", "opaque-2", nil)}
 	require.NoError(t, hub.Replace(relisted, "opaque-2"))
-	requireNoEvent(t, all.ch)
+	requireDetached(t, sub.ch)
+	assert.Equal(t, 0, hub.subscriberCount())
 
-	// Changes after the relist stream as before.
-	require.NoError(t, hub.Delete(hubWorkflow("uid-same", "ns-a", "same", "opaque-3", nil)))
-	assert.Equal(t, watch.Deleted, nextEvent(t, all.ch).Type)
-	requireNoEvent(t, core.ch)
+	// The client re-watches from the version it last saw, which is not the hub's now; a client
+	// that lists again is served from the relist's version.
+	_, _, exact := hub.subscribeAt("opaque-1", "ns-a", "", labels.Everything())
+	assert.False(t, exact)
+	reconnected, unsubReconnected, exact := hub.subscribeAt("opaque-2", "ns-a", "", labels.Everything())
+	require.True(t, exact)
+	defer unsubReconnected()
+	require.NoError(t, hub.Delete(hubWorkflow("uid-2", "ns-a", "run-1", "opaque-3", nil)))
+	assert.Equal(t, watch.Deleted, nextEvent(t, reconnected.ch).Type)
 }
 
 func TestWorkflowWatchHubOverflowDetachesSubscriber(t *testing.T) {
@@ -310,30 +422,4 @@ func TestWorkflowWatchHubOverflowDetachesSubscriber(t *testing.T) {
 	requireNoEvent(t, slow.ch)
 	require.NoError(t, hub.Add(hubWorkflow("uid-b", "ns-b", "run", "opaque", nil)))
 	assert.Equal(t, watch.Added, nextEvent(t, quick.ch).Type)
-}
-
-// versionlessStore is a store that cannot report the versions of its rows, so a relist's
-// difference for subscribers cannot be determined.
-type versionlessStore struct {
-	store.WorkflowStore
-}
-
-func TestWorkflowWatchHubRelistWithoutVersionsDetachesSubscribers(t *testing.T) {
-	inner, err := store.NewSQLiteStore(instanceid.NewService("my-instanceid"))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = inner.Close() })
-	hub := newWorkflowWatchHub(logging.TestContext(t.Context()), &versionlessStore{inner}, inner, instanceid.NewService("my-instanceid"))
-	require.NoError(t, hub.Replace(nil, "opaque-1"))
-	sub, unsub, exact := hub.subscribeAt("opaque-1", "", "", labels.Everything())
-	require.True(t, exact)
-	defer unsub()
-	// The first relist reconciled nothing: it had no subscribers to keep.
-	require.NoError(t, hub.Replace([]any{hubWorkflow("uid-1", "ns-a", "run-1", "opaque-2", nil)}, "opaque-2"))
-	requireDetached(t, sub.ch)
-	assert.Equal(t, 0, hub.subscriberCount())
-	// The store itself was replaced.
-	list, err := hub.ListWorkflows(logging.TestContext(t.Context()), "", "", "", "", metav1.ListOptions{})
-	require.NoError(t, err)
-	require.Len(t, list.Items, 1)
-	assert.Equal(t, "opaque-2", list.ResourceVersion)
 }

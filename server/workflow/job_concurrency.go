@@ -157,19 +157,22 @@ func jobMutexName(wf *wfv1.Workflow) string {
 	return "job-wf-" + wf.GenerateName
 }
 
-// runActivation distinguishes a run that is about to be created, or was just
-// created, from one that a retry re-activated in place. Both are excluded
-// from their own conflicts by name. A new run supersedes the active runs of
-// its Job that come before it and loses to the ones that come after it,
-// which won a race against it: by creation time, then by UID for runs
+// runActivation distinguishes a run the server has just created, a run a
+// retry re-activated in place and a run that is not created yet. Each is
+// excluded from its own conflicts by name. A new run supersedes the active
+// runs of its Job that come before it and loses to the ones that come after
+// it, which won a race against it: by creation time, then by UID for runs
 // created in the same second (see createdAfter). A re-activated run keeps
 // the name and creation time of the run it retried, and supersedes every
-// other active run of its Job, whatever their creation times and UIDs.
+// other active run of its Job, whatever their creation times and UIDs. A
+// run that is not created yet is not placed in that order: every other
+// active run conflicts with it.
 type runActivation int
 
 const (
 	newRun runActivation = iota
 	reactivatedRun
+	requestedRun
 )
 
 // enforceOnConflictReject applies on-conflict=reject before a run is created
@@ -185,6 +188,13 @@ func (s *workflowServer) enforceOnConflictReject(ctx context.Context, wfClient v
 	}
 	if onConflict != OnConflictReject {
 		return nil
+	}
+	// A run that is not created yet cannot be placed in the order of the
+	// created runs: the API server assigns its creation time and UID when it
+	// creates it, and discards what the request carries. Every other active
+	// run of the Job conflicts with it.
+	if activation == newRun {
+		activation = requestedRun
 	}
 	running, err := listRunningWorkflowsOfJob(ctx, wfClient, wf, activation)
 	if err != nil {
@@ -315,11 +325,9 @@ func listRunningWorkflowsOfJob(ctx context.Context, wfClient versioned.Interface
 // lists them in. The order resolves ties only: it does not show which
 // request reached the servers first.
 //
-// A run that has no creation time of its own, because it is not created yet
-// (the on-conflict check before create), cannot be placed in the order, so
-// nothing comes after it and every other active run conflicts with it. Two
-// runs with equal times and no UID to tell them apart are not ordered
-// either: they conflict as they always did.
+// A run that has no creation time of its own cannot be placed in the order,
+// so nothing comes after it. Two runs with equal times and no UID to tell
+// them apart are not ordered either: they conflict as they always did.
 func createdAfter(candidate, run *wfv1.Workflow) bool {
 	if run.CreationTimestamp.IsZero() {
 		return false

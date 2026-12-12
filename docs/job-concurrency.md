@@ -49,7 +49,8 @@ A server that lists the runs of the Job before the other run exists stops nothin
 The server that lists later stops the earlier run, unless its own run comes after the earlier run in this order, in which case both runs stay active and only the Job's lock decides which one holds the mutex.
 
 A retry re-activates a run in place and stops every other active run of the Job, so this order does not apply to a retry.
-`reject` is checked before the run is created, so this order does not change which requests it refuses.
+`reject` is checked before the run is created, so this order plays no part in it.
+A creation time or UID that you set in a workflow manifest does not change the check: the API server assigns both when it creates the run.
 
 ## Replace warnings
 

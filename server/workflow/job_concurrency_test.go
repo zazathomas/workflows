@@ -461,9 +461,18 @@ func TestListRunningWorkflowsOfJob(t *testing.T) {
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{"run-older", "run-previous", "run-tied", "run-unordered", "run-newer"}, runNamesOf(running))
 
-	// A run that is not created yet has no creation time or UID to be placed
-	// in the order, as in the on-conflict check before create: every other
-	// active run conflicts with it.
+	// A run that is not created yet, as in the on-conflict check before
+	// create, is not placed in the order even when the request carries a
+	// creation time and a UID: every other active run conflicts with it.
+	requested := jobRun("run-1", "", nil)
+	requested.CreationTimestamp = metav1.NewTime(now.Add(-time.Hour))
+	requested.UID = highUID
+	running, err = listRunningWorkflowsOfJob(ctx, wfClient, requested, requestedRun)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"run-older", "run-previous", "run-tied", "run-unordered", "run-newer"}, runNamesOf(running))
+
+	// A created run without a creation time is not placed in the order
+	// either.
 	running, err = listRunningWorkflowsOfJob(ctx, wfClient, jobRun("run-1", "", nil), newRun)
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{"run-older", "run-previous", "run-tied", "run-unordered", "run-newer"}, runNamesOf(running))
@@ -482,23 +491,61 @@ func runNamesOf(running []wfv1.Workflow) []string {
 	return names
 }
 
-// listTheseRuns serves every list of workflows from the given runs, in that
-// order, and honors the label selector of the request, which the fake client
-// ignores.
-func listTheseRuns(wfClient *wffake.Clientset, names ...string) {
+func TestOnConflictRejectIgnoresRequestedMetadata(t *testing.T) {
+	// A workflow manifest can carry a creation time and a UID. They do not
+	// place the run in the order of the created runs, where the active run
+	// would come after it and no longer conflict: the API server assigns both
+	// when it creates the run. The request is refused as any other is.
+	active := jobRun("run-0", wfv1.WorkflowRunning, nil)
+	active.CreationTimestamp = metav1.NewTime(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	for _, requested := range []struct {
+		name string
+		edit func(wf *wfv1.Workflow)
+	}{
+		{
+			name: "an earlier creation time",
+			edit: func(wf *wfv1.Workflow) {
+				wf.CreationTimestamp = metav1.NewTime(active.CreationTimestamp.Add(-time.Hour))
+			},
+		},
+		{
+			name: "the same creation time and a greater UID",
+			edit: func(wf *wfv1.Workflow) {
+				wf.CreationTimestamp = active.CreationTimestamp
+				wf.UID = "ffffffff-ffff-ffff-ffff-ffffffffffff"
+			},
+		},
+	} {
+		t.Run(requested.name, func(t *testing.T) {
+			server, ctx, wfClient := newJobServer(t, jobFixture(OnConflictReject, active)...)
+			wf := jobRun("run-2", "", jobControlAnnotations(OnConflictReject))
+			requested.edit(wf)
+			_, err := server.CreateWorkflow(ctx, &workflowpkg.WorkflowCreateRequest{Namespace: jobNamespace, Workflow: wf})
+			require.Error(t, err)
+			assert.Equal(t, codes.AlreadyExists, status.Code(err))
+			assertNotStopped(t, getRun(t, ctx, wfClient, active.Name))
+			list, err := wfClient.ArgoprojV1alpha1().Workflows(jobNamespace).List(ctx, metav1.ListOptions{})
+			require.NoError(t, err)
+			assert.Len(t, list.Items, 2, "nothing was created")
+		})
+	}
+}
+
+// listTheseRuns serves every list of workflows from the given runs and
+// honors the label selector of the request, which the fake client ignores.
+// A reactor must not call back into its own client, which stays locked
+// while it runs the reactors, so the runs are given to it up front.
+func listTheseRuns(wfClient *wffake.Clientset, runs ...runtime.Object) {
 	wfClient.PrependReactor("list", "workflows", func(action ktesting.Action) (bool, runtime.Object, error) {
 		selector := action.(ktesting.ListAction).GetListRestrictions().Labels
 		list := &wfv1.WorkflowList{}
-		for _, name := range names {
-			current, err := wfClient.ArgoprojV1alpha1().Workflows(action.GetNamespace()).Get(context.Background(), name, metav1.GetOptions{})
-			if apierrors.IsNotFound(err) {
+		for _, run := range runs {
+			wf, ok := run.(*wfv1.Workflow)
+			if !ok {
 				continue
 			}
-			if err != nil {
-				return true, nil, err
-			}
-			if selector == nil || selector.Matches(labels.Set(current.Labels)) {
-				list.Items = append(list.Items, *current)
+			if selector == nil || selector.Matches(labels.Set(wf.Labels)) {
+				list.Items = append(list.Items, *wf.DeepCopy())
 			}
 		}
 		return true, list, nil
@@ -521,9 +568,10 @@ func TestOnConflictIsolatesControllerInstances(t *testing.T) {
 			{name: "a server with an instance ID", instanceID: "my-instance"},
 		} {
 			t.Run(policy+" by "+serverKind.name, func(t *testing.T) {
-				wfClient := wffake.NewSimpleClientset(jobFixture(policy, foreign)...)
+				runs := jobFixture(policy, foreign)
+				wfClient := wffake.NewSimpleClientset(runs...)
 				server, ctx := newJobServerWithClient(t, wfClient, serverKind.instanceID)
-				listTheseRuns(wfClient, "run-foreign", "run-1")
+				listTheseRuns(wfClient, runs...)
 				_, err := server.CreateWorkflow(ctx, &workflowpkg.WorkflowCreateRequest{
 					Namespace: jobNamespace,
 					Workflow:  jobRun("run-2", "", jobControlAnnotations(policy)),

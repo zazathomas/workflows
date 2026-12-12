@@ -118,7 +118,7 @@ func Validate(r *Report) error {
 	}
 	seen := make(map[string]bool, len(r.Workloads))
 	for i := range r.Workloads {
-		if err := validateWorkload(&r.Workloads[i]); err != nil {
+		if err := validateWorkload(r.Workloads[i]); err != nil {
 			errs = append(errs, err)
 		}
 		key := r.Workloads[i].Key()
@@ -199,7 +199,7 @@ func validateMetric(w *Workload, m *Metric) error {
 	if m.Kind == KindLatency && m.All.Samples != w.Operations*w.Repetitions {
 		errs = append(errs, fmt.Errorf("metric %s of workload %s: %d samples are summarized, want one per operation of every repetition (%d)", m.Name, w.Name, m.All.Samples, w.Operations*w.Repetitions))
 	}
-	return errors.Join(errs)
+	return errors.Join(errs...)
 }
 
 // lowest returns the smallest value the repetition recorded.

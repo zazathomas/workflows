@@ -22,7 +22,7 @@ import (
 // JSON alone, with the key it is found by.
 type Offload struct {
 	UID, Version, Namespace string
-	JSON                   []byte
+	JSON                    []byte
 }
 
 // Fixture is a deterministic set of retained workflows with their offloaded
@@ -116,7 +116,7 @@ func Generate(spec FixtureSpec, seed uint64) *Fixture {
 					"team":                              namespace,
 				},
 				Annotations: map[string]string{
-					"workflows.argoproj.io/title": word(r, "Merge Deploy Build Verify Publish Audit") + " " + word(r, "service worker reports index agent gateway") + " " + strconv.Itoa(i),
+					"workflows.argoproj.io/title":   word(r, "Merge Deploy Build Verify Publish Audit") + " " + word(r, "service worker reports index agent gateway") + " " + strconv.Itoa(i),
 					"workflows.argoproj.io/creator": "baseline-" + text(r, 5, "abcdefghijklmnopqrstuvwxyz"),
 				},
 			},

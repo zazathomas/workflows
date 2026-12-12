@@ -2,8 +2,13 @@ package harness
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 )
+
+// GrowthLimit is how much a latency percentile or an allocation may grow
+// before a comparison flags it.
+const GrowthLimit = 0.20
 
 // The thresholds a comparison flags. A flag is not a failure: the tool reports
 // flags, and fails only when asked to.
@@ -34,12 +39,12 @@ func sourceOf(dir string, r *Report) Source {
 
 // Verdict is one metric of one workload, compared.
 type Verdict struct {
-	Component  string `json:"component"`
-	Workload   string `json:"workload"`
-	Dimensions string `json:"dimensions"`
-	Metric     string `json:"metric"`
-	Kind       string `json:"kind"`
-	Unit       string `json:"unit"`
+	Component  string  `json:"component"`
+	Workload   string  `json:"workload"`
+	Dimensions string  `json:"dimensions"`
+	Metric     string  `json:"metric"`
+	Kind       string  `json:"kind"`
+	Unit       string  `json:"unit"`
 	Baseline   float64 `json:"baseline"`
 	Candidate  float64 `json:"candidate"`
 	// Change is how much the candidate differs from the baseline, relative
@@ -49,14 +54,14 @@ type Verdict struct {
 	Flag string `json:"flag,omitempty"`
 	// Advisory verdicts report a change without judging it: the metric is
 	// too noisy to compare, or the two runs are not comparable.
-	Advisory bool `json:"advisory"`
+	Advisory bool   `json:"advisory"`
 	Note     string `json:"note,omitempty"`
 }
 
 // Comparison is two measured runs of the same workloads, compared.
 type Comparison struct {
-	Baseline  Source   `json:"baseline"`
-	Candidate Source   `json:"candidate"`
+	Baseline  Source `json:"baseline"`
+	Candidate Source `json:"candidate"`
 	// Comparable reports that both runs measured the same fixtures with the
 	// same repetitions in the same environment. Only a comparable comparison
 	// flags anything.
@@ -116,10 +121,10 @@ func describe(key [7]string) string {
 func (c *Comparison) compare(component string, baseline, candidate *Report) {
 	measured := make(map[string]*Workload, len(baseline.Workloads))
 	for i := range baseline.Workloads {
-		measured[baseline.Workloads[i].Key()] = &baseline.Workloads[i]
+		measured[baseline.Workloads[i].Key()] = baseline.Workloads[i]
 	}
 	for i := range candidate.Workloads {
-		w := &candidate.Workloads[i]
+		w := candidate.Workloads[i]
 		b := measured[w.Key()]
 		if b == nil {
 			c.Unmatched = append(c.Unmatched, fmt.Sprintf("%s %s: the baseline did not measure it", component, w.Key()))
@@ -136,17 +141,9 @@ func (c *Comparison) compare(component string, baseline, candidate *Report) {
 			c.compareWorkload(component, b, w)
 		}
 	}
-	for _, key := range slices.Sorted(mapKeys(measured)) {
+	for _, key := range slices.Sorted(maps.Keys(measured)) {
 		c.Unmatched = append(c.Unmatched, fmt.Sprintf("%s %s: the candidate did not measure it", component, key))
 	}
-}
-
-func mapKeys(m map[string]*Workload) []string {
-	keys := make([]string, 0, len(m))
-	for key := range m {
-		keys = append(keys, key)
-	}
-	return keys
 }
 
 func (c *Comparison) compareWorkload(component string, baseline, candidate *Workload) {
@@ -189,7 +186,7 @@ func change(baseline, candidate float64) float64 {
 		return 0
 	case baseline == 0:
 		return 1
-	case baseline < 0 != candidate < 0:
+	case (baseline < 0) != (candidate < 0):
 		return -1
 	default:
 		return (candidate - baseline) / baseline

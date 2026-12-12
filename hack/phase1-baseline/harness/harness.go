@@ -51,19 +51,19 @@ var Sizes = []int{100, 1000, 10000}
 // Environment variables the run script sets; the workloads skip unless
 // EnvOut is set, so an ordinary go test runs none of them.
 const (
-	EnvOut          = "PHASE1_BASELINE_OUT"
+	EnvOut           = "PHASE1_BASELINE_OUT"
 	EnvProfile       = "PHASE1_BASELINE_PROFILE"
-	EnvSeed         = "PHASE1_BASELINE_SEED"
-	EnvRevision     = "PHASE1_BASELINE_REVISION"
-	EnvTreeState    = "PHASE1_BASELINE_TREE"
-	EnvSubject      = "PHASE1_BASELINE_SUBJECT"
+	EnvSeed          = "PHASE1_BASELINE_SEED"
+	EnvRevision      = "PHASE1_BASELINE_REVISION"
+	EnvTreeState     = "PHASE1_BASELINE_TREE"
+	EnvSubject       = "PHASE1_BASELINE_SUBJECT"
 	EnvSubjectDigest = "PHASE1_BASELINE_SUBJECT_DIGEST"
-	EnvCPULimit     = "PHASE1_BASELINE_CPU_LIMIT"
-	EnvMemoryBytes  = "PHASE1_BASELINE_MEMORY_BYTES"
+	EnvCPULimit      = "PHASE1_BASELINE_CPU_LIMIT"
+	EnvMemoryBytes   = "PHASE1_BASELINE_MEMORY_BYTES"
 	EnvImage         = "PHASE1_BASELINE_IMAGE"
-	EnvDBImage      = "PHASE1_BASELINE_DATABASE_IMAGE"
-	EnvDBCPULimit   = "PHASE1_BASELINE_DATABASE_CPU_LIMIT"
-	EnvDBMemory     = "PHASE1_BASELINE_DATABASE_MEMORY_BYTES"
+	EnvDBImage       = "PHASE1_BASELINE_DATABASE_IMAGE"
+	EnvDBCPULimit    = "PHASE1_BASELINE_DATABASE_CPU_LIMIT"
+	EnvDBMemory      = "PHASE1_BASELINE_DATABASE_MEMORY_BYTES"
 )
 
 // Where a workload's load comes from. A result must say which of these it is,
@@ -82,9 +82,9 @@ const (
 
 // Traffic describes where a workload's load comes from.
 var Traffic = map[string]string{
-	TrafficInProcess:              "in-process store; no Kubernetes, network or database",
-	TrafficSimulatedKubernetes:    "k8s.io/client-go fake clientset in the test process; requests and bytes are counted for real, latencies are not a live API server's",
-	TrafficDisposablePostgreSQL:   "disposable PostgreSQL in a container; no other client shares it",
+	TrafficInProcess:            "in-process store; no Kubernetes, network or database",
+	TrafficSimulatedKubernetes:  "k8s.io/client-go fake clientset in the test process; requests and bytes are counted for real, latencies are not a live API server's",
+	TrafficDisposablePostgreSQL: "disposable PostgreSQL in a container; no other client shares it",
 }
 
 // DefaultSeed keeps a run that sets no seed repeatable.
@@ -98,8 +98,9 @@ type Report struct {
 	Component   string      `json:"component"`
 	Seed        uint64      `json:"seed"`
 	Revision    Revision    `json:"revision"`
-	Environment Environment  `json:"environment"`
-	Workloads   []Workload  `json:"workloads"`
+	Environment Environment `json:"environment"`
+	// Workloads are what the component measured.
+	Workloads []*Workload `json:"workloads"`
 }
 
 // Revision is the provenance of the code a run measured.
@@ -163,9 +164,9 @@ type Workload struct {
 	// Operations is how many operations one repetition performs.
 	Operations int `json:"operations"`
 	// Warmup is how many operations ran unmeasured before the first repetition.
-	Warmup int    `json:"warmup"`
-	Setup  Setup  `json:"setup"`
-	Checks []Check `json:"checks"`
+	Warmup  int      `json:"warmup"`
+	Setup   Setup    `json:"setup"`
+	Checks  []Check  `json:"checks"`
 	Metrics []Metric `json:"metrics"`
 }
 
@@ -230,8 +231,8 @@ type Metric struct {
 
 // Repetition is what one repetition measured.
 type Repetition struct {
-	Index      int     `json:"index"`
-	Operations int     `json:"operations"`
+	Index      int `json:"index"`
+	Operations int `json:"operations"`
 	// Seconds is the repetition's wall-clock time.
 	Seconds float64 `json:"seconds"`
 	// Value is the repetition's value per operation, or per second for a
@@ -269,11 +270,11 @@ func NewSession(component string) *Session {
 		Component: component,
 		Seed:      seed,
 		Revision: Revision{
-			Tested:       env(EnvRevision, "unknown"),
-			Tree:         env(EnvTreeState, "unknown"),
-			Subject:      env(EnvSubject, "unknown"),
+			Tested:        env(EnvRevision, "unknown"),
+			Tree:          env(EnvTreeState, "unknown"),
+			Subject:       env(EnvSubject, "unknown"),
 			SubjectDigest: env(EnvSubjectDigest, "unknown"),
-			Recorded:     time.Now().UTC().Format(time.RFC3339),
+			Recorded:      time.Now().UTC().Format(time.RFC3339),
 		},
 		Environment: Environment{
 			GoVersion:   runtime.Version(),

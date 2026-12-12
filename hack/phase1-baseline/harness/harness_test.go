@@ -88,16 +88,25 @@ func TestFixtureIsDeterministic(t *testing.T) {
 	}
 }
 
+func setRunEnvironment(t *testing.T) {
+	t.Helper()
+	t.Setenv(EnvRevision, "0123abcd")
+	t.Setenv(EnvSubjectDigest, "fnv:1")
+	t.Setenv(EnvCPULimit, "4.0")
+	t.Setenv(EnvMemoryBytes, "4294967296")
+	t.Setenv(EnvImage, "golang@sha256:1")
+}
+
 func TestRunMeasuresEveryOperation(t *testing.T) {
+	setRunEnvironment(t)
 	s := NewSession(Store)
 	w := s.Workload("store_count", "counts", TrafficInProcess, map[string]string{"workflows": "100"})
-	w.Repetitions, w.SetupDone = 3, func(string, float64) {}
-	w.Setup.Digest = "fixture"
+	w.Repetitions, w.Setup.Digest = 3, "fixture"
 	var calls, after atomic.Int64
 	err := w.Run(Run{
 		Operations: 10, Concurrency: 3, Warmup: 2,
-		Op:    func(worker, i int) error { calls.Add(1); return nil },
-		After: func(worker, i int) error { after.Add(1); return nil },
+		Op:     func(worker, i int) error { calls.Add(1); return nil },
+		After:  func(worker, i int) error { after.Add(1); return nil },
 		Probes: []Probe{{Name: "rows_returned", Unit: "count/op", Collection: "counted", Gate: true, Read: func() float64 { return float64(calls.Load()) }}},
 	})
 	if err != nil {
@@ -156,7 +165,7 @@ func validReport(component string) *Report {
 		m.All = Distribution{Samples: w.Operations * w.Repetitions, Mean: 2, P95: 2}
 		w.Metrics = append(w.Metrics, m)
 	}
-	r.Workloads = append(r.Workloads, w)
+	r.Workloads = append(r.Workloads, &w)
 	return r
 }
 
@@ -165,22 +174,22 @@ func TestValidateRejectsUntrustworthyReports(t *testing.T) {
 		t.Fatal("a valid report does not validate:", err)
 	}
 	for name, break_ := range map[string]func(r *Report){
-		"format":            func(r *Report) { r.Format++ },
-		"harness":           func(r *Report) { r.Harness = "other" },
-		"profile":           func(r *Report) { r.Profile = "quick" },
-		"component":         func(r *Report) { r.Component = "server" },
-		"seed":              func(r *Report) { r.Seed = 0 },
-		"revision":         func(r *Report) { r.Revision.SubjectDigest = "" },
-		"no cpu limit":      func(r *Report) { r.Environment.CPULimit = "" },
-		"no memory limit":   func(r *Report) { r.Environment.MemoryBytes = 0 },
-		"traffic":           func(r *Report) { r.Workloads[0].Traffic = "live cluster" },
-		"failed check":      func(r *Report) { r.Workloads[0].Checks[0].Passed = false },
-		"fixture digest":    func(r *Report) { r.Workloads[0].Setup.Digest = "" },
-		"missing latency":   func(r *Report) { r.Workloads[0].Metrics[0].Name = "time" },
-		"latency samples":   func(r *Report) { r.Workloads[0].Metrics[0].All.Samples = 3 },
-		"missing metric":    func(r *Report) { r.Workloads[0].Name = "list_page" },
-		"repetitions":       func(r *Report) { r.Workloads[0].Metrics[1].Repetitions = nil },
-		"negative value":    func(r *Report) { r.Workloads[0].Metrics[1].Repetitions[0].Value = -1 },
+		"format":             func(r *Report) { r.Format++ },
+		"harness":            func(r *Report) { r.Harness = "other" },
+		"profile":            func(r *Report) { r.Profile = "quick" },
+		"component":          func(r *Report) { r.Component = "server" },
+		"seed":               func(r *Report) { r.Seed = 0 },
+		"revision":           func(r *Report) { r.Revision.SubjectDigest = "" },
+		"no cpu limit":       func(r *Report) { r.Environment.CPULimit = "" },
+		"no memory limit":    func(r *Report) { r.Environment.MemoryBytes = 0 },
+		"traffic":            func(r *Report) { r.Workloads[0].Traffic = "live cluster" },
+		"failed check":       func(r *Report) { r.Workloads[0].Checks[0].Passed = false },
+		"fixture digest":     func(r *Report) { r.Workloads[0].Setup.Digest = "" },
+		"missing latency":    func(r *Report) { r.Workloads[0].Metrics[0].Name = "time" },
+		"latency samples":    func(r *Report) { r.Workloads[0].Metrics[0].All.Samples = 3 },
+		"missing metric":     func(r *Report) { r.Workloads[0].Name = "list_page" },
+		"repetitions":        func(r *Report) { r.Workloads[0].Metrics[1].Repetitions = nil },
+		"negative value":     func(r *Report) { r.Workloads[0].Metrics[1].Repetitions[0].Value = -1 },
 		"uncollected metric": func(r *Report) { r.Workloads[0].Metrics[1].Collection = "" },
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -256,7 +265,7 @@ func grown(w *Workload, factor float64) {
 
 func TestCompareFlagsComparableGrowthOnly(t *testing.T) {
 	baseline := written(t, func(component string, r *Report) {
-		w := &r.Workloads[0]
+		w := r.Workloads[0]
 		w.Metrics = append(w.Metrics, Metric{Name: "sql_statements", Kind: KindCounter, Unit: "count/op", Collection: "counted"})
 		w.Metrics = append(w.Metrics, Metric{Name: "throughput", Kind: KindThroughput, Unit: "ops/s", Collection: collectionThrough, Advisory: true})
 		for i := 2; i < len(w.Metrics); i++ {
@@ -265,7 +274,7 @@ func TestCompareFlagsComparableGrowthOnly(t *testing.T) {
 		}
 	})
 	candidate := written(t, func(component string, r *Report) {
-		w := &r.Workloads[0]
+		w := r.Workloads[0]
 		// Latency and allocations grow by half, the counter by one.
 		w.Metrics[0].All.P95 *= 1.5
 		w.Metrics[0].Repetitions[1].P95 *= 1.5
@@ -303,12 +312,15 @@ func TestCompareFlagsComparableGrowthOnly(t *testing.T) {
 }
 
 func TestCompareIgnoresNoiseAndIncomparableRuns(t *testing.T) {
-	baseline := written(t, nil)
-	// Growth within the baseline's own spread is noise, whatever its size.
+	baseline := written(t, func(component string, r *Report) {
+		// The baseline's repetitions spread from 2 to 5, with a 95th percentile of 3.
+		m := r.Workloads[0].Metrics[0]
+		m.All.P95 = 3
+		m.Repetitions[1].P95 = 5
+	})
+	// Growth beyond the limit but within the baseline's own spread is noise.
 	noisy := written(t, func(component string, r *Report) {
-		w := &r.Workloads[0]
-		w.Metrics[0].All.P95 *= 1.5
-		w.Metrics[0].Repetitions[1].P95 *= 1.5
+		r.Workloads[0].Metrics[0].All.P95 = 4
 	})
 	c, err := Compare(baseline, noisy)
 	if err != nil {
@@ -323,19 +335,24 @@ func TestCompareIgnoresNoiseAndIncomparableRuns(t *testing.T) {
 		"seed":         func(component string, r *Report) { r.Seed++ },
 		"profile":      func(component string, r *Report) { r.Profile = Full },
 		"fixture":      func(component string, r *Report) { r.Workloads[0].Setup.Digest = "another" },
-		"repetitions":  func(component string, r *Report) { r.Workloads[0].Repetitions = 3 },
+		"repetitions":  func(component string, r *Report) { r.Workloads[0].Concurrency = 3 },
 		"workload set": func(component string, r *Report) { r.Workloads[0].Dimensions = map[string]string{"workflows": "200"} },
 	} {
 		t.Run(name, func(t *testing.T) {
 			other := written(t, func(component string, r *Report) {
 				edit(component, r)
-				grown(&r.Workloads[0], 3)
+				grown(r.Workloads[0], 3)
 			})
 			c, err := Compare(baseline, other)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if name == "fixture" || name == "repetitions" || name == "workload set" {
+			if name == "workload set" {
+				// One workload is missing on each side, for each component.
+				if len(c.Unmatched) != 2*len(Components) {
+					t.Fatalf("unmatched %v", c.Unmatched)
+				}
+			} else if name == "fixture" || name == "repetitions" {
 				if len(c.Unmatched) != len(Components) {
 					t.Fatalf("unmatched %v", c.Unmatched)
 				}

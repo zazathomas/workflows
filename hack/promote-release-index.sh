@@ -45,6 +45,7 @@ for arch in amd64 arm64; do
     and .sbom.format == "CycloneDX"
     and .signature.verified == true and .attestation.verified == true
     and .signature.subject == .digest and .attestation.subject == .digest
+    and .attestation.sbom_sha256 == .sbom.sha256
     and .signature.identity == $identity
     and .signature.issuer == $issuer
   ' "$record" >/dev/null || {

@@ -187,7 +187,10 @@ jobs:
           mkdir -p artifacts
           identity="https://github.com/${REPOSITORY}/.github/workflows/release.yaml@refs/tags/${REF_NAME}"
           for arch in amd64 arm64; do
-            digest=$(printf '%s\n' "${!arch}")
+            case "$arch" in
+              amd64) digest=$AMD64 ;;
+              arm64) digest=$ARM64 ;;
+            esac
             [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
             bash hack/verify-release-image.sh --image "$IMAGE" \
               --component "$COMPONENT" --arch "$arch" --digest "$digest" \

@@ -209,6 +209,9 @@ test('release validates its tag before compatibility and stages every component 
     assert.match(run, /image=ghcr\.io\/\$\{REPOSITORY,,\}\$\{SUFFIX\}/);
     // Each architecture is verified before the index is created or signed.
     assert.match(run, /for arch in amd64 arm64/);
+    // Each architecture maps to its own build output; no indirect expansion.
+    assert.match(run, /amd64\) digest=\$AMD64 ;;\n\s+arm64\) digest=\$ARM64 ;;/);
+    assert.doesNotMatch(run, /\$\{!/);
     assert.match(run, /hack\/verify-release-image\.sh --image "\$IMAGE" \\[\s\S]*--digest "\$digest"/);
     assert.match(run, /--scanner-cache "\$RUNNER_TEMP\/trivy-cache"/);
     assert.match(run, /cosign sign --yes "\$IMAGE\@\$digest"/);

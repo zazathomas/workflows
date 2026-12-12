@@ -37,6 +37,7 @@ Each component follows the same steps, and a failure in any one of them leaves t
 2. For each platform digest, `hack/verify-release-image.sh` pulls the exact digest, confirms the pulled image reports that platform and digest, and scans it for `HIGH` or `CRITICAL` vulnerabilities.
 3. The script generates the digest's CycloneDX SBOM, signs the digest, and attaches the SBOM as an attestation.
 4. It then verifies the signature and the attestation against the expected identity, the workflow file for this release tag, and the GitHub OIDC issuer, and checks that each verified payload names the same digest as its subject.
+   The attested predicate must equal the SBOM that was just generated, so an older or foreign SBOM stored beside the digest does not count.
 5. Only after all of these pass does it write the platform's evidence record: digest, platform, scanner, SBOM checksum, identity, issuer, and verified subjects.
    The run keeps the evidence records and SBOMs of every platform as the `release-evidence-<component>` artifact.
 6. `hack/promote-release-index.sh` reads the two evidence records, rejects a missing or incomplete record, a record verified for another signing identity, and an SBOM that no longer matches its checksum, and requires a dry run of the index to hold exactly those two digests with their platforms.
@@ -72,9 +73,12 @@ The release gates fail closed, and you can show each refusal locally without a r
 It covers a failed scan, a digest pulled as the wrong platform, a signature or attestation for another subject, missing or altered evidence, and an index that holds a foreign, missing, or swapped digest, and checks that none of them reaches the step that tags or signs an index.
 Run it in the Node container:
 
+The test also runs the workflow's own scan and promotion steps against the stubs, so it needs the UI dependencies.
+
 ```bash
-docker run --rm -v "$PWD":/src -w /src node:24-alpine \
-  sh -ec 'apk add --no-cache bash jq; node --test hack/tests/release-gates.test.js'
+docker run --rm -v "$PWD":/src -v workflows-ui-nm:/src/ui/node_modules -w /src node:24-alpine \
+  sh -ec 'apk add --no-cache bash jq; test -d ui/node_modules/yaml || yarn --cwd ui install --frozen-lockfile; \
+    node --test hack/tests/release-gates.test.js'
 ```
 
 For a failed staging on a real tag, push the release tag to a branch commit that is on the default branch and let the `release <component> image` job fail, for example after a scanner finding.

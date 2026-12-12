@@ -44,12 +44,14 @@ die() {
 }
 
 target="$image@$digest"
+# Docker treats a relative bind source as a named volume, so the SBOM would
+# be written into the volume instead of the evidence directory.
+mkdir -p "$evidence" "${cache:-$evidence/trivy-cache}"
+evidence=$(cd "$evidence" && pwd)
+cache_args=(-v "$(cd "${cache:-$evidence/trivy-cache}" && pwd):/root/.cache")
 record="$evidence/$component-$arch.json"
 sbom="$evidence/sbom-$component-$arch.cdx.json"
 rm -f "$record"
-mkdir -p "$evidence"
-cache_args=(-v "${cache:-$evidence/trivy-cache}:/root/.cache")
-mkdir -p "${cache:-$evidence/trivy-cache}"
 
 # Pull the immutable digest and confirm the daemon really holds that platform.
 docker pull --platform "linux/$arch" "$target" >&2
@@ -89,16 +91,19 @@ signature=$(cosign verify -o json \
 [[ $(jq -r --arg d "$digest" 'all(. == $d)' <<<"$signature") == true ]] \
   || die "no verified signature for $digest"
 
+# The attested predicate must be the SBOM that was just generated for this
+# digest, not an older or foreign document stored beside it.
 attestations=$(cosign verify-attestation -o json --type cyclonedx \
   --certificate-identity "$identity" --certificate-oidc-issuer "$issuer" \
-  "$target" 2>/dev/null | jq -cs --arg d "${digest#sha256:}" '
+  "$target" 2>/dev/null | jq -cs --arg d "${digest#sha256:}" --slurpfile sbom "$sbom" '
     [.[] | .payload | @base64d | fromjson
-     | {predicateType, digest: .subject[0].digest.sha256}]
+     | {predicateType, digest: .subject[0].digest.sha256,
+        sbom: ((.predicate | type) == "object" and .predicate == $sbom[0])}]
     | select(length > 0)')
 [[ $(jq -r --arg d "${digest#sha256:}" \
-  'all(.predicateType == "https://cyclonedx.org/bom" and .digest == $d)' \
+  'all(.predicateType == "https://cyclonedx.org/bom" and .digest == $d and .sbom)' \
   <<<"$attestations") == true ]] \
-  || die "no verified CycloneDX attestation for $digest"
+  || die "no verified CycloneDX attestation of this SBOM for $digest"
 
 jq -n \
   --arg component "$component" --arg image "$image" --arg arch "$arch" \
@@ -110,6 +115,7 @@ jq -n \
      scan: {scanner: $scanner, result: "passed"},
      sbom: {file: $sbom, format: "CycloneDX", sha256: $sbom_sha256},
      signature: {identity: $identity, issuer: $issuer, subject: $digest, verified: true},
-     attestation: {type: "https://cyclonedx.org/bom", subject: $digest, verified: true}
+     attestation: {type: "https://cyclonedx.org/bom", subject: $digest,
+                   sbom_sha256: $sbom_sha256, verified: true}
    }' > "$record"
 echo "Verified $target ($platform)"

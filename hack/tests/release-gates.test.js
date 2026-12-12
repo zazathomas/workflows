@@ -3,13 +3,14 @@
 // Deterministic release-gate simulations: docker and cosign are stubbed, so
 // nothing is pushed, pulled or signed.
 const assert = require('node:assert/strict');
-const {mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync, readFileSync, appendFileSync} = require('node:fs');
+const {mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync, readFileSync, appendFileSync, symlinkSync} = require('node:fs');
 const {spawnSync} = require('node:child_process');
 const {tmpdir} = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 
 const hack = path.resolve(__dirname, '..');
+const root = path.resolve(hack, '..');
 const image = 'ghcr.io/example/workflows';
 const identity = 'https://github.com/example/workflows/.github/workflows/release.yaml@refs/tags/4.1.6';
 const issuer = 'https://token.actions.githubusercontent.com';
@@ -43,10 +44,13 @@ case "$*" in
         {digest: "sha256:" + $amd, platform: {os: "linux", architecture: "amd64"}},
         {digest: "sha256:" + $arm, platform: {os: "linux", architecture: "arm64"}}]}'
     fi ;;
-  'pull '*) log "$*" ;;
+  'pull '*)
+    log "$*"
+    printf '%s\n' "\${3#linux/}" > "$RELEASE_GATE_STATE.pulled" ;;
   'image inspect '*)
     if [[ "$*" == *'{{.Os}}/{{.Architecture}}'* ]]; then
-      echo "\${platform:-linux/$RELEASE_GATE_ARCH}"
+      arch=$(cat "$RELEASE_GATE_STATE.pulled" 2>/dev/null || echo "$RELEASE_GATE_ARCH")
+      echo "\${platform:-linux/$arch}"
     else
       pulled=$(state '.pulled // empty')
       jq -n --arg p "\${pulled:-$image@$RELEASE_GATE_DIGEST}" '[$p]'
@@ -60,7 +64,8 @@ case "$*" in
       [[ $1 == *:/artifacts ]] && artifacts=$(printf '%s' "$1" | sed 's#:/artifacts$##')
       shift
     done
-    [[ -z $out || -z $artifacts ]] || printf '{"bomFormat":"CycloneDX"}\n' > "$artifacts/$(basename "$out")" ;;
+    [[ -z $out || -z $artifacts || "$(state '.sbomWrite // true')" == false ]] \
+      || printf '{"bomFormat":"CycloneDX"}\n' > "$artifacts/$(basename "$out")" ;;
   *) echo "unexpected docker call: $*" >&2; exit 99 ;;
 esac
 `;
@@ -72,7 +77,13 @@ log() { printf '%s\n' "$*" >> "$RELEASE_GATE_LOG"; }
 log "$*"
 digest=$(hex "\${!#}")
 case "$1" in
-  sign|attest) exit 0 ;;
+  sign) exit 0 ;;
+  attest)
+    # Remember the predicate so verify-attestation can return what was attested.
+    while [[ $# -gt 0 ]]; do
+      [[ $1 == --predicate ]] && printf '%s\n' "$2" > "$RELEASE_GATE_STATE.predicate"
+      shift
+    done ;;
   verify)
     subject=$(state '.signatureSubject // empty')
     jq -cn --arg d "$(hex "\${subject:-$digest}")" \
@@ -80,8 +91,16 @@ case "$1" in
   verify-attestation)
     subject=$(state ".attestationSubject.$RELEASE_GATE_ARCH // empty")
     type=$(state '.attestationType // "https://cyclonedx.org/bom"')
-    stmt=$(jq -cn --arg d "\${subject:-$digest}" --arg t "$type" \
-      '{subject: [{digest: {sha256: $d}}], predicateType: $t}')
+    # An attestation replays the attested SBOM, drops its predicate, or
+    # carries a different document, as the state file requests.
+    mode=$(state '.attestationPredicate // empty')
+    args=(--arg d "\${subject:-$digest}" --arg t "$type" --arg mode "$mode")
+    [[ -n $mode ]] || args+=(--slurpfile p "$(cat "$RELEASE_GATE_STATE.predicate")")
+    stmt=$(jq -cn "\${args[@]}" '
+      {subject: [{digest: {sha256: $d}}], predicateType: $t}
+      + if ($mode // "") == "missing" then {}
+        elif ($mode // "") == "mismatch" then {predicate: {bomFormat: "CycloneDX", version: 1}}
+        else {predicate: $p[0]} end')
     jq -cn --arg p "$stmt" '{payload: ($p | @base64), payloadType: "application/vnd.in-toto+json", signatures: []}' ;;
   *) echo "unexpected cosign call: $*" >&2; exit 99 ;;
 esac
@@ -127,7 +146,7 @@ function fixture(t) {
       assert.equal(result.status, 0, `${arch} verification: ${result.stderr}`);
     }
   };
-  return {dir, bin, log, state, calls, evidence, run, verify, promote, staged};
+  return {dir, bin, log, state, calls, evidence, run, verify, promote, staged, env};
 }
 
 test('six checks run per digest and only then is the index promoted and signed', t => {
@@ -284,4 +303,113 @@ test('the server entry point promotes with the same evidence gate', t => {
   assert.notEqual(f.run('promote-release-index.sh', ['--image', image, '--tag', 'bad tag',
     '--component', 'server', '--evidence-dir', f.evidence]).status, 0);
   assert.notEqual(f.verify('amd64', 'sha256:short').status, 0);
+});
+
+test('a relative evidence directory still receives the SBOM, which must exist and be attested', t => {
+  const f = fixture(t);
+  const workspace = path.join(f.dir, 'workspace');
+  mkdirSync(workspace);
+  // Run from a scratch directory so the relative bind sources are real.
+  const relative = spawnSync('bash', [path.join(hack, 'verify-release-image.sh'),
+    '--image', image, '--component', 'server', '--arch', 'amd64', '--digest', amd64,
+    '--identity', identity, '--issuer', issuer, '--evidence-dir', 'artifacts',
+    '--scanner-cache', 'scan-cache'
+  ], {cwd: workspace, env: {...f.env, RELEASE_GATE_ARCH: 'amd64', RELEASE_GATE_DIGEST: amd64}, encoding: 'utf8'});
+  assert.equal(relative.status, 0, relative.stderr);
+  // Bind sources must be absolute, or Docker would create named volumes.
+  const mounts = f.calls().filter(call => call.includes('--format cyclonedx'))[0];
+  assert.ok(mounts.includes(`-v ${workspace}/artifacts:/artifacts `), mounts);
+  assert.ok(mounts.includes(`-v ${workspace}/scan-cache:/root/.cache `), mounts);
+  assert.ok(existsSync(path.join(workspace, 'artifacts', 'sbom-server-amd64.cdx.json')));
+  assert.equal(f.calls().some(call => / -v (artifacts|scan-cache):/.test(call)), false);
+
+  f.state({sbomWrite: false});
+  let result = f.verify();
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /no CycloneDX SBOM for/);
+  assert.equal(f.calls().some(call => call.startsWith('sign')), false);
+  for (const fault of ['missing', 'mismatch']) {
+    f.state({attestationPredicate: fault});
+    result = f.verify();
+    assert.notEqual(result.status, 0, fault);
+    assert.match(result.stderr, /no verified CycloneDX attestation of this SBOM/);
+    assert.equal(existsSync(path.join(f.evidence, 'server-amd64.json')), false);
+  }
+  f.state({});
+  result = f.verify();
+  assert.equal(result.status, 0, result.stderr);
+  const record = JSON.parse(readFileSync(path.join(f.evidence, 'server-amd64.json'), 'utf8'));
+  assert.equal(record.attestation.sbom_sha256, record.sbom.sha256);
+});
+
+test('evidence whose attestation does not cover the retained SBOM is not promoted', t => {
+  const f = fixture(t);
+  f.staged();
+  const recordPath = path.join(f.evidence, 'server-arm64.json');
+  const record = JSON.parse(readFileSync(recordPath, 'utf8'));
+  writeFileSync(recordPath, JSON.stringify({
+    ...record, attestation: {...record.attestation, sbom_sha256: hex('d').replace('sha256:', '')}
+  }));
+  const result = f.promote();
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /incomplete or describes another image/);
+  assert.equal(f.calls().some(call => call.startsWith('buildx imagetools create --tag ')), false);
+});
+
+test('the workflow scan and promotion steps run as written against the stubs', t => {
+  let yaml;
+  try {
+    yaml = require(path.join(root, 'ui/node_modules/yaml'));
+  } catch {
+    t.skip('the workflow steps test needs the UI dependencies');
+    return;
+  }
+  const job = yaml.parse(readFileSync(path.join(root, '.github/workflows/release.yaml'), 'utf8')).jobs.image;
+  const step = name => job.steps.find(item => item.name === name).run;
+  const scanStep = step('Scan, sign and attest the exact platform digests');
+  const promoteStep = step('Promote and sign the verified index');
+  const f = fixture(t);
+  // The steps call hack/... relative to the working directory and write
+  // artifacts there, so run them from a scratch workspace that links hack.
+  const workspace = path.join(f.dir, 'workspace');
+  mkdirSync(workspace);
+  symlinkSync(hack, path.join(workspace, 'hack'));
+  const base = {
+    ...f.env,
+    IMAGE: image,
+    AMD64: amd64,
+    ARM64: arm64,
+    REPOSITORY: 'example/workflows',
+    REF_NAME: '4.1.6',
+    RUNNER_TEMP: f.dir
+  };
+  const stepEnv = component => ({...base, COMPONENT: component});
+  const run = (script, env) => spawnSync('bash', ['-ec', script], {cwd: workspace, env, encoding: 'utf8'});
+  for (const component of ['server', 'runner', 'broker']) {
+    rmSync(path.join(workspace, 'artifacts'), {recursive: true, force: true});
+    const scan = run(scanStep, stepEnv(component));
+    assert.equal(scan.status, 0, `${component} scan step: ${scan.stderr}`);
+    for (const [arch, digest] of [['amd64', amd64], ['arm64', arm64]]) {
+      const record = JSON.parse(readFileSync(path.join(workspace, 'artifacts', `${component}-${arch}.json`), 'utf8'));
+      assert.equal(record.digest, digest, `${component} ${arch} digest`);
+      assert.equal(record.signature.identity, identity, `${component} ${arch} identity`);
+    }
+    const smoke = f.calls().filter(call => call.includes(`--entrypoint argo-runner ${image}@${amd64} version`));
+    assert.equal(smoke.length, component === 'runner' ? 1 : 0, `${component} runner version smoke test`);
+    const promote = run(promoteStep, stepEnv(component));
+    assert.equal(promote.status, 0, `${component} promotion step: ${promote.stderr}`);
+    assert.ok(promote.stdout.includes(`Published ${image}:4.1.6@${index}`), promote.stdout);
+    assert.ok(f.calls().includes(`sign --yes ${image}@${index}`), `${component} index signature`);
+    assert.ok(f.calls().some(call => call.includes(`verify --certificate-identity ${identity}`) && call.endsWith(` ${image}@${index}`)),
+      `${component} index signature verification`);
+  }
+  // An unset platform digest stops the loop before any tool runs.
+  rmSync(path.join(workspace, 'artifacts'), {recursive: true, force: true});
+  const {AMD64, ...withoutAmd64} = base;
+  const before = f.calls().length;
+  const missing = run(scanStep, {...withoutAmd64, COMPONENT: 'server'});
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stderr, /AMD64: unbound variable/);
+  assert.equal(existsSync(path.join(workspace, 'artifacts', 'server-amd64.json')), false);
+  assert.deepEqual(f.calls().slice(before), []);
 });

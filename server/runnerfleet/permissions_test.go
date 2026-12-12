@@ -17,9 +17,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	authorizationv1 "k8s.io/api/authorization/v1"
-	"k8s.io/apimachinery/pkg/runtime"
-	kubefake "k8s.io/client-go/kubernetes/fake"
-	k8stesting "k8s.io/client-go/testing"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
 
 	"github.com/argoproj/argo-workflows/v4/runner/broker"
 	"github.com/argoproj/argo-workflows/v4/server/auth"
@@ -83,28 +82,52 @@ func (l *reviewLog) all() []string {
 	return slices.Clone(l.reviews)
 }
 
-// newCaller returns a request context whose fake API server answers the reviews argo-server
-// sends for a caller's fleet permissions, allowing exactly the granted actions in the
-// argoproj.io group. The handler's default check runs against it, so a test covers the
-// SelfSubjectAccessReviews argo-server really sends.
+// apiServer stands in for the API server the gatekeeper puts in a request context. It answers the
+// SelfSubjectAccessReviews argo-server sends for a caller's fleet permissions, allowing exactly
+// the granted actions in the argoproj.io group. It embeds a nil kubernetes.Interface: the handler
+// asks it for nothing else, and a call to anything else fails the test.
+type apiServer struct {
+	kubernetes.Interface
+	held    map[fleetGrant]bool
+	reviews *reviewLog
+}
+
+func (a *apiServer) AuthorizationV1() authorizationv1.AuthorizationV1Interface { return reviewsOf{a} }
+
+// reviewsOf answers only self-reviews; the other two authorization reviews are never sent for a
+// fleet action, so they are not implemented.
+type reviewsOf struct{ api *apiServer }
+
+func (r reviewsOf) SelfSubjectAccessReviews() authorizationv1.SelfSubjectAccessReviewsInterface {
+	return selfReviews{r.api}
+}
+func (reviewsOf) SelfSubjectRulesReviews() authorizationv1.SelfSubjectRulesReviewsInterface {
+	return nil
+}
+func (reviewsOf) SubjectAccessReviews() authorizationv1.SubjectAccessReviewsInterface { return nil }
+
+type selfReviews struct{ api *apiServer }
+
+func (s selfReviews) Create(_ context.Context, review *authorizationv1.SelfSubjectAccessReview, _ metav1.CreateOptions) (*authorizationv1.SelfSubjectAccessReview, error) {
+	attrs := review.Spec.ResourceAttributes
+	s.api.reviews.record(attrs)
+	allowed := attrs.Group == "argoproj.io" && s.api.held[fleetGrant{attrs.Verb, attrs.Resource, attrs.Namespace}]
+	return &authorizationv1.SelfSubjectAccessReview{
+		Status: authorizationv1.SubjectAccessReviewStatus{Allowed: allowed},
+	}, nil
+}
+
+// newCaller returns a request context that carries a caller's fleet permissions the way the
+// gatekeeper does, with an API server that answers the reviews for them. The handler's default
+// check runs against it, so a test covers the SelfSubjectAccessReviews argo-server really sends.
 func newCaller(t *testing.T, granted ...fleetGrant) (context.Context, *reviewLog) {
 	t.Helper()
 	held := map[fleetGrant]bool{}
 	for _, grant := range granted {
 		held[grant] = true
 	}
-	log := &reviewLog{}
-	kube := kubefake.NewClientset()
-	kube.AddReactor("create", "selfsubjectaccessreviews", func(action k8stesting.Action) (bool, runtime.Object, error) {
-		review := action.(k8stesting.CreateAction).GetObject().(*authorizationv1.SelfSubjectAccessReview)
-		attrs := review.Spec.ResourceAttributes
-		log.record(attrs)
-		allowed := attrs.Group == "argoproj.io" && held[fleetGrant{attrs.Verb, attrs.Resource, attrs.Namespace}]
-		return true, &authorizationv1.SelfSubjectAccessReview{
-			Status: authorizationv1.SubjectAccessReviewStatus{Allowed: allowed},
-		}, nil
-	})
-	return context.WithValue(logging.TestContext(t.Context()), auth.KubeKey, kube), log
+	api := &apiServer{held: held, reviews: &reviewLog{}}
+	return context.WithValue(logging.TestContext(t.Context()), auth.KubeKey, api), api.reviews
 }
 
 // fleetBroker starts a broker that answers every fleet request with its pool name and counts
@@ -266,7 +289,7 @@ func TestFleetActionsFollowTheCaller(t *testing.T) {
 		h.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, method, PathPrefix+path, strings.NewReader(body)))
 		return rec
 	}
-	const (
+	var (
 		drain       = "/pools/builds/build/workers/" + workerID + "/drain"
 		revoke      = "/pools/builds/build/workers/" + workerID + "/revoke"
 		credentials = "/pools/builds/build/credentials"

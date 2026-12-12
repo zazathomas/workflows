@@ -50,9 +50,9 @@ const (
 	maxMissingJobRetries = 30
 	// defaultFleetTimeout bounds one broker fleet request, so a slow broker delays the
 	// Runner Fleet page by at most this long; fleetConcurrency brokers are asked at once.
-	defaultFleetTimeout  = 4 * time.Second
-	defaultFleetFetches  = 16
-	fleetSnapCacheTTL    = 2 * time.Second
+	defaultFleetTimeout = 4 * time.Second
+	defaultFleetFetches = 16
+	fleetSnapCacheTTL   = 2 * time.Second
 )
 
 type cachedPoolSnapshot struct {
@@ -67,7 +67,7 @@ type PoolSnapshot struct {
 	// Permissions belongs to the caller of the response this snapshot is written to. The cache
 	// keeps its copies without them.
 	Permissions Permissions `json:"permissions"`
-	Error       string     `json:"error,omitempty"`
+	Error       string      `json:"error,omitempty"`
 }
 
 // FleetResponse is returned by GET /api/v1/extensions/runner-fleet.

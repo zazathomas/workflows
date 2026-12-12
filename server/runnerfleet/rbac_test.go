@@ -1,6 +1,7 @@
 package runnerfleet
 
 import (
+	"bufio"
 	"bytes"
 	"errors"
 	"io"
@@ -26,7 +27,7 @@ func readFleetRBAC(t *testing.T) ([]*rbacv1.Role, []*rbacv1.RoleBinding) {
 	require.NoError(t, err)
 	var roles []*rbacv1.Role
 	var bindings []*rbacv1.RoleBinding
-	reader := utilyaml.NewYAMLReader(bytes.NewReader(raw))
+	reader := utilyaml.NewYAMLReader(bufio.NewReader(bytes.NewReader(raw)))
 	for {
 		document, err := reader.Read()
 		if errors.Is(err, io.EOF) {
@@ -112,8 +113,11 @@ func TestFleetRBACRoleMatrix(t *testing.T) {
 			assert.Equal(t, want[i], roleAllows(role, action.verb, "argoproj.io", action.resource),
 				"role %s, %s %s", role.Name, action.verb, action.resource)
 		}
-		// Task sets are resources of the argoproj.io group and the rest are core resources.
-		groups := map[string]string{"workflowtasksets": "argoproj.io", "workflowtasksets/status": "argoproj.io", "workflowtaskresults": "argoproj.io", "workflows": "argoproj.io", "workflowtemplates": "argoproj.io"}
+		// Task sets and workflows are resources of the argoproj.io group; the rest are core resources.
+		groups := map[string]string{
+			"workflowtasksets": "argoproj.io", "workflowtasksets/status": "argoproj.io",
+			"workflowtaskresults": "argoproj.io", "workflows": "argoproj.io", "workflowtemplates": "argoproj.io",
+		}
 		for _, operation := range unrelated {
 			assert.False(t, roleAllows(role, operation.verb, groups[operation.resource], operation.resource),
 				"role %s grants %s %s", role.Name, operation.verb, operation.resource)

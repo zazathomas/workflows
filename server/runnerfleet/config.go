@@ -48,7 +48,7 @@ type BrokerConfig struct {
 	URL       string `json:"url"`
 	// Mode is "read-only" or "managed". It is omitted only by a configuration written before
 	// modes existed, which argo-server accepts with a startup warning.
-	Mode       string `json:"mode,omitempty"`
+	Mode      string `json:"mode,omitempty"`
 	TokenFile string `json:"tokenFile,omitempty"`
 	Token     string `json:"token,omitempty"`
 	// WriteTokenFile and WriteToken carry the token for the calls that change broker state (drain,

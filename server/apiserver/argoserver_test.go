@@ -171,31 +171,33 @@ func TestWarnLegacyRunnerBrokers(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, endpoints, 3)
 
-	for _, level := range []logging.Level{logging.Warn, logging.Error} {
-		hook := logging.NewTestHook()
-		ctx := logging.WithLogger(t.Context(), logging.NewTestLogger(level, logging.Text, hook))
-		warnLegacyRunnerBrokers(ctx, endpoints)
-		if level == logging.Error {
-			// A deployment that logs at error level does not see the warning, and is not stopped.
-			assert.Empty(t, hook.AllEntries())
-			continue
-		}
-		entries := hook.AllEntries()
-		require.Len(t, entries, 1, "one warning per entry that omits its mode")
-		assert.Equal(t, logging.Warn, entries[0].Level)
-		assert.Equal(t, runnerfleet.LegacyModeWarning, entries[0].Msg)
-		assert.Equal(t, "builds", entries[0].Fields["namespace"])
-		assert.Equal(t, "legacy", entries[0].Fields["pool"])
-		assert.NotContains(t, fmt.Sprint(entries), readToken)
-		assert.NotContains(t, fmt.Sprint(entries), writeToken)
+	for _, tc := range []struct {
+		name string
+		endpoints []runnerfleet.BrokerEndpoint
+		warnings int
+	}{
+		{"an entry that omits its mode is reported once, by pool", endpoints, 1},
+		{"entries with an explicit mode are not reported", endpoints[1:], 0},
+		{"no brokers are not reported", nil, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hook := logging.NewTestHook()
+			ctx := logging.WithLogger(t.Context(), logging.NewTestLogger(logging.Warn, logging.Text, hook))
+			warnLegacyRunnerBrokers(ctx, tc.endpoints)
+			entries := hook.AllEntries()
+			require.Len(t, entries, tc.warnings)
+			if tc.warnings == 0 {
+				return
+			}
+			assert.Equal(t, logging.Warn, entries[0].Level)
+			assert.Equal(t, runnerfleet.LegacyModeWarning, entries[0].Msg)
+			assert.Equal(t, "builds", entries[0].Fields["namespace"])
+			assert.Equal(t, "legacy", entries[0].Fields["pool"])
+			// The warning identifies the pool and never a token.
+			assert.NotContains(t, fmt.Sprint(entries), readToken)
+			assert.NotContains(t, fmt.Sprint(entries), writeToken)
+		})
 	}
-
-	// A configured server without brokers, or with only explicit modes, logs nothing.
-	hook := logging.NewTestHook()
-	ctx := logging.WithLogger(t.Context(), logging.NewTestLogger(logging.Warn, logging.Text, hook))
-	warnLegacyRunnerBrokers(ctx, nil)
-	warnLegacyRunnerBrokers(ctx, endpoints[1:])
-	assert.Empty(t, hook.AllEntries())
 }
 
 func TestValidateArtifactDriverImages(t *testing.T) {

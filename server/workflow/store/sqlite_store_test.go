@@ -408,7 +408,7 @@ func TestStoreRejectsNonWorkflowObjectsWithoutRepeatingThem(t *testing.T) {
 	// repeat the whole object, parameters included. Formatting a string repeats it verbatim. A nil
 	// *Workflow has the right type but no fields to read.
 	wf := generateWorkflow(now, 0)
-	wf.Spec.Arguments.Parameters = wfv1.Parameters{{Name: "token", Value: wfv1.AnyStringPtr(secretMarker)}}
+	wf.Spec.Arguments.Parameters = []wfv1.Parameter{{Name: "token", Value: wfv1.AnyStringPtr(secretMarker)}}
 	for _, tc := range []struct {
 		name    string
 		obj     any

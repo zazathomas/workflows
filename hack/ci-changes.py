@@ -88,8 +88,10 @@ def classify_file(path: str) -> set[str]:
     if path.startswith("ui/"):
         return {"ui", "image"}
 
-    if path == "hack/tests/ci-workflows.test.js":
+    if path in ("hack/tests/ci-workflows.test.js", "hack/tests/release-gates.test.js"):
         return {"ui"}
+    if path in ("hack/verify-release-image.sh", "hack/promote-release-index.sh", "hack/promote-server-index.sh"):
+        return {"server", "ui"}
     if path in CONTRACT_FILES:
         return {"server", "contract"}
     if path in RUNNER_HACK_FILES:

@@ -78,14 +78,14 @@ The test also runs the workflow's own scan and promotion steps against the stubs
 
 ```bash
 docker run --rm -v "$PWD":/src -v workflows-ui-nm:/src/ui/node_modules -w /src node:24-alpine \
-  sh -ec 'apk add --no-cache bash jq; test -d ui/node_modules/yaml || yarn --cwd ui install --frozen-lockfile; \
+  sh -ec 'apk add --no-cache git bash jq; test -d ui/node_modules/yaml || yarn --cwd ui install --frozen-lockfile; \
     node --test hack/tests/release-gates.test.js'
 ```
 
-For a failed staging on a real tag, push the release tag to a branch commit that is on the default branch and let the `release <component> image` job fail, for example after a scanner finding.
-The job log names the failing check and the digest, the evidence artifact is absent, and the tag stays unpublished for that component.
-Fix the cause and re-run the failed job, which stages new digests and verifies them.
-Staged digests without a tag remain in the registry as untagged manifests and are not deployable by tag.
+For a registry rehearsal, use an isolated staging repository, a disposable tag and the same two platform digests throughout.
+Run the verification steps with the staging identity and issuer, then remove one platform’s JSON evidence record from the staging workspace.
+Run the promotion step and confirm that it exits with a missing-evidence error and that `docker buildx imagetools inspect IMAGE:TAG` still reports no such tag.
+Do not push a production tag to test a refusal: other components can still publish independently.
 
 ## Practicalities
 
@@ -106,5 +106,6 @@ Each image's tag records only which release produced the image, so deploy `IMAGE
 3. Roll the server, runner, and broker back together, so all three images come from one release.
 4. Drain the broker before you return to a previous server image, as [the broker guide](runner-broker.md) describes.
 
-A tag whose verification fails in the release workflow is not published, so it is not a rollback target.
+If verification fails after promotion, the tag may exist without a verified index signature.
+Never use that tag as a rollback target.
 Never roll back to an image without a verified signature and attestation.

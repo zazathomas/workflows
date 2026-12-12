@@ -15,7 +15,8 @@ Requires PostgreSQL, as every broker pool does.
 - A request that can never be satisfied fails the job with the reason in the node message, as before: an unknown credential name, an allowlist that excludes the workflow, two credentials that define the same variable, or a broker without a key.
 - A credential that cannot be decrypted right now delays the job: no attempt is spent, no lease is taken, and the worker's claim moves on to the next job.
 - A database error or a cancelled claim records nothing and leaves the job queued.
-- The key management service is called at most `5s` per claim, so a hanging provider delays that job and not the worker's whole request.
+- The broker allows up to five seconds to prepare each candidate’s keys.
+  A single claim can examine several candidates.
 
 A delayed job counts as queued and stays subject to its deadline and to `BROKER_INTEREST_SECONDS`.
 A credential nobody repairs therefore ends with the job expiring like any other queued step, with `remote deadline expired` or `Argo stopped polling the remote step` in the node message.
@@ -30,7 +31,8 @@ The wait grows per job and is bounded.
 | Each further failure | 30 seconds |
 
 Each wait is shortened by a jitter fixed by the job ID, down to half the listed value, and is never set later than the job's deadline.
-The claim asks the key management service once per failure, so a long outage costs one call per blocked job per wait, not one per worker poll.
+Workers skip the job until its retry time.
+Concurrent workers can contact the provider before the first delay commits.
 Jobs of one workflow that fail together retry at staggered times.
 
 ## Recognising a delayed job
@@ -51,7 +53,7 @@ The fleet view (`GET /v1/admin/fleet`, the Runner Fleet page, and any reader wit
 | `retryAt` | When the broker next tries the job's credentials. It is cleared on the claim that hands the job out. |
 
 The reason is a fixed text: it names no credential, no value and no provider message.
-`retryAt` may lie in the past while the broker waits for a worker to ask again; it is the time of the last recorded retry.
+`retryAt` may lie in the past while the broker waits for a worker to ask again; it marks the earliest time the next attempt can start.
 The two fields are omitted from jobs that are not delayed, so a reader written before this change still works.
 
 ## Recovery
@@ -78,7 +80,8 @@ ALTER TABLE runner_broker_jobs ADD COLUMN IF NOT EXISTS blocked_reason text NOT 
 ALTER TABLE runner_broker_jobs ADD COLUMN IF NOT EXISTS retry_at timestamptz;
 ```
 
-It rewrites no rows and holds no long lock on a busy table.
+PostgreSQL takes a table lock for the schema change.
+Schedule the migration when no long-running transaction blocks it.
 Existing jobs read as not delayed.
 You can run it more than once and you can start replicas of the new image one at a time.
 
@@ -88,7 +91,6 @@ You can run it more than once and you can start replicas of the new image one at
    No schema change is needed: the previous image ignores the two columns, and every statement it runs names its columns explicitly.
 2. Accept the previous behaviour for jobs that were delayed.
    The previous image does not read `retry_at`, so it selects such a job as soon as it is eligible; if its credentials still cannot be decrypted, every claim on that replica fails with `503` until the provider recovers.
-   Clear the delay first if you prefer that the jobs fail or expire visibly: `UPDATE runner_broker_jobs SET blocked_reason='', retry_at=NULL WHERE scope='<namespace>/<pool>' AND result IS NULL;`
 3. Leave the columns in place.
    Dropping them is not needed for rollback and loses the record of which jobs were waiting; a later upgrade would add them again with every job reading as not delayed.
    If your database policy requires the schema to match the running image exactly, drop them only after every replica runs the previous image: `ALTER TABLE runner_broker_jobs DROP COLUMN retry_at, DROP COLUMN blocked_reason;`

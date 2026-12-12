@@ -78,6 +78,16 @@ class CiChangesTest(unittest.TestCase):
             {"server": False, "ui": True, "contract": False, "runner": False, "image": False},
         )
 
+    def test_release_gate_changes_run_node_tests(self):
+        for path in (
+            "hack/tests/release-gates.test.js",
+            "hack/verify-release-image.sh",
+            "hack/promote-release-index.sh",
+            "hack/promote-server-index.sh",
+        ):
+            with self.subTest(path=path):
+                self.assertTrue(ci_changes.build_outputs("pull_request", [path])["ui"])
+
     def test_unrecognized_path_fails_safe_to_all_true(self):
         self.assertEqual(
             ci_changes.build_outputs("pull_request", ["new-subsystem/main.go"]),

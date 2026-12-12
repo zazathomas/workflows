@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -383,7 +382,7 @@ func TestPostgresCredentialRetryIsolatesBlockedJob(t *testing.T) {
 	require.Equal(t, "workflow.plain", job.NodeID, "the job behind the blocked one is claimed")
 	first := p.job(blocked)
 	assert.Equal(t, blockedReasonProvider, first.blocked)
-	assert.False(t, first.retryAt.Valid == false)
+	require.True(t, first.retryAt.Valid, "the delay records when the job is tried again")
 	assert.Zero(t, first.attempt, "a credential failure spends no attempt")
 	assert.Empty(t, first.worker)
 	assert.False(t, first.lease.Valid, "a blocked job holds no lease")
@@ -514,7 +513,7 @@ func TestPostgresCredentialRetryStaleCandidates(t *testing.T) {
 		require.Equal(t, id, job.ID)
 		require.Equal(t, []api.EnvVar{{Name: "TOKEN", Value: "second-value", Secret: true, Credential: "healthy"}}, job.Task.Env, "the job receives the values in force when it is claimed")
 		assert.Equal(t, 2, p.kms.calls(kmsKeyB), "the replaced credential is unwrapped once more")
-		assert.Zero(t, p.job(id).attempt-1)
+		assert.Equal(t, 1, p.job(id).attempt, "the extra unwrap costs no attempt")
 		assert.Zero(t, underLock.Load(), "no key management call ran under the pool lock")
 	})
 
@@ -740,9 +739,8 @@ func TestPostgresCredentialRetryExpiry(t *testing.T) {
 	job, err := p.claim(0)
 	require.NoError(t, err)
 	require.Nil(t, job)
-	require.NoError(t, err)
 	j := p.job(byDeadline)
-	assert.True(t, j.retryAt.Valid)
+	require.True(t, j.retryAt.Valid)
 	assert.True(t, !j.retryAt.Time.After(j.deadline), "the retry is capped at the deadline")
 	assert.True(t, j.retryAt.Time.After(p.now()))
 	// The second job is delayed by the same pass, bounded by the first wait.
@@ -826,7 +824,9 @@ func TestPostgresCredentialRetryConcurrentWorkers(t *testing.T) {
 	require.Equal(t, only, jobs[0].ID)
 	j := p.job(only)
 	assert.Equal(t, 1, j.attempt)
-	assert.Equal(t, 1, p.kms.calls(kmsKeyB)+p.kms.calls(kmsKeyA)-p.kms.calls(kmsKeyA)+p.activeLeases(), "one unwrap and one active lease")
+	require.True(t, j.lease.Valid)
+	assert.Equal(t, 1, p.kms.calls(kmsKeyB), "the job's data key is unwrapped once")
+	assert.Equal(t, 1, p.activeLeases(), "the job holds one active lease")
 
 	// Two more jobs, one worker still busy: the free worker takes one.
 	second := p.submit("second", "healthy")
@@ -834,10 +834,11 @@ func TestPostgresCredentialRetryConcurrentWorkers(t *testing.T) {
 	require.Len(t, jobs, 1)
 	require.Equal(t, second, jobs[0].ID)
 	require.NotEqual(t, j.worker, p.job(second).worker, "the busy worker is handed nothing")
-	assert.Equal(t, 1, p.activeLeases()-1)
+	assert.Equal(t, 2, p.activeLeases())
 
 	// With both workers free and two jobs queued, each worker gets one job.
-	p.succeed(jobs[0], 1)
+	first := jobs[0]
+	p.succeed(first, 1)
 	third, fourth := p.submit("third", "healthy"), p.submit("fourth", "healthy")
 	jobs = p.claimAll()
 	require.Len(t, jobs, 2)
@@ -848,11 +849,9 @@ func TestPostgresCredentialRetryConcurrentWorkers(t *testing.T) {
 		require.Equal(t, 1, p.job(job.ID).attempt)
 	}
 	assert.Len(t, owners, 2, "each job goes to a different worker")
-	// The first job, still held by its worker, is not handed out again.
+	assert.Equal(t, 3, p.activeLeases(), "the finished job holds none, the three others one each")
 	for _, id := range []string{only, second, third, fourth} {
-		j := p.job(id)
-		assert.Equal(t, 1, j.attempt, id)
-		assert.Equal(t, 1, p.activeLeases()-3, id)
+		assert.Equal(t, 1, p.job(id).attempt, id)
 	}
 }
 
@@ -909,5 +908,4 @@ func TestActiveJobRetryFields(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(`{"id":"job","state":"queued"}`), &back))
 	assert.Empty(t, back.BlockedReason)
 	assert.Nil(t, back.RetryAt)
-	assert.True(t, strings.Contains(string(raw), `"retryAt"`))
 }

@@ -398,7 +398,7 @@ func measureClaims(t *testing.T, s *harness.Session, ctx context.Context, counti
 	w.Fact("leased_jobs_at_start", strconv.Itoa(held), "count")
 	w.Fact("finished_jobs", strconv.Itoa((size-held)/2), "count")
 
-	var completed, claimed atomic.Int64
+	var completed, claimed, empties atomic.Int64
 	var seen sync.Map
 	monitor := startMonitor(raw, f.scope)
 	err := w.Run(harness.Run{Operations: ops, Concurrency: workers, Probes: []harness.Probe{
@@ -428,20 +428,34 @@ func measureClaims(t *testing.T, s *harness.Session, ctx context.Context, counti
 			Read:       func() float64 { return counted.bytes(false) },
 		},
 		{
+			Name: "empty_claims", Unit: "count/op",
+			Collection: "claims that found no job for the worker while jobs were open, because other workers claimed the jobs each pass examined",
+			Read:       func() float64 { return float64(empties.Load()) },
+		},
+		{
 			Name: "jobs_completed", Unit: "count/op", Gate: true,
 			Collection: "claims whose result the broker accepted",
 			Read:       func() float64 { return float64(completed.Load()) },
 		},
 	}, Op: func(worker, _ int) error {
 		server := servers[worker%len(servers)]
-		job, err := server.claim(ctx, f.workers[worker])
-		if err != nil {
-			return err
-		}
-		if job == nil {
-			var live, owned int
-			raw.QueryRow(`SELECT count(*), count(*) FILTER(WHERE worker=$2) FROM runner_broker_jobs WHERE scope=$1 AND result IS NULL AND lease>clock_timestamp()`, f.scope, f.workers[worker]).Scan(&live, &owned)
-			return fmt.Errorf("the worker was handed no job (pool at %d of %d live leases, worker owns %d) while %d jobs were open: %s", live, held+workers, owned, queued(t, raw, f.scope), whyUnclaimable(t, raw, f.scope, f.workers[worker]))
+		// A claim may come back empty while other workers hold the jobs it
+		// examined; a worker then asks again, as a runner does.
+		var job *api.JobSpec
+		for try := 0; ; try++ {
+			var err error
+			job, err = server.claim(ctx, f.workers[worker])
+			if err != nil {
+				return err
+			}
+			if job != nil {
+				break
+			}
+			if try >= 200 {
+				return fmt.Errorf("the worker was handed no job (pool at %d of %d live leases) after %d claims while %d jobs were open: %s",
+					liveLeases(t, raw, f.scope, f.workers[worker]), held+workers, try+1, queued(t, raw, f.scope), whyUnclaimable(t, raw, f.scope, f.workers[worker]))
+			}
+			empties.Add(1)
 		}
 		if _, twice := seen.LoadOrStore(job.ID, true); twice {
 			return fmt.Errorf("job %s was handed out twice", job.ID)
@@ -510,6 +524,14 @@ func measureSubmit(t *testing.T, s *harness.Session, ctx context.Context, counti
 }
 
 // queued is how many jobs of the pool have no result.
+// liveLeases is how many jobs of the pool hold a live lease.
+func liveLeases(t *testing.T, raw *sql.DB, scope, worker string) int {
+	t.Helper()
+	var count int
+	require.NoError(t, raw.QueryRow(`SELECT count(*) FROM runner_broker_jobs WHERE scope=$1 AND result IS NULL AND lease>clock_timestamp()`, scope).Scan(&count))
+	return count
+}
+
 func queued(t *testing.T, raw *sql.DB, scope string) int {
 	t.Helper()
 	var n int

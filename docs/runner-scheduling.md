@@ -46,8 +46,11 @@ The text never contains a workflow, node, worker, credential or provider message
 | `credential-unavailable` | The job waits for a credential the broker cannot decrypt right now. |
 | `retry-delayed` | The job waits for a retry time the broker set. |
 
-A credential delay is reported before worker state, because the job would still wait after a worker became free.
-The existing `blockedReason` and `retryAt` fields stay on a delayed job, and a job that a compatible idle worker could take carries no scheduling reason.
+A future `retryAt` is reported first as `retry-delayed`, because the deadline is why the job cannot be claimed yet.
+The persisted `blockedReason` stays on the same job, so the credential context remains visible beside the retry time.
+Once that deadline passes and before a worker claims the job, the same row reports `credential-unavailable` until the next claim delays it again.
+Both are reported before worker state, because the job would still wait after a worker became free.
+A queued job that a compatible idle worker could take carries no scheduling reason.
 The reasons in a pool snapshot are scoped to that broker's namespace and pool, and argo-server returns the pool only to a caller allowed to view it.
 
 ## Older brokers and servers

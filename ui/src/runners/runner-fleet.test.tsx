@@ -859,6 +859,61 @@ describe('scheduling explanations', () => {
         expect(within(unknown).getByText('Queued')).toBeVisible();
     });
 
+    test('prioritizes a pending retry deadline and keeps the credential context', async () => {
+        const pendingPool: SchedulingPoolSnapshot = {
+            ...samplePool,
+            health: {...samplePool.health, activeJobs: 0, queuedJobs: 2, concurrency: 4, effectiveCapacity: 4, queueAgeSeconds: 30},
+            activeJobs: [
+                {
+                    ...queuedJob,
+                    id: 'job-pending',
+                    workflowName: 'pending-retry',
+                    blockedReason: 'credential provider unavailable',
+                    retryAt: '2026-04-01T12:00:45Z',
+                    schedulingReason: 'retry-delayed'
+                },
+                {
+                    ...queuedJob,
+                    id: 'job-due',
+                    workflowName: 'due-retry',
+                    blockedReason: 'credential provider unavailable',
+                    retryAt: '2026-04-01T12:00:10Z',
+                    schedulingReason: 'credential-unavailable'
+                }
+            ],
+            scheduling: {
+                lockWaitMillis: 0,
+                lockAcquisitions: 0,
+                transactionMillis: 0,
+                transactions: 0,
+                claims: 0,
+                emptyClaims: 0,
+                activeLeases: 0,
+                kmsLatencyMillis: 0,
+                kmsCalls: 0,
+                reasons: {'retry-delayed': 1, 'credential-unavailable': 1}
+            },
+            permissions: VIEWER
+        };
+        jest.spyOn(services.runnerFleet, 'getFleet').mockResolvedValue({configured: true, pools: [pendingPool]});
+        renderFleet();
+
+        const table = await screen.findByRole('table', {name: 'Active and queued jobs'});
+        const pending = jobRow(table, 'pending-retry');
+        expect(within(pending).getByText('Credential provider unavailable')).toBeVisible();
+        expect(within(pending).getByText('Waiting to retry')).toBeVisible();
+        expect(within(pending).getByText('Next retry in 15s')).toBeVisible();
+
+        const due = jobRow(table, 'due-retry');
+        expect(within(due).getByText('Credential provider unavailable')).toBeVisible();
+        expect(within(due).getByText('Retry due at the next worker claim')).toBeVisible();
+        expect(within(due).queryByText('Waiting to retry')).not.toBeInTheDocument();
+
+        const reasons = screen.getByRole('list', {name: 'Queued job reasons for build'});
+        expect(within(reasons).getByText('Waiting to retry').closest('li')).toHaveTextContent('1');
+        expect(within(reasons).getByText('Credential unavailable').closest('li')).toHaveTextContent('1');
+    });
+
     test('falls back to configured capacity and the listed jobs for an older broker', async () => {
         const olderPool: SchedulingPoolSnapshot = {
             ...samplePool,

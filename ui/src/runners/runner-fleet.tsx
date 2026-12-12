@@ -715,7 +715,11 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                                         <tbody>
                                             {jobRows.map(({namespace: ns, pool, job, hostname, serverTime}) => {
                                                 const delay = describeJobDelay(job, serverTime);
-                                                const reason = delay ? null : schedulingReasonText(job.schedulingReason);
+                                                // A pending retry is shown beside the credential reason, so the
+                                                // deadline is visible without hiding why the job waits. Once the
+                                                // deadline passes, the credential reason alone is enough.
+                                                const scheduling = schedulingReasonText(job.schedulingReason);
+                                                const reason = !delay || job.schedulingReason === 'retry-delayed' ? scheduling : null;
                                                 const age = job.state === 'queued' ? jobQueueAgeSeconds(job, serverTime) : undefined;
                                                 return (
                                                     <tr key={job.id}>

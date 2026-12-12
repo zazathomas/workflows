@@ -170,14 +170,18 @@ func queueAgeSeconds(jobs []ActiveJob, now time.Time) float64 {
 
 // jobSchedulingReason explains why a queued job is not claimable right now,
 // using the bounded set above, or returns "" for a job a compatible idle
-// worker could take. A credential delay is reported before the pool's worker
-// state: the job would still wait after a worker became free.
+// worker could take. A future retry time comes first: while a credential
+// delay is pending, the job's wait is the retry deadline, and its
+// blockedReason still carries the credential context. Once that deadline has
+// passed and the job waits for the next claim, the credential reason remains.
+// Either comes before the pool's worker state, because the job would still
+// wait after a worker became free.
 func jobSchedulingReason(job ActiveJob, workers []WorkerStatus, concurrency, activeLeases int, now time.Time) string {
-	if job.BlockedReason != "" {
-		return reasonCredentialUnavailable
-	}
 	if job.RetryAt != nil && job.RetryAt.After(now) {
 		return reasonRetryDelayed
+	}
+	if job.BlockedReason != "" {
+		return reasonCredentialUnavailable
 	}
 	online, draining, free := 0, 0, false
 	for _, w := range workers {

@@ -42,8 +42,20 @@ func TestJobSchedulingReason(t *testing.T) {
 		{name: "matching workers drain", job: queued("native"), workers: []WorkerStatus{draining}, concurrency: 2, want: reasonDraining},
 		{name: "the pool holds every lease", job: queued("native"), workers: []WorkerStatus{worker("native")}, concurrency: 2, activeLeases: 2, want: reasonPoolFull},
 		{name: "every compatible worker is busy", job: queued("native"), workers: []WorkerStatus{busy}, concurrency: 2, want: reasonBusy},
-		{name: "a credential delay comes before worker state", job: ActiveJob{State: "queued", CreatedAt: now, Capabilities: []string{"native"}, BlockedReason: blockedReasonProvider}, workers: []WorkerStatus{worker("native")}, concurrency: 2, want: reasonCredentialUnavailable},
-		{name: "a future retry time delays the job", job: func() ActiveJob {
+		{name: "a credential delay without a retry time comes before worker state", job: ActiveJob{State: "queued", CreatedAt: now, Capabilities: []string{"native"}, BlockedReason: blockedReasonProvider}, workers: []WorkerStatus{worker("native")}, concurrency: 2, want: reasonCredentialUnavailable},
+		{name: "a pending credential retry is retry-delayed", job: func() ActiveJob {
+			job := queued("native")
+			at := now.Add(time.Second)
+			job.RetryAt, job.BlockedReason = &at, blockedReasonProvider
+			return job
+		}(), workers: []WorkerStatus{worker("native")}, concurrency: 2, want: reasonRetryDelayed},
+		{name: "a credential retry past its deadline is credential-unavailable", job: func() ActiveJob {
+			job := queued("native")
+			at := now.Add(-time.Second)
+			job.RetryAt, job.BlockedReason = &at, blockedReasonProvider
+			return job
+		}(), workers: []WorkerStatus{worker("native")}, concurrency: 2, want: reasonCredentialUnavailable},
+		{name: "a future retry time without a credential delay is retry-delayed", job: func() ActiveJob {
 			job := queued("native")
 			at := now.Add(time.Second)
 			job.RetryAt = &at

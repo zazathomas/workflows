@@ -245,7 +245,9 @@ func (s *workflowServer) ListWorkflows(ctx context.Context, req *workflowpkg.Wor
 	// pages themselves, one row at a time.
 	var archivedCount int64
 	if options.ShowRemainingItemCount {
-		archivedCount, err = s.wfArchive.CountWorkflows(ctx, options)
+		// The total must be exact: the archive's optimized deep-offset count is an estimate, so the
+		// page's limit and offset are left out of the request.
+		archivedCount, err = s.wfArchive.CountWorkflows(ctx, options.WithOffset(0).WithLimit(0))
 		if err != nil {
 			return nil, sutils.ToStatusError(err, codes.Internal)
 		}

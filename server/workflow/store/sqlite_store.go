@@ -124,12 +124,16 @@ func (s *SQLiteStore) Close() error {
 	return s.pool.Close()
 }
 
+// ListWorkflows returns the workflows matching the options. A stored workflow whose JSON does not
+// decode is logged and left out rather than failing the whole list.
 func (s *SQLiteStore) ListWorkflows(ctx context.Context, namespace, nameFilter, createdAfter, finishedBefore string, listOptions metav1.ListOptions) (*wfv1.WorkflowList, error) {
 	options, err := sutils.BuildListOptions(listOptions, namespace, "", nameFilter, createdAfter, finishedBefore)
 	if err != nil {
 		return nil, err
 	}
-	query := `select workflow from argo_workflows
+	// The identity columns are read alongside the JSON: they were written from the Kubernetes object's
+	// metadata rather than decoded from the JSON, so they still identify a row whose JSON does not decode.
+	query := `select workflow, uid, name, namespace from argo_workflows
 where instanceid = ?
 `
 	args := []any{s.instanceService.InstanceID()}
@@ -139,7 +143,7 @@ where instanceid = ?
 		return nil, err
 	}
 
-	var rawWorkflows []string
+	var rows []storedWorkflowRow
 	if err := func() error {
 		s.mtx.RLock()
 		defer s.mtx.RUnlock()
@@ -151,7 +155,12 @@ where instanceid = ?
 		return sqlitex.Execute(conn, query, &sqlitex.ExecOptions{
 			Args: args,
 			ResultFunc: func(stmt *sqlite.Stmt) error {
-				rawWorkflows = append(rawWorkflows, stmt.ColumnText(0))
+				rows = append(rows, storedWorkflowRow{
+					raw:       stmt.ColumnText(0),
+					uid:       stmt.ColumnText(1),
+					name:      stmt.ColumnText(2),
+					namespace: stmt.ColumnText(3),
+				})
 				return nil
 			},
 		})
@@ -159,19 +168,53 @@ where instanceid = ?
 		return nil, err
 	}
 
-	workflows := make(wfv1.Workflows, 0, len(rawWorkflows))
-	for _, wf := range rawWorkflows {
-		w := wfv1.Workflow{}
-		if unmarshalErr := json.Unmarshal([]byte(wf), &w); unmarshalErr != nil {
-			logging.RequireLoggerFromContext(ctx).WithError(unmarshalErr).WithField("workflow", wf).Error(ctx, "unable to unmarshal workflow from database")
-		} else {
-			workflows = append(workflows, w)
-		}
-	}
-
 	return &wfv1.WorkflowList{
-		Items: workflows,
+		Items: decodeWorkflows(ctx, rows),
 	}, nil
+}
+
+// storedWorkflowRow is one workflow row read back for a full list: the stored JSON and the
+// identity columns written next to it.
+type storedWorkflowRow struct {
+	raw       string
+	uid       string
+	name      string
+	namespace string
+}
+
+// decodeWorkflows decodes the stored workflows, leaving out the rows that do not decode.
+func decodeWorkflows(ctx context.Context, rows []storedWorkflowRow) wfv1.Workflows {
+	workflows := make(wfv1.Workflows, 0, len(rows))
+	for _, row := range rows {
+		w := wfv1.Workflow{}
+		if err := json.Unmarshal([]byte(row.raw), &w); err != nil {
+			logUndecodableWorkflow(ctx, row)
+			continue
+		}
+		workflows = append(workflows, w)
+	}
+	return workflows
+}
+
+// logUndecodableWorkflow reports a stored workflow whose JSON does not decode.
+//
+// The stored JSON can carry workflow parameters and other values that must not reach the logs,
+// and the decoder's error can quote parts of its input, so neither is logged: only the row's
+// identity columns, the size of the stored value and a classification of the failure.
+func logUndecodableWorkflow(ctx context.Context, row storedWorkflowRow) {
+	// json.Valid only checks that the value is well-formed JSON, so the classification repeats
+	// nothing from the value itself.
+	reason := "schema_mismatch"
+	if !json.Valid([]byte(row.raw)) {
+		reason = "invalid_json"
+	}
+	logging.RequireLoggerFromContext(ctx).WithFields(logging.Fields{
+		"uid":       row.uid,
+		"workflow":  row.name,
+		"namespace": row.namespace,
+		"bytes":     len(row.raw),
+		"reason":    reason,
+	}).Error(ctx, "unable to unmarshal workflow from database")
 }
 
 // ListWorkflowSummaries returns compact workflow projections directly from
@@ -319,9 +362,9 @@ where instanceid = ?
 }
 
 func (s *SQLiteStore) Add(obj any) error {
-	wf, ok := obj.(*wfv1.Workflow)
-	if !ok {
-		return fmt.Errorf("unable to convert object to Workflow. object: %v", obj)
+	wf, err := workflowFromObject(obj)
+	if err != nil {
+		return err
 	}
 	// Marshal workflow JSON before acquiring the write lock.
 	raw, err := marshalForStore(wf)
@@ -342,9 +385,9 @@ func (s *SQLiteStore) Add(obj any) error {
 }
 
 func (s *SQLiteStore) Update(obj any) error {
-	wf, ok := obj.(*wfv1.Workflow)
-	if !ok {
-		return fmt.Errorf("unable to convert object to Workflow. object: %v", obj)
+	wf, err := workflowFromObject(obj)
+	if err != nil {
+		return err
 	}
 	raw, err := marshalForStore(wf)
 	if err != nil {
@@ -364,9 +407,9 @@ func (s *SQLiteStore) Update(obj any) error {
 }
 
 func (s *SQLiteStore) Delete(obj any) error {
-	wf, ok := obj.(*wfv1.Workflow)
-	if !ok {
-		return fmt.Errorf("unable to convert object to Workflow. object: %v", obj)
+	wf, err := workflowFromObject(obj)
+	if err != nil {
+		return err
 	}
 	s.mtx.Lock()
 	defer s.mtx.Unlock()
@@ -387,9 +430,9 @@ func (s *SQLiteStore) Replace(list []any, resourceVersion string) (err error) {
 	// Marshal all workflows outside the write lock so readers are not stalled
 	// by JSON encoding during 20-minute reflector resyncs.
 	for _, obj := range list {
-		wf, ok := obj.(*wfv1.Workflow)
-		if !ok {
-			return fmt.Errorf("unable to convert object to Workflow. object: %v", obj)
+		wf, err := workflowFromObject(obj)
+		if err != nil {
+			return err
 		}
 		if wf.GetLabels()[common.LabelKeyWorkflowArchivingStatus] == "Archived" {
 			continue
@@ -460,6 +503,17 @@ func (s *SQLiteStore) Replace(list []any, resourceVersion string) (err error) {
 		}
 	}
 	return nil
+}
+
+// workflowFromObject converts an object handed to the cache.Store methods. The error names only the
+// object's Go type: formatting the object would repeat its whole contents, including any workflow
+// parameters.
+func workflowFromObject(obj any) (*wfv1.Workflow, error) {
+	wf, ok := obj.(*wfv1.Workflow)
+	if !ok {
+		return nil, fmt.Errorf("unable to convert object of type %T to Workflow", obj)
+	}
+	return wf, nil
 }
 
 func marshalForStore(wf *wfv1.Workflow) (string, error) {

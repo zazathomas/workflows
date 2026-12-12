@@ -277,9 +277,11 @@ func TestCompareFlagsComparableGrowthOnly(t *testing.T) {
 		w := r.Workloads[0]
 		// Latency and allocations grow by half, the counter by one.
 		w.Metrics[0].All.P95 *= 1.5
-		w.Metrics[0].Repetitions[1].P95 *= 1.5
 		w.Metrics[1].All.Mean *= 1.5
-		w.Metrics[1].Repetitions[1].Value *= 1.5
+		for i := range w.Metrics[0].Repetitions {
+			w.Metrics[0].Repetitions[i].P95 *= 1.5
+			w.Metrics[1].Repetitions[i].Value *= 1.5
+		}
 		w.Metrics = append(w.Metrics, Metric{Name: "sql_statements", Kind: KindCounter, Unit: "count/op", Collection: "counted"})
 		w.Metrics = append(w.Metrics, Metric{Name: "throughput", Kind: KindThroughput, Unit: "ops/s", Collection: collectionThrough, Advisory: true})
 		for i := 2; i < len(w.Metrics); i++ {
@@ -308,6 +310,37 @@ func TestCompareFlagsComparableGrowthOnly(t *testing.T) {
 	}
 	if len(c.Flags()) != 3*len(Components) {
 		t.Fatalf("flags: %v", flags)
+	}
+}
+
+func TestNoiseFloors(t *testing.T) {
+	for _, tc := range []struct {
+		name, kind string
+		base, next float64
+		concurrent bool
+		want       string
+	}{
+		{"latency", KindLatency, 0.2, 0.3, false, ""},
+		{"bytes_allocated", KindAllocation, 448, 608, false, ""},
+		{"bytes_allocated", KindAllocation, 448, 1024, false, FlagAllocation},
+		{"sql_statements", KindCounter, 33, 33.5, true, ""},
+		{"sql_statements", KindCounter, 33, 33.5, false, FlagCounter},
+		{"lock_acquisitions", KindCounter, 3, 4, true, FlagCounter},
+	} {
+		metric := func(v float64) *Metric {
+			return &Metric{Name: tc.name, Kind: tc.kind, All: Distribution{P95: v, Mean: v},
+				Repetitions: []Repetition{{P95: v, Value: v}, {P95: v, Value: v}}}
+		}
+		base, next := metric(tc.base), metric(tc.next)
+		if got := judge(base, next, tc.concurrent); got != tc.want {
+			t.Errorf("%+v: got %q", tc, got)
+		}
+		if tc.kind == KindAllocation {
+			next.Repetitions[0] = base.Repetitions[0]
+			if judge(base, next, false) != "" {
+				t.Error("one noisy repetition should not trigger a flag")
+			}
+		}
 	}
 }
 

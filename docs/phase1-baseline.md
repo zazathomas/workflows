@@ -65,11 +65,16 @@ Each metric’s `collection` field explains its units and measurement boundaries
 
 Correctness failures and malformed results fail CI.
 The comparator flags a p95 latency or mean allocation increase above 20% only if it also exceeds the highest baseline repetition.
-It flags growth in gated counters, including query counts, beyond the baseline spread.
+The aggregate and a majority of candidate repetitions must cross the threshold, with minimum increases of 0.25 ms for latency and 512 bytes per operation for allocated bytes.
+The comparator flags gated counters above the baseline spread, except that concurrent broker claim SQL and lock counts also need more than 5% growth because workers can race for the same job.
+These are investigation thresholds, not performance targets.
+Replaying three unchanged-source smoke measurements reduced the flags from 5, 5 and 7 to 0, 0 and 1; repeat a flagged measurement on an idle machine before diagnosing a regression.
 Inspect the per-repetition values, standard deviation and coefficient of variation (`cv`) before interpreting a flag.
 Small samples can put p95 and p99 at the same observation.
 
-CI reports timing changes without failing the build.
+CI uses an ARM64 runner to match both checked-in profiles.
+It passes `--require-comparable` to reject incompatible environments or unmatched workloads, but timing flags remain advisory.
+Matching architectures alone do not guarantee identical hardware.
 For a controlled comparison, repeat both measurements with the same profile, seed, fixtures, images, resource limits and concurrency on an otherwise idle machine.
 Append `--strict` to `compare` to fail on flags, unmatched workloads or incompatible environments.
 Do not claim a speedup from a single run or compare smoke against full.

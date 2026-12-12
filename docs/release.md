@@ -9,7 +9,7 @@ One image covers all of them, so a release tag names the newest upstream release
 Merge and verify the CI checks on the default branch first: Go tests, the per-release API contract, UI unit, lint, and browser tests, and the production image build with its runtime vulnerability scan.
 Dev and build dependencies are scanned by the nightly run, which also rescans the image.
 The release workflow first validates the tag format, repository name, and commit's presence on the default branch before starting the full compatibility matrix.
-It then builds each image with release-tag metadata, verifies every platform digest, and publishes, signs, and attests each release index.
+It then builds each image with release-tag metadata, verifies and attests each platform digest, then signs and verifies the staged index before publishing its release tag.
 
 ## Release tags
 
@@ -30,7 +30,8 @@ One release procedure builds all three images and requires approval of the `prod
 
 ## How a release is verified
 
-Each component follows the same steps, and a failure in any one of them leaves that component's tag unpublished.
+Each component follows the same steps independently.
+A failed scan, signing or signature verification leaves its final tag untouched.
 
 1. Build each architecture once and push it by digest, without a tag.
    The cache scopes stay per component and architecture, so a release reuses the branch CI cache.
@@ -42,10 +43,14 @@ Each component follows the same steps, and a failure in any one of them leaves t
 5. Only after all of these pass does it write the platform's evidence record: digest, platform, scanner, SBOM checksum, identity, issuer, and verified subjects.
    The run keeps the evidence records and SBOMs of every platform as the `release-evidence-<component>` artifact.
 6. `hack/promote-release-index.sh` reads the two evidence records, rejects a missing or incomplete record, a record verified for another signing identity, and an SBOM that no longer matches its checksum, and requires a dry run of the index to hold exactly those two digests with their platforms.
-   It creates the release tag only from those digests, confirms the published tag still resolves to an index holding exactly them, and prints the index digest.
-7. The workflow signs that index digest and verifies the signature against the same identity and issuer.
+   It creates a `stage-<hash>` index from those digests, checks both platform entries and resolves the immutable index digest.
+7. The script signs the index digest and verifies the signature against the same identity and issuer.
+8. It copies that exact index by digest to the final tag and checks the registry returns the signed digest and both expected platforms.
+   A rerun accepts an identical tag and refuses to replace a different digest.
+   Keep release-tag writers restricted to the serialized workflow because checking and creating a registry tag are separate operations.
 
-Staging digests are never tagged on their own, and a re-run stages new digests rather than reusing unverified ones.
+A staging tag alone does not indicate approval.
+Exclude `stage-*` from deployment automation and expire unused staging tags under the registry retention policy.
 
 ## Verify a release
 
@@ -106,6 +111,7 @@ Each image's tag records only which release produced the image, so deploy `IMAGE
 3. Roll the server, runner, and broker back together, so all three images come from one release.
 4. Drain the broker before you return to a previous server image, as [the broker guide](runner-broker.md) describes.
 
-If verification fails after promotion, the tag may exist without a verified index signature.
-Never use that tag as a rollback target.
+If the final registry read-back fails, the release tag may already exist.
+Verify the index digest and its signature independently before deploying.
+Do not use an unconfirmed tag as a rollback target.
 Never roll back to an image without a verified signature and attestation.

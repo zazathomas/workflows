@@ -34,10 +34,18 @@ case "$*" in
       {digest: "sha256:" + $amd, platform: {os: "linux", architecture: "amd64"}},
       {digest: "sha256:" + $arm, platform: {os: "linux", architecture: "arm64"}}]}'
     fi ;;
-  'buildx imagetools create --tag '*) log "$*" ;;
+  'buildx imagetools create --tag '*)
+    log "$*"
+    if [[ "$5" == "$image:4.1.6" ]]; then echo "$6" > "$RELEASE_GATE_STATE.final"; fi ;;
   'buildx imagetools inspect '*)
     log "$*"
     [[ -z "$(state '.indexError // empty')" ]] || { echo 'manifest unknown' >&2; exit 1; }
+    if [[ "$4" == "$image:4.1.6" ]]; then
+      if [[ -f "$RELEASE_GATE_STATE.final" ]]; then
+        if [[ "$(state '.changed == true')" == true ]]; then index="$arm64"; fi
+      elif [[ -n "$(state '.existing // empty')" ]]; then index=$(state '.existing')
+      else echo 'manifest unknown' >&2; exit 1; fi
+    fi
     if [[ -n "$(state '.index // empty')" ]]; then state '.index'
     else jq -n --arg i "$(hex "$index")" --arg amd "$(hex "$amd64")" --arg arm "$(hex "$arm64")" \
       '{digest: "sha256:" + $i, manifests: [
@@ -77,6 +85,7 @@ hex() { printf '%s' "$1" | sed 's/.*sha256://'; }
 log() { printf '%s\n' "$*" >> "$RELEASE_GATE_LOG"; }
 log "$*"
 digest=$(hex "\${!#}")
+if [[ "$digest" == "$(hex "$index")" && "$1" == "$(state '.failIndex // empty')" ]]; then exit 1; fi
 case "$1" in
   sign) exit 0 ;;
   attest)
@@ -187,8 +196,25 @@ test('six checks run per digest and only then is the index promoted and signed',
       assert.ok(at >= 0 && at < tagged, `${mark} for ${digest} precedes promotion`);
     }
   }
-  assert.equal(calls.filter(call => call.startsWith('buildx imagetools create --tag ')).length, 1);
+  const publish = calls.indexOf(`buildx imagetools create --tag ${image}:4.1.6 ${image}@${index}`);
+  const sign = calls.indexOf(`sign --yes ${image}@${index}`);
+  const verify = calls.findIndex(call => call.startsWith('verify ') && call.endsWith(`@${index}`));
+  assert.ok(tagged < sign && sign < verify && verify < publish);
   assert.ok(calls.some(call => call.includes('create --dry-run')));
+});
+
+test('a failed index gate or conflicting rerun never writes the release tag', t => {
+  const f = fixture(t);
+  f.staged();
+  for (const fault of [{failIndex: 'sign'}, {failIndex: 'verify'}, {existing: arm64}]) {
+    f.state(fault);
+    assert.notEqual(f.promote().status, 0);
+  }
+  f.state({existing: index});
+  assert.equal(f.promote().status, 0);
+  assert.ok(!f.calls().some(call => call.includes(`create --tag ${image}:4.1.6 `)));
+  f.state({changed: true});
+  assert.match(f.promote().stderr, /differs from signed index/);
 });
 
 test('a failed scan stops verification before signing and blocks promotion', t => {

@@ -421,14 +421,12 @@ func (s *workflowServer) WatchWorkflows(req *workflowpkg.WatchWorkflowsRequest, 
 		if !allowed {
 			return status.Error(codes.PermissionDenied, fmt.Sprintf("Permission denied, you are not allowed to watch workflows in namespace %q", req.Namespace))
 		}
-		if opts.ResourceVersion == "" || opts.ResourceVersion == "0" {
+		if snapshot {
 			rows, sub, unsub, snapErr := s.watchHub.subscribeSnapshot(ctx, req.Namespace, wfName, selector)
 			if snapErr != nil {
 				logger.WithError(snapErr).Warn(ctx, "Falling back to a Kubernetes watch: the workflow cache could not be read")
 			} else if sub != nil {
-				if snapshot {
-					initial = rows
-				}
+				initial = rows
 				resultCh, stopFn, fromHub = sub.ch, unsub, true
 			}
 		} else if sub, unsub, exact := s.watchHub.subscribeAt(opts.ResourceVersion, req.Namespace, wfName, selector); exact {
@@ -487,12 +485,10 @@ func (s *workflowServer) WatchWorkflows(req *workflowpkg.WatchWorkflowsRequest, 
 		return nil
 	}
 
-	if fromHub && snapshot {
-		// The hub read these rows before anything that follows them, so each is announced once.
-		if len(initial) == 0 && archivedWf != nil && selector.Matches(labels.Set(archivedWf.Labels)) {
-			// The hub holds live workflows only. A named watch on a workflow the cluster did not
-			// return reports the archive's record of it once, when that record matches the request,
-			// and then waits for a workflow of that name to appear.
+	if snapshot {
+		// Neither backend streams archived workflows. Emit the matching record once,
+		// after opening the stream so we cannot miss a same-name recreation.
+		if len(initial) == 0 && archivedWf != nil && selErr == nil && selector.Matches(labels.Set(archivedWf.Labels)) {
 			initial = wfv1.Workflows{*archivedWf}
 		}
 		for _, wf := range initial {

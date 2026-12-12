@@ -2,14 +2,15 @@
 // and compares two measured runs.
 //
 //	phase1-baseline validate <results-dir> [--profile smoke|full]
-//	phase1-baseline compare <baseline-dir> <candidate-dir> [--json <file>] [--strict]
+//	phase1-baseline compare <baseline-dir> <candidate-dir> [--json <file>] [--strict] [--require-comparable]
 //
 // validate fails when a result is malformed, records a failed check or, for the
 // full profile, does not cover every size.
 //
 // compare reports every metric of every workload both runs measured the same
 // way and flags the thresholds a candidate crossed; see docs/phase1-baseline.md.
-// It exits 0 whatever it flags, because timings are noisy and a runner is not a
+// --require-comparable rejects different environments and unmatched workloads.
+// By default it exits 0 on flags, because timings are noisy and a runner is not a
 // benchmark machine. With --strict it exits 1 when a comparable comparison
 // flags anything, or when the two runs are not comparable: use it for
 // before/after runs on one machine.
@@ -70,7 +71,7 @@ func split(args []string) (options, positional []string) {
 
 func usage() error {
 	return fmt.Errorf("usage: phase1-baseline validate <results-dir> [--profile smoke|full]\n" +
-		"       phase1-baseline compare <baseline-dir> <candidate-dir> [--json <file>] [--strict]")
+		"       phase1-baseline compare <baseline-dir> <candidate-dir> [--json <file>] [--strict] [--require-comparable]")
 }
 
 func validate(args []string) error {
@@ -108,6 +109,7 @@ func validate(args []string) error {
 func compare(args []string) error {
 	flags := flag.NewFlagSet("compare", flag.ContinueOnError)
 	out := flags.String("json", "", "also write the comparison to this file")
+	requireComparable := flags.Bool("require-comparable", false, "fail on incompatible runs or unmatched workloads, not timing flags")
 	strict := flags.Bool("strict", false, "exit 1 when a comparable comparison flags anything, or when the runs are not comparable")
 	options, positional := split(args)
 	if err := flags.Parse(options); err != nil {
@@ -130,13 +132,13 @@ func compare(args []string) error {
 		}
 	}
 	printComparison(c)
-	if *strict && len(c.Unmatched) != 0 {
+	if (*strict || *requireComparable) && len(c.Unmatched) != 0 {
 		return fmt.Errorf("%d unmatched workloads", len(c.Unmatched))
 	}
 	switch {
 	case !c.Comparable:
 		fmt.Printf("\nnot comparable: %d reasons; nothing is flagged\n", len(c.Reasons))
-		if *strict {
+		if *strict || *requireComparable {
 			return fmt.Errorf("the runs are not comparable")
 		}
 	case len(c.Flags()) > 0:

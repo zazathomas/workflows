@@ -13,8 +13,10 @@ port="$ARGO_CONFORMANCE_PORT"
 server="https://127.0.0.1:${port}"
 name="fork-conformance"
 workflow=""
+replay=""
 
 cleanup() {
+  if [[ -n "$replay" ]]; then rm -f "$replay"; fi
   if [[ -n "$workflow" ]]; then kubectl -n "$namespace" delete workflow "$workflow" --ignore-not-found --wait=false >/dev/null 2>&1 || true; fi
   kubectl -n "$namespace" delete workflowtemplate,cronworkflow "$name" --ignore-not-found >/dev/null 2>&1 || true
   kubectl -n "$namespace" delete serviceaccount,role,rolebinding "$name" --ignore-not-found >/dev/null 2>&1 || true
@@ -91,6 +93,39 @@ if [[ "$watch_response" != *"$workflow"* ]]; then
 fi
 kubectl -n "$namespace" wait --for=jsonpath='{.status.phase}'=Succeeded "workflow/$workflow" --timeout=300s
 curl -ksf --max-time 10 "$server/api/v1/workflows/$namespace/$workflow" | jq -e '.status.phase == "Succeeded"' >/dev/null
+# Only the disposable Kind suite has admin metrics access. Force a gap between
+# list and watch, then check Kubernetes replays the change after the hub advances.
+if [[ ${1:-} == --kind-watch ]]; then
+  [[ $(kubectl config current-context) == kind-* ]]
+  watch_count() {
+    kubectl get --raw /metrics | awk '/^apiserver_longrunning_requests\{/ && /resource="workflows"/ && /verb="WATCH"/ {n+=$NF} END {print n+0}'
+  }
+  list_runs() { curl -ksSf --max-time 10 "$server/api/v1/workflows/$namespace"; }
+  before=$(list_runs | jq -er '.metadata.resourceVersion | select(length > 0)')
+  kubectl -n "$namespace" annotate workflow "$workflow" fork-conformance=watch-replay
+  advanced() {
+    list_runs | jq -e --arg name "$workflow" --arg before "$before" '
+      select(.metadata.resourceVersion != $before) | .items[] |
+      select(.metadata.name==$name and .metadata.annotations["fork-conformance"]=="watch-replay")' >/dev/null
+  }
+  for _ in $(seq 1 30); do
+    if advanced; then break; fi
+    sleep 1
+  done
+  advanced
+  baseline_count=$(watch_count)
+  echo "Workflow watches before fallback: $baseline_count"
+  replay=$(mktemp)
+  curl -kfsS --no-buffer --max-time 8 -G "$server/api/v1/workflow-events/$namespace" \
+    --data-urlencode "listOptions.resourceVersion=$before" \
+    --data-urlencode "listOptions.fieldSelector=metadata.name=$workflow" >"$replay" &
+  stream=$!
+  sleep 2
+  active_count=$(watch_count)
+  echo "Workflow watches during fallback: $active_count"
+  wait "$stream" || [[ $? == 28 ]]
+  grep -q 'watch-replay' "$replay"
+fi
 log_response=$(curl -ksf --max-time 20 "$server/api/v1/workflows/$namespace/$workflow/log?logOptions.container=main")
 if [[ "$log_response" != *fork-conformance* ]]; then
   echo "Workflow log API returned no expected output: $log_response" >&2

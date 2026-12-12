@@ -262,10 +262,10 @@ func resolveMode(configured, token, writeToken string) (Mode, error) {
 		}
 		return ModeReadOnly, nil
 	case ModeManaged:
-		switch {
-		case writeToken == "":
+		switch writeToken {
+		case "":
 			return "", errors.New("managed mode requires a distinct write token: set writeToken or writeTokenFile")
-		case writeToken == token:
+		case token:
 			return "", errors.New("managed mode requires a writeToken or writeTokenFile that differs from the read token")
 		}
 		return ModeManaged, nil

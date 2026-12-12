@@ -22,7 +22,8 @@ permissions:
 
 jobs:
   baseline:
-    runs-on: ubuntu-24.04
+    # Both checked-in profiles were recorded on linux/arm64.
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 50
     env:
       PROFILE: ${{ github.event_name == 'pull_request' && 'smoke' || 'full' }}
@@ -39,9 +40,11 @@ jobs:
         shell: bash
         run: |
           reference="hack/phase1-baseline/results/$PROFILE"
-          bash hack/phase1-baseline/run.sh compare "$reference" dist/phase1 |
+          bash hack/phase1-baseline/run.sh compare "$reference" \
+            dist/phase1 --require-comparable |
             tee dist/phase1/comparison.txt
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: phase1-${{ env.PROFILE }}-${{ github.run_id }}
           path: dist/phase1/

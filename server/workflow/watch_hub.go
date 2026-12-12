@@ -159,14 +159,12 @@ func (h *workflowWatchHub) ListWorkflowPage(ctx context.Context, namespace, name
 	return page, nil
 }
 
-// subscribeAt attaches a subscriber to the changes that follow version. It succeeds only while
-// version is exactly the hub's current version, which guarantees that nothing changed since a list
-// was read at that version. When the hub has moved on, ok is false: the hub does not replay the
-// changes in between, so the caller must stream them from version itself.
+// subscribeAt attaches without reading rows. Empty and zero mean changes from now.
+// A concrete version must still match the hub: it cannot replay missed changes.
 func (h *workflowWatchHub) subscribeAt(version, namespace, name string, selector labels.Selector) (sub *watchSubscriber, unsubscribe func(), ok bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if !h.synced.Load() || version == "" || version != h.rv {
+	if !h.synced.Load() || (version != "" && version != "0" && version != h.rv) {
 		return nil, nil, false
 	}
 	sub, unsubscribe = h.attach(namespace, name, selector)

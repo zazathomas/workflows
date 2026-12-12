@@ -169,7 +169,7 @@ func (c *Comparison) compareWorkload(component string, baseline, candidate *Work
 		v.Change = change(v.Baseline, v.Candidate)
 		v.Advisory = m.Advisory || !c.Comparable
 		if !v.Advisory {
-			v.Flag = judge(b, m)
+			v.Flag = judge(b, m, candidate.Name == "broker_claim" && candidate.Concurrency > 1)
 		}
 		c.Verdicts = append(c.Verdicts, v)
 	}
@@ -197,11 +197,23 @@ func change(baseline, candidate float64) float64 {
 	}
 }
 
-// judge returns the threshold the candidate crossed against the baseline, or
-// empty. A change counts only when it exceeds GrowthLimit and lies beyond
-// every repetition of the baseline: a change within the spread the baseline
-// already showed is noise.
-func judge(baseline, candidate *Metric) string {
+// majorityAbove keeps a single slow repetition from dominating the pooled p95.
+func majorityAbove(metric *Metric, threshold float64) bool {
+	above := 0
+	for _, rep := range metric.Repetitions {
+		value := rep.Value
+		if metric.Kind == KindLatency {
+			value = rep.P95
+		}
+		if value > threshold {
+			above++
+		}
+	}
+	return above > len(metric.Repetitions)/2
+}
+
+// judge flags only growth outside the baseline's observed spread.
+func judge(baseline, candidate *Metric, concurrentClaims bool) string {
 	b, c := compared(baseline), compared(candidate)
 	spread := 0.0
 	for i := range baseline.Repetitions {
@@ -213,15 +225,27 @@ func judge(baseline, candidate *Metric) string {
 		}
 	}
 	switch baseline.Kind {
-	case KindLatency:
-		if c > b*(1+GrowthLimit) && c > spread {
+	case KindLatency, KindAllocation:
+		// Ignore sub-millisecond jitter and small allocator size-class changes.
+		// One slow repetition alone should not turn an entire profile red.
+		threshold := max(spread, b*(1+GrowthLimit))
+		if baseline.Kind == KindLatency {
+			threshold = max(threshold, b+0.25) // milliseconds
+		} else if baseline.Name == "bytes_allocated" {
+			threshold = max(threshold, b+512)
+		}
+		if c <= threshold || !majorityAbove(candidate, threshold) {
+			return ""
+		}
+		if candidate.Kind == KindLatency {
 			return FlagLatency
 		}
-	case KindAllocation:
-		if c > b*(1+GrowthLimit) && c > spread {
-			return FlagAllocation
-		}
+		return FlagAllocation
 	case KindCounter:
+		// Concurrent workers can select the same candidate and repeat a claim.
+		if concurrentClaims && (baseline.Name == "sql_statements" || baseline.Name == "lock_acquisitions") && c <= b*1.05 {
+			return ""
+		}
 		if c > spread && c-b > 1e-9*max(b, 1) {
 			return FlagCounter
 		}

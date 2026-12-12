@@ -93,8 +93,6 @@ func (s *Server) credentialRetryPass(ctx context.Context, worker string, cand cl
 	switch {
 	case errors.Is(err, errCredentialNotCached):
 		return nil, true, nil
-	case errors.Is(err, errCredentialNotCached):
-		return nil, true, nil
 	case errors.As(err, &unavailable):
 		more, err := s.delayJob(ctx, worker, cand, unavailable)
 		return nil, more, err

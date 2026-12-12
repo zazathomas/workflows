@@ -75,13 +75,38 @@ check() {
 }
 docker buildx imagetools create --dry-run "$image@$amd" "$image@$arm" | check \
   || { echo "the staged index would not hold exactly $amd and $arm" >&2; exit 1; }
-docker buildx imagetools create --tag "$image:$tag" "$image@$amd" "$image@$arm" >&2
-manifest=$(docker buildx imagetools inspect "$image:$tag" --format '{{json .Manifest}}')
+# Resolve a non-release reference, then use only the immutable digest for signing and promotion.
+stage="stage-$(printf '%s\n' "$amd" "$arm" | sha256sum | cut -d' ' -f1)"
+[[ $stage != "$tag" ]] || usage
+docker buildx imagetools create --tag "$image:$stage" "$image@$amd" "$image@$arm" >&2
+inspect() { docker buildx imagetools inspect "$1" --format '{{json .Manifest}}'; }
+manifest=$(inspect "$image:$stage")
 check <<<"$manifest" \
-  || { echo "$image:$tag does not hold exactly $amd and $arm" >&2; exit 1; }
+  || { echo "$image:$stage does not hold exactly $amd and $arm" >&2; exit 1; }
 index=$(jq -r '.digest | select(test("^sha256:[0-9a-f]{64}$"))' <<<"$manifest")
 [[ $index =~ ^sha256:[0-9a-f]{64}$ && $index != "$amd" && $index != "$arm" ]] || {
-  echo "$image:$tag does not resolve to an index of $amd and $arm" >&2
+  echo "$image:$stage does not resolve to an index of $amd and $arm" >&2
   exit 1
+}
+cosign sign --yes "$image@$index" >&2
+cosign verify --certificate-identity "$identity" --certificate-oidc-issuer "$issuer" "$image@$index" >&2
+
+# Never replace a different approved release on rerun. Fail closed on registry errors.
+if current=$(inspect "$image:$tag" 2>&1); then
+  [[ $(jq -r '.digest' <<<"$current") == "$index" ]] || {
+    echo "refusing to replace existing $image:$tag" >&2; exit 1
+  }
+else
+  case "$current" in
+    *'manifest unknown'*|*'MANIFEST_UNKNOWN'*|*': not found') ;;
+    *) echo "cannot check $image:$tag: $current" >&2; exit 1 ;;
+  esac
+  # A single index source is copied verbatim by imagetools, not rebuilt from its children.
+  docker buildx imagetools create --tag "$image:$tag" "$image@$index" >&2
+fi
+published=$(inspect "$image:$tag")
+check <<<"$published"
+[[ $(jq -r '.digest' <<<"$published") == "$index" ]] || {
+  echo "$image:$tag differs from signed index $index" >&2; exit 1
 }
 echo "$index"

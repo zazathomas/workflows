@@ -88,6 +88,39 @@ echo "${install_sha256}  ${install}" | sha256 -c - >/dev/null || {
   exit 1
 }
 
+# The fleet Roles refer to virtual resources: query the authorizer directly,
+# not discovery (there is intentionally no runnerpools CRD).
+kubectl create namespace builds
+kubectl apply -f deploy/runner-broker/fleet-rbac.yaml
+check_fleet_access() {
+  local group=$1 ns=$2 verb=$3 resource=$4 expected=$5 actual
+  actual=$(kubectl --as=fleet-test --as-group="runner-fleet-$group" --as-group=system:authenticated \
+    create --raw /apis/authorization.k8s.io/v1/selfsubjectaccessreviews -f - <<EOF | jq -r '.status.allowed'
+{"apiVersion":"authorization.k8s.io/v1","kind":"SelfSubjectAccessReview",
+ "spec":{"resourceAttributes":{"namespace":"$ns","verb":"$verb","group":"argoproj.io","resource":"$resource"}}}
+EOF
+  )
+  [[ $actual == "$expected" ]] || {
+    echo "fleet $group: $verb $resource in $ns: expected $expected, got $actual" >&2
+    return 1
+  }
+}
+for group in viewers operators credential-readers credential-writers enrollers; do
+  check_fleet_access "$group" builds get runnerpools true
+  check_fleet_access "$group" default get runnerpools false
+  allowed=false
+  if [[ $group == credential-* ]]; then allowed=true; fi
+  check_fleet_access "$group" builds get runnercredentials "$allowed"
+  check_fleet_access "$group" default get runnercredentials false
+  for resource in runnerpools runnercredentials runnerenrollments workflowtasksets; do
+    allowed=false
+    case "$group:$resource" in
+      operators:runnerpools|credential-writers:runnercredentials|enrollers:runnerenrollments) allowed=true ;;
+    esac
+    check_fleet_access "$group" builds update "$resource" "$allowed"
+    check_fleet_access "$group" default update "$resource" false
+  done
+done
 kubectl create namespace argo
 kubectl apply --server-side -n argo -f "$install"
 kubectl -n argo rollout status deployment/workflow-controller --timeout=360s
@@ -102,7 +135,7 @@ kubectl -n argo rollout status deployment/argo-server --timeout=360s
 
 export ARGO_CONFORMANCE_VERSION="$tag"
 echo "=== $tag: server mode API, execution, logs, and run actions"
-ARGO_CONFORMANCE_ACTION_ALLOW_HOSTS=github.com bash hack/conformance.sh
+ARGO_CONFORMANCE_ACTION_ALLOW_HOSTS=github.com bash hack/conformance.sh --kind-watch
 bash hack/conformance-run-action.sh
 
 echo "=== $tag: client mode parameter sources and policy access"

@@ -219,11 +219,8 @@ jobs:
           set -euo pipefail
           identity="https://github.com/${REPOSITORY}/.github/workflows/release.yaml@refs/tags/${REF_NAME}"
           digest=$(bash hack/promote-release-index.sh --image "$IMAGE" \
-            --tag "$REF_NAME" --component "$COMPONENT" --evidence-dir artifacts \
+            --tag "$REF_NAME" \
+            --component "$COMPONENT" --evidence-dir artifacts \
             --identity "$identity" \
             --issuer https://token.actions.githubusercontent.com)
-          cosign sign --yes "$IMAGE@$digest"
-          cosign verify --certificate-identity "$identity" \
-            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-            "$IMAGE@$digest" >&2
           echo "Published $IMAGE:$REF_NAME@$digest"

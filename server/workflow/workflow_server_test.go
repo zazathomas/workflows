@@ -1864,6 +1864,8 @@ func TestWatchWorkflowsSendInitialEvents(t *testing.T) {
 	require.NoError(t, s.watchHub.Add(hubTestWorkflow("run-1", "opaque-2")))
 
 	t.Run("Explicitly false streams changes only", func(t *testing.T) {
+		// A snapshot read would fail and redirect this stream to the native client.
+		s.watchHub.lister = failedSnapshotLister{s.watchHub.lister}
 		sent := make(chan *workflowpkg.WorkflowWatchEvent, 4)
 		watchCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
@@ -1898,6 +1900,56 @@ func TestWatchWorkflowsSendInitialEvents(t *testing.T) {
 		}, make(chan *workflowpkg.WorkflowWatchEvent, 1))
 		require.Eventually(t, func() bool { return native.count() == 1 }, 5*time.Second, 10*time.Millisecond)
 	})
+}
+
+type failedSnapshotLister struct{ store.WorkflowLister }
+
+func (failedSnapshotLister) ListWorkflows(context.Context, string, string, string, string, metav1.ListOptions) (*v1alpha1.WorkflowList, error) {
+	return nil, fmt.Errorf("snapshot unavailable")
+}
+
+func TestArchivedWatchNativeFallback(t *testing.T) {
+	for _, mode := range []string{"disabled", "unsynced", "read failure", "label mismatch"} {
+		t.Run(mode, func(t *testing.T) {
+			s, ctx, native := syncedWorkflowServer(t)
+			switch mode {
+			case "unsynced":
+				s.watchHub.synced.Store(false)
+			case "read failure":
+				s.watchHub.lister = failedSnapshotLister{s.watchHub.lister}
+			default:
+				s.watchHub = nil
+			}
+			record := hubTestWorkflow("archived-run", "old")
+			s.wfArchive.(*mocks.WorkflowArchive).On("GetWorkflow", mock.Anything, "", "test", record.Name).Return(record, nil).Once()
+			req := namedWatchRequest("test", record.Name, "0")
+			if mode == "label mismatch" {
+				req.ListOptions.LabelSelector = "team=core"
+			}
+			sent := make(chan *workflowpkg.WorkflowWatchEvent, 3)
+			watchCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			done := startWatch(watchCtx, s, req, sent)
+			require.Eventually(t, func() bool { return native.count() == 1 }, 5*time.Second, 10*time.Millisecond)
+			live := hubTestWorkflow(record.Name, "new")
+			live.UID = "recreated"
+			live.Labels["team"] = "core"
+			native.watchers[0].events <- watch.Event{Type: watch.Added, Object: live}
+			native.watchers[0].Stop()
+			require.Error(t, <-done)
+			close(sent)
+			var got []string
+			for ev := range sent {
+				assert.Equal(t, string(watch.Added), ev.Type)
+				got = append(got, ev.Object.ResourceVersion)
+			}
+			if mode == "label mismatch" {
+				assert.Equal(t, []string{"new"}, got)
+			} else {
+				assert.Equal(t, []string{"old", "new"}, got)
+			}
+		})
+	}
 }
 
 // TestWatchWorkflowsNamedSnapshotAnnouncesOnlyWhatExists covers a single-workflow watch from the

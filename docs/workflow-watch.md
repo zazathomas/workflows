@@ -8,7 +8,7 @@ It covers the server and API only; for the controller and the CRD, use the [upst
 
 A watch request carries a version in `listOptions.resourceVersion`.
 
-- With no version, or `"0"`, the stream opens with one `ADDED` event per existing workflow that matches the request, followed by every later change. Set `listOptions.sendInitialEvents` to `false` to receive only the changes.
+- With no version, or `"0"`, the stream opens with one `ADDED` event per existing workflow that matches the request, followed by every later change. Set `listOptions.sendInitialEvents` to `false` to receive only the changes, without reading an initial snapshot from the cache.
 - With any other version, the stream contains only the changes that follow that version.
 - With `sendInitialEvents` set to `true`, the server streams from Kubernetes, because only Kubernetes closes the initial events with a bookmark.
 
@@ -31,6 +31,7 @@ A field selector with more requirements goes to Kubernetes unchanged.
 A single-workflow watch that starts from the present reports the workflow as it exists when the stream starts, never a version looked up earlier.
 It fails with `NotFound` when the workflow is neither in the cluster nor in the archive.
 When only the archive holds the workflow and its record matches the label selector, the stream reports that record once and then waits.
+This applies both to the shared cache and to native fallback, including during cache startup.
 A single-workflow watch from a version does not look the workflow up first, so it delivers the `DELETED` event when the workflow was deleted since that version.
 
 ## Label selectors
@@ -79,5 +80,7 @@ Every stream served by Kubernetes adds one watch to the kube-apiserver for its l
 | Watch with a field selector other than exactly one name | Never | 1 |
 | Watch after the reflector relisted at another version | Only when the client's last version is the relist's version | Otherwise 1 |
 
+The disposable Kind suite in `hack/conformance-version.sh` advances a listed workflow, checks that a stale-version watch replays the update and logs API server watch counts before and during fallback.
+Treat these cluster-wide counts as observations, not exact assertions about a single client.
 Busy namespaces fall back more often, because any change between a list and its watch moves the cache past the list's version.
 Measure `argo_fork_workflow_informer_open_watches` and the kube-apiserver's watch count before and after deployment to compare the load on your installation.

@@ -174,6 +174,16 @@ test('UI unit/lint and Playwright browser tests run in parallel with matching co
     assert.match(commands(uiE2e), /assert\.equal\(pkg\.version, image\.driverVersion/);
 });
 
+test('baseline CI matches both reference architectures and rejects incompatible comparisons', () => {
+    const job = workflow('phase1-baseline.yaml').jobs.baseline;
+    for (const profile of ['smoke', 'full']) {
+        const ref = JSON.parse(fs.readFileSync(path.join(root, 'hack/phase1-baseline/results', profile, 'server-workflow.json'), 'utf8'));
+        assert.equal(ref.environment.platform, 'linux/arm64');
+    }
+    assert.equal(job['runs-on'], 'ubuntu-24.04-arm');
+    assert.match(commands(job), /--require-comparable/);
+});
+
 test('release validates its tag before compatibility and stages every component the same way', () => {
     assert.deepEqual(dependencies(release.jobs.compatibility), ['guard']);
     assert.equal(release.jobs.compatibility.with.scope, 'full');
@@ -214,7 +224,7 @@ test('release validates its tag before compatibility and stages every component 
     assert.doesNotMatch(run, /\$\{!/);
     assert.match(run, /hack\/verify-release-image\.sh --image "\$IMAGE" \\[\s\S]*--digest "\$digest"/);
     assert.match(run, /--scanner-cache "\$RUNNER_TEMP\/trivy-cache"/);
-    assert.match(run, /cosign sign --yes "\$IMAGE\@\$digest"/);
+    assert.doesNotMatch(run, /cosign sign/);
     const uploads = actionSteps(job, 'actions/upload-artifact');
     assert.equal(uploads.length, 1);
     assert.equal(uploads[0].with.name, 'release-evidence-${{ matrix.component }}');
@@ -230,7 +240,7 @@ test('release validates its tag before compatibility and stages every component 
     assert.match(promote.run, /--component "\$COMPONENT" --evidence-dir artifacts/);
     assert.match(promote.run, /--identity "\$identity"/);
     assert.doesNotMatch(promote.run, /steps\.(amd64|arm64)\.outputs/);
-    assert.match(promote.run, /cosign verify --certificate-identity "\$identity"/);
+
     // The scan and signing gates live in one script for every component.
     const gate = fs.readFileSync(path.join(root, 'hack/verify-release-image.sh'), 'utf8');
     assert.match(gate, /aquasec\/trivy:0\.67\.2@sha256:\\\ne2b22eac[0-9a-f]{56}/);
@@ -243,6 +253,8 @@ test('release validates its tag before compatibility and stages every component 
     assert.match(promotion, /\.scan\.result == "passed"/);
     assert.match(promotion, /\.signature\.subject == \.digest and \.attestation\.subject == \.digest/);
     assert.match(promotion, /create --dry-run/);
+    assert.match(promotion, /cosign sign --yes/);
+    assert.match(promotion, /cosign verify --certificate-identity/);
     assert.match(promotion, /\.manifests \| length == 2/);
     assert.match(run, /docker run --rm --entrypoint argo-runner "\$IMAGE\@\$AMD64" version/);
 });

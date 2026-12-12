@@ -1,6 +1,6 @@
 # Argo Workflows fork: engineering assessment and delivery plan
 
-**Baseline:** `aa9c613` · **Status:** proposed backlog, no implementation verified · **Audience:** engineering leads, developers, QA and platform operators
+**Baseline:** `aa9c613` · **Status:** Phase 2 verified at `f165ea8`; the other phases remain a proposed backlog · **Audience:** engineering leads, developers, QA and platform operators
 
 Start with the consistency of workflow state, the outcome of simultaneous submissions and the provenance of shipped images. A faster UI is of limited value if an operator cannot tell which run survived or whether the displayed status is current.
 
@@ -81,7 +81,10 @@ Create one tracking issue per phase and one child issue per numbered item. Assig
 
 ## Phase 2 — Predictable scale and operations
 
-### [ ] 2.1 Hydrate offloaded nodes by page · P1 · Persistence · After 1.7
+The six items below were verified at `f165ea8d847d783111561125ffac3e88011eb4a1`.
+[Phase 2 verification](docs/phase2-verification.md) records the tested revision, fixtures, measured results, limitations and the remaining rollout checks; read it before relying on a tick.
+
+### [x] 2.1 Hydrate offloaded nodes by page · P1 · Persistence · After 1.7
 
 **Evidence:** `server/workflow/workflow_server.go:304–319` calls namespace-wide `List` when nodes are requested. `persist/sqldb/offload_node_status_repo.go:152–181` loads and unmarshals matching rows before the server selects the page's UID/version pairs.
 
@@ -89,7 +92,9 @@ Create one tracking issue per phase and one child issue per numbered item. Assig
 
 **Accept:** No offload query for excluded nodes or a page without offloaded workflows. A mixed page loads only requested versions. Test missing rows and multiple versions of one UID. With a fixed page size, adding unrelated offloads must not increase decoded node rows.
 
-### [ ] 2.2 Expand compact projections and improve pagination · P1 · Workflow API and UI · After 1.7
+**Verified:** [2.1 evidence](docs/phase2-verification.md#21-hydrate-offloaded-nodes-by-page).
+
+### [x] 2.2 Expand compact projections and improve pagination · P1 · Workflow API and UI · After 1.7
 
 **Evidence:** `server/workflow/store/sqlite_store.go:128–187` decodes full workflow JSON on ordinary lists but uses selected columns for summaries. `server/workflow/run_view.go:65–115` uses numeric offsets and a 160-item page. `server/workflow/workflow_server.go:226–301` counts live workflows even without requested totals and combines live and archived pages.
 
@@ -97,13 +102,17 @@ Create one tracking issue per phase and one child issue per numbered item. Assig
 
 **Accept:** Compare projected results with the full path for identical filters and permissions. A summary page decodes no full workflow JSON and hydrates no nodes. Test equal and missing timestamps, concurrent inserts, invalid cursors, archive boundaries and exact totals. Document behavior when sort keys change between pages.
 
-### [ ] 2.3 Bound Job conflict lookup costs · P1 · Workflow API · After 1.2 and 1.7
+**Verified:** [2.2 evidence](docs/phase2-verification.md#22-expand-compact-projections-and-improve-pagination).
+
+### [x] 2.3 Bound Job conflict lookup costs · P1 · Workflow API · After 1.2 and 1.7
 
 **Evidence:** `server/workflow/job_concurrency.go:274–300` lists matching Job history before selecting active phases in memory.
 
 **Work and acceptance:** Paginate Kubernetes reads, preserve empty-phase runs, and stop after the first conflict for `reject` where the response contract allows. Bound the warning text. Only add server-side completion filtering if parity tests establish that it preserves legitimate candidates. `replace` must still process every eligible page. Compare bytes and latency against 1.7 for long histories.
 
-### [ ] 2.4 Explain scheduling and measure contention · P1 · Broker and fleet UI · After 1.4, 1.5 and 1.7
+**Verified:** [2.3 evidence](docs/phase2-verification.md#23-bound-job-conflict-lookup-costs).
+
+### [x] 2.4 Explain scheduling and measure contention · P1 · Broker and fleet UI · After 1.4, 1.5 and 1.7
 
 **Evidence:** `runner/broker/store.go:312–369` avoids the pool lock for idle polls, then serializes capacity checks and successful allocation under a pool advisory lock. `SKIP LOCKED` alone does not remove that serialization. The throughput impact is unmeasured.
 
@@ -111,7 +120,9 @@ Create one tracking issue per phase and one child issue per numbered item. Assig
 
 **Accept:** Synthetic fixtures yield the correct explanation without disclosing other pools. Contention tests maintain one active claim per worker and the pool limit. Publish before/after measurements for any locking change. Keep workflow IDs, credential names and worker IDs out of metric labels.
 
-### [ ] 2.5 Record administrative decisions and attempt history · P1 · Broker and platform · After 1.5
+**Verified:** [2.4 evidence](docs/phase2-verification.md#24-explain-scheduling-and-measure-contention).
+
+### [x] 2.5 Record administrative decisions and attempt history · P1 · Broker and platform · After 1.5
 
 **Evidence:** `server/runnerfleet/handler.go:383–388,503–508` forwards actor metadata on the credential path but not uniformly across lifecycle calls. `runner/broker/admin.go:294–357` handles several mutations. `runner/broker/store.go:394–398` removes previous-attempt outputs and chunks on reclaim. Kubernetes `managedFields` cannot reconstruct broker decisions.
 
@@ -119,11 +130,15 @@ Create one tracking issue per phase and one child issue per numbered item. Assig
 
 **Accept:** Reconstruct enrollment, drain/resume, revocation, credential changes, key rotation and retry history. Verify rollback does not create false successes. Test bounded retention, authorization, redaction and export. Never persist credential values, raw headers, device codes or request bodies in audit records.
 
-### [ ] 2.6 Publish deployment profiles and component diagnostics · P2 · Platform
+**Verified:** [2.5 evidence](docs/phase2-verification.md#25-record-administrative-decisions-and-attempt-history).
+
+### [x] 2.6 Publish deployment profiles and component diagnostics · P2 · Platform
 
 **Evidence:** `deploy/runner-broker/broker.yaml` is a single-replica example with non-root execution and no mounted service account token. `runner/default-policy.json` and `runner/policy.go` support more policy choices than the default example communicates.
 
 **Work and acceptance:** Ship evaluation, standard and restricted examples. Document resource ceilings, approved registries, signed images, runtime and mount requirements, network policy, TLS, quotas, backups and upgrade steps. Surface cache sync, archive, broker database and credential provider health independently. Test that optional reporting failures do not disable live workflow access. Label multi-replica support provisional until Phase 4 recovery tests pass.
+
+**Verified:** [2.6 evidence](docs/phase2-verification.md#26-publish-deployment-profiles-and-component-diagnostics).
 
 ## Phase 3 — Job-focused product features
 

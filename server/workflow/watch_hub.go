@@ -148,23 +148,6 @@ func (h *workflowWatchHub) ListWorkflowProjectionPage(ctx context.Context, names
 	return h.readWorkflowPage(ctx, namespace, nameFilter, createdAfter, finishedBefore, listOptions, true)
 }
 
-// ListWorkflowPageUncounted reads a page and the version it was read at without counting the live
-// workflows that match. It reads one row beyond the page, so HasMore still tells a caller whether a
-// continuation exists without a count.
-func (h *workflowWatchHub) ListWorkflowPageUncounted(ctx context.Context, namespace, nameFilter, createdAfter, finishedBefore string, listOptions metav1.ListOptions) (*store.WorkflowPage, error) {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	return h.readWorkflowPageUncounted(ctx, namespace, nameFilter, createdAfter, finishedBefore, listOptions, false)
-}
-
-// ListWorkflowProjectionPageUncounted is ListWorkflowPageUncounted with the compact read for the
-// live rows when the field mask supports it.
-func (h *workflowWatchHub) ListWorkflowProjectionPageUncounted(ctx context.Context, namespace, nameFilter, createdAfter, finishedBefore string, listOptions metav1.ListOptions) (*store.WorkflowPage, error) {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	return h.readWorkflowPageUncounted(ctx, namespace, nameFilter, createdAfter, finishedBefore, listOptions, true)
-}
-
 // readWorkflowPage reads one page under the read lock that couples the store rows with rv. When
 // project is set and the page ends inside the live rows, the rows are read from the store's compact
 // projection; otherwise they are decoded in full.
@@ -204,53 +187,6 @@ func (h *workflowWatchHub) readWorkflowPage(ctx context.Context, namespace, name
 		page.Items = list.Items
 	}
 	return page, nil
-}
-
-// readWorkflowPageUncounted reads one page under the read lock that couples the store rows with rv,
-// asking for one row beyond it instead of counting the scope. A page whose live rows the compact
-// read can serve carries projected live rows even when archived rows follow them; the archive has
-// no compact read, so its rows are always full.
-func (h *workflowWatchHub) readWorkflowPageUncounted(ctx context.Context, namespace, nameFilter, createdAfter, finishedBefore string, listOptions metav1.ListOptions, project bool) (*store.WorkflowPage, error) {
-	// One row beyond the page tells HasMore without counting, and nothing beyond an unbounded page
-	// can follow it.
-	paged := extendedListOptions(listOptions)
-	page := &store.WorkflowPage{Count: store.NoWorkflowCount, ResourceVersion: h.rv}
-	if project && paged.Limit > 0 {
-		if projector, ok := h.lister.(store.WorkflowProjector); ok {
-			items, err := projector.ListWorkflowProjections(ctx, namespace, nameFilter, createdAfter, finishedBefore, paged)
-			if err != nil {
-				return nil, err
-			}
-			page.Items, page.HasMore = pageItems(items, listOptions.Limit)
-			page.Projected = true
-			return page, nil
-		}
-	}
-	list, err := h.lister.ListWorkflows(ctx, namespace, nameFilter, createdAfter, finishedBefore, paged)
-	if err != nil {
-		return nil, err
-	}
-	if list != nil {
-		page.Items, page.HasMore = pageItems(list.Items, listOptions.Limit)
-	}
-	return page, nil
-}
-
-// pageItems trims the extra row an uncounted page read asked for and reports whether it held one.
-func pageItems(items wfv1.Workflows, limit int64) (wfv1.Workflows, bool) {
-	if limit > 0 && int64(len(items)) > limit {
-		return items[:limit], true
-	}
-	return items, false
-}
-
-// extendedListOptions asks a page reader for one row beyond the page, so the reader can report
-// whether one follows without counting the scope. An unbounded request stays unbounded.
-func extendedListOptions(listOptions metav1.ListOptions) metav1.ListOptions {
-	if listOptions.Limit > 0 {
-		listOptions.Limit++
-	}
-	return listOptions
 }
 
 // subscribeAt attaches without reading rows. Empty and zero mean changes from now.

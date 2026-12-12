@@ -121,7 +121,11 @@ func (s *Server) delayJob(ctx context.Context, worker string, cand claimCandidat
 	if err != nil {
 		return false, err
 	}
-	defer func() { _ = tx.Rollback() }()
+	txStart := time.Now()
+	defer func() {
+		s.scheduling.observeTransaction(time.Since(txStart))
+		_ = tx.Rollback()
+	}()
 	if err := s.lock(ctx, tx); err != nil {
 		return false, err
 	}

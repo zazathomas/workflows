@@ -34,6 +34,9 @@ type FleetSnapshot struct {
 	Workers     []WorkerStatus `json:"workers"`
 	ActiveJobs  []ActiveJob    `json:"activeJobs"`
 	ServerTime  time.Time      `json:"serverTime"`
+	// Scheduling is absent from a reply of a broker that predates the
+	// measurements; a reader then falls back to the pool's configured values.
+	Scheduling *SchedulingDiagnostics `json:"scheduling,omitempty"`
 }
 
 // PoolHealth summarizes the operational health of one broker pool.
@@ -46,6 +49,12 @@ type PoolHealth struct {
 	ActiveJobs      int    `json:"activeJobs"`
 	QueuedJobs      int    `json:"queuedJobs"`
 	Concurrency     int    `json:"concurrency"`
+	// EffectiveCapacity is how many jobs the pool can run now: its
+	// concurrency limited by the active, online, non-draining workers.
+	EffectiveCapacity int `json:"effectiveCapacity"`
+	// QueueAgeSeconds is the age of the oldest queued job, on the broker's
+	// clock. Zero means no job is queued.
+	QueueAgeSeconds float64 `json:"queueAgeSeconds"`
 }
 
 // WorkerStatus describes an enrolled worker and its current workload.
@@ -87,6 +96,10 @@ type ActiveJob struct {
 	// queued; see docs/runner-credential-retry.md.
 	BlockedReason string     `json:"blockedReason,omitempty"`
 	RetryAt       *time.Time `json:"retryAt,omitempty"`
+	// SchedulingReason is why a queued job is not claimable now, from the
+	// bounded set in scheduling.go. A job a compatible idle worker could take
+	// carries none.
+	SchedulingReason string `json:"schedulingReason,omitempty"`
 }
 
 // DrainRequest toggles a worker's draining state.
@@ -643,7 +656,26 @@ func (s *Server) computeFleet(ctx context.Context) (FleetSnapshot, error) {
 		return snap, err
 	}
 
+	// The queue age and the reasons are evaluated after both reads, on the
+	// broker's clock, so they agree with the snapshot's server time.
+	evaluatedAt := time.Now().UTC()
+	snap.ServerTime = evaluatedAt
 	snap.Health.Concurrency = s.concurrency
+	snap.Health.EffectiveCapacity = effectiveCapacity(s.concurrency, snap.Workers)
+	snap.Health.QueueAgeSeconds = queueAgeSeconds(snap.ActiveJobs, evaluatedAt)
+	reasons := newReasonCounts()
+	for i := range snap.ActiveJobs {
+		job := &snap.ActiveJobs[i]
+		if job.State != "queued" {
+			continue
+		}
+		job.SchedulingReason = jobSchedulingReason(*job, snap.Workers, s.concurrency, snap.Health.ActiveJobs, evaluatedAt)
+		if job.SchedulingReason != "" {
+			reasons[job.SchedulingReason]++
+		}
+	}
+	diagnostics := s.schedulingDiagnostics(snap.Health.ActiveJobs, reasons)
+	snap.Scheduling = &diagnostics
 	snap.Health.Status = computePoolHealth(snap.Health)
 	return snap, nil
 }

@@ -7,6 +7,7 @@ import {Context} from '../shared/context';
 import {services} from '../shared/services';
 import {FleetResponse, PoolPermissions, PoolSnapshot, WorkerStatus} from '../shared/services/runner-fleet-service';
 import {describeJobDelay, RunnerFleet} from './runner-fleet';
+import {SCHEDULING_REASON_TEXT, SchedulingPoolSnapshot} from './runner-scheduling';
 
 const ONLINE_WORKER_ID = 'r-11111111111111111111111111111111';
 const DRAINING_WORKER_ID = 'r-22222222222222222222222222222222';
@@ -792,6 +793,146 @@ test('mounts a credentials panel only for pools whose credentials the caller may
     expect(document.querySelector('.credential-panel-layout')).toBeNull();
     expect(screen.getByText('No enrolled workers match the current filters.')).toBeInTheDocument();
     expect(listCredentials).toHaveBeenCalledTimes(1);
+});
+
+describe('scheduling explanations', () => {
+    const queuedJob = samplePool.activeJobs[1];
+    const allReasonCounts: Record<string, number> = {
+        'no-compatible-worker': 1,
+        'busy': 2,
+        'draining': 3,
+        'pool-full': 4,
+        'credential-unavailable': 5,
+        'retry-delayed': 6
+    };
+    const scheduledPool: SchedulingPoolSnapshot = {
+        ...samplePool,
+        health: {...samplePool.health, status: 'degraded', activeJobs: 1, queuedJobs: 6, concurrency: 4, effectiveCapacity: 2, queueAgeSeconds: 45},
+        activeJobs: [
+            {...queuedJob, id: 'job-a', workflowName: 'queued-a', schedulingReason: 'no-compatible-worker'},
+            {...queuedJob, id: 'job-b', workflowName: 'queued-b', schedulingReason: 'a-reason-this-ui-does-not-know'}
+        ],
+        scheduling: {
+            lockWaitMillis: 5,
+            lockAcquisitions: 2,
+            transactionMillis: 8,
+            transactions: 2,
+            claims: 10,
+            emptyClaims: 3,
+            activeLeases: 1,
+            kmsLatencyMillis: 2,
+            kmsCalls: 1,
+            reasons: allReasonCounts
+        },
+        permissions: VIEWER
+    };
+
+    test('shows effective capacity, queue age and every bounded reason with its scoped count', async () => {
+        jest.spyOn(services.runnerFleet, 'getFleet').mockResolvedValue({configured: true, pools: [scheduledPool]});
+        renderFleet();
+
+        const card = (await screen.findByRole('heading', {name: 'build'})).closest('section') as HTMLElement;
+        const activeJobs = within(card).getByText('Active jobs').closest('.runner-fleet__metric') as HTMLElement;
+        expect(within(activeJobs).getByText('1 / 2')).toBeVisible();
+        expect(within(card).getByText(/effective capacity · 4 configured/)).toBeVisible();
+        expect(within(card).getByText('45s')).toBeVisible();
+
+        const reasons = await screen.findByRole('list', {name: 'Queued job reasons for build'});
+        for (const [reason, label] of Object.entries(SCHEDULING_REASON_TEXT)) {
+            const chip = within(reasons).getByText(label).closest('li') as HTMLElement;
+            expect(chip).toHaveTextContent(String(allReasonCounts[reason]));
+        }
+    });
+
+    test("shows a queued job's age and bounded reason, and never echoes an unknown one", async () => {
+        jest.spyOn(services.runnerFleet, 'getFleet').mockResolvedValue({configured: true, pools: [scheduledPool]});
+        renderFleet();
+
+        const table = await screen.findByRole('table', {name: 'Active and queued jobs'});
+        const known = jobRow(table, 'queued-a');
+        expect(within(known).getByText('No compatible worker')).toBeVisible();
+        expect(within(known).getByText('30s')).toBeVisible();
+        expect(known.querySelector('time[datetime="2026-04-01T12:00:00Z"]')).toHaveTextContent('30s');
+
+        const unknown = jobRow(table, 'queued-b');
+        expect(within(unknown).queryByText(/a-reason-this-ui-does-not-know/)).not.toBeInTheDocument();
+        expect(within(unknown).getByText('Queued')).toBeVisible();
+    });
+
+    test('prioritizes a pending retry deadline and keeps the credential context', async () => {
+        const pendingPool: SchedulingPoolSnapshot = {
+            ...samplePool,
+            health: {...samplePool.health, activeJobs: 0, queuedJobs: 2, concurrency: 4, effectiveCapacity: 4, queueAgeSeconds: 30},
+            activeJobs: [
+                {
+                    ...queuedJob,
+                    id: 'job-pending',
+                    workflowName: 'pending-retry',
+                    blockedReason: 'credential provider unavailable',
+                    retryAt: '2026-04-01T12:00:45Z',
+                    schedulingReason: 'retry-delayed'
+                },
+                {
+                    ...queuedJob,
+                    id: 'job-due',
+                    workflowName: 'due-retry',
+                    blockedReason: 'credential provider unavailable',
+                    retryAt: '2026-04-01T12:00:10Z',
+                    schedulingReason: 'credential-unavailable'
+                }
+            ],
+            scheduling: {
+                lockWaitMillis: 0,
+                lockAcquisitions: 0,
+                transactionMillis: 0,
+                transactions: 0,
+                claims: 0,
+                emptyClaims: 0,
+                activeLeases: 0,
+                kmsLatencyMillis: 0,
+                kmsCalls: 0,
+                reasons: {'retry-delayed': 1, 'credential-unavailable': 1}
+            },
+            permissions: VIEWER
+        };
+        jest.spyOn(services.runnerFleet, 'getFleet').mockResolvedValue({configured: true, pools: [pendingPool]});
+        renderFleet();
+
+        const table = await screen.findByRole('table', {name: 'Active and queued jobs'});
+        const pending = jobRow(table, 'pending-retry');
+        expect(within(pending).getByText('Credential provider unavailable')).toBeVisible();
+        expect(within(pending).getByText('Waiting to retry')).toBeVisible();
+        expect(within(pending).getByText('Next retry in 15s')).toBeVisible();
+
+        const due = jobRow(table, 'due-retry');
+        expect(within(due).getByText('Credential provider unavailable')).toBeVisible();
+        expect(within(due).getByText('Retry due at the next worker claim')).toBeVisible();
+        expect(within(due).queryByText('Waiting to retry')).not.toBeInTheDocument();
+
+        const reasons = screen.getByRole('list', {name: 'Queued job reasons for build'});
+        expect(within(reasons).getByText('Waiting to retry').closest('li')).toHaveTextContent('1');
+        expect(within(reasons).getByText('Credential unavailable').closest('li')).toHaveTextContent('1');
+    });
+
+    test('falls back to configured capacity and the listed jobs for an older broker', async () => {
+        const olderPool: SchedulingPoolSnapshot = {
+            ...samplePool,
+            health: {...samplePool.health, activeJobs: 0, queuedJobs: 1, concurrency: 4, effectiveCapacity: undefined, queueAgeSeconds: undefined},
+            activeJobs: [{...queuedJob, schedulingReason: undefined}],
+            scheduling: undefined,
+            permissions: VIEWER
+        };
+        jest.spyOn(services.runnerFleet, 'getFleet').mockResolvedValue({configured: true, pools: [olderPool]});
+        renderFleet();
+
+        const card = (await screen.findByRole('heading', {name: 'build'})).closest('section') as HTMLElement;
+        expect(within(card).getByText('0 / 4')).toBeVisible();
+        expect(within(card).getByText('30s')).toBeVisible();
+        expect(within(card).queryByRole('list', {name: 'Queued job reasons for build'})).not.toBeInTheDocument();
+
+        const table = await screen.findByRole('table', {name: 'Active and queued jobs'});
+        expect(within(jobRow(table, 'nightly-build-xyz')).getByText('30s')).toBeVisible();
+    });
 });
 
 test('mounts a credentials panel for every pool whose credentials the caller may read', async () => {

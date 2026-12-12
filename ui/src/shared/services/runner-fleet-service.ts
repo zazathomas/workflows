@@ -3,7 +3,6 @@ import {Observable} from 'rxjs';
 import {apiUrl} from '../base';
 import {LogEntry, NodeStatus, Workflow} from '../models';
 import requests from './requests';
-import {queryParams} from './utils';
 
 export type WorkerState = 'online' | 'draining' | 'offline' | 'revoked';
 export type PoolHealthStatus = 'healthy' | 'degraded' | 'offline';
@@ -33,7 +32,18 @@ export interface ActiveJob {
     deadline: string;
     leaseUntil?: string;
     state: 'running' | 'queued';
+    // Set while the job waits for its credentials to become readable again. A
+    // delayed job counts and reads as queued; see docs/runner-credential-retry.md.
+    blockedReason?: string;
+    retryAt?: string;
 }
+
+// The two reasons a broker records for a delayed job. Each is a fixed text that
+// names no credential, no value and no provider message.
+export const BLOCKED_REASONS = {
+    provider: 'credential provider unavailable',
+    key: 'credential key unavailable'
+} as const;
 
 export interface WorkerStatus {
     id: string;
@@ -62,6 +72,50 @@ export interface PoolSnapshot {
     activeJobs: ActiveJob[];
     serverTime: string;
     error?: string;
+    // What the caller of this response may do with the pool. argo-server computes
+    // it for each response from that caller's Kubernetes permissions and the mode
+    // of the pool's broker entry, so a reply of an older server leaves it out; see
+    // permissionsOf.
+    permissions?: PoolPermissions;
+}
+
+// What the caller may do with one pool. argo-server decides each request again
+// when it arrives; these booleans only decide which controls the page offers.
+export interface PoolPermissions {
+    // Drain, resume and revoke the pool's workers (`update` on argoproj.io/runnerpools).
+    manageWorkers: boolean;
+    // List the pool's credentials and read their metadata (`get` on argoproj.io/runnercredentials).
+    readCredentials: boolean;
+    // Create, replace and delete the pool's credentials (`update` on argoproj.io/runnercredentials).
+    writeCredentials: boolean;
+    // The caller holds `update` on argoproj.io/runnerenrollments. It is advisory:
+    // argo-server offers no request that mints or revokes a join token, so
+    // enrollment happens at the broker's admin API and the page has no control for it.
+    manageEnrollment: boolean;
+}
+
+// Every fleet action denied: what a reply that carries no permissions object grants.
+export const DENIED_PERMISSIONS: PoolPermissions = Object.freeze({
+    manageWorkers: false,
+    readCredentials: false,
+    writeCredentials: false,
+    manageEnrollment: false
+});
+
+// The caller's grants for one pool, with every grant the reply leaves out denied.
+// Only an explicit `true` grants a control, so a reply without a permissions
+// object, or with one that names fewer actions, offers only what it states.
+export function permissionsOf(pool: PoolSnapshot): PoolPermissions {
+    const granted = pool.permissions;
+    if (!granted) {
+        return {...DENIED_PERMISSIONS};
+    }
+    return {
+        manageWorkers: granted?.manageWorkers === true,
+        readCredentials: granted?.readCredentials === true,
+        writeCredentials: granted?.writeCredentials === true,
+        manageEnrollment: granted?.manageEnrollment === true
+    };
 }
 
 export interface FleetResponse {
@@ -109,13 +163,24 @@ export interface CredentialScope {
     allowedTemplates?: string[];
 }
 
+// The message to show for a failed fleet request: argo-server's own message when
+// it sent one, which names the permission or the broker mode a refusal hangs on,
+// and otherwise the transport's. Empty when neither carries one.
+export function fleetErrorMessage(err: any): string {
+    const message = err?.response?.body?.message ?? err?.message;
+    return typeof message === 'string' ? message.trim() : '';
+}
+
 function poolPath(namespace: string, pool: string): string {
     return `api/v1/extensions/runner-fleet/pools/${encodeURIComponent(namespace)}/${encodeURIComponent(pool)}`;
 }
 
 export const RunnerFleetService = {
+    // argo-server reads the namespace of a fleet request from this one query parameter and leaves
+    // out every pool of another namespace; with none, it answers with every pool the caller may
+    // see, or only those of its managed namespace when it has one.
     getFleet(namespace?: string): Promise<FleetResponse> {
-        const params = namespace ? `?${queryParams({namespace}).join('&')}` : '';
+        const params = namespace ? `?namespace=${encodeURIComponent(namespace)}` : '';
         return requests.get(`api/v1/extensions/runner-fleet${params}`).then(res => res.body as FleetResponse);
     },
 

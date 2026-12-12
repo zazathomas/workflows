@@ -36,6 +36,11 @@ const (
 	PathPrefix = "/api/v1/extensions/runner-fleet"
 	// actorHeader records who made a change in the broker's audit metadata.
 	actorHeader = "X-Argo-Actor"
+	// correlationHeader ties a forwarded change to the broker event it
+	// produced, so an operator can follow one request across both processes.
+	correlationHeader = "X-Argo-Correlation-ID"
+	// maxCorrelationBytes bounds the correlation identifier the broker records.
+	maxCorrelationBytes = 64
 	// maxLogStreamsEnv bounds how many remote log streams one argo-server replica serves at once.
 	maxLogStreamsEnv = "ARGO_SERVER_MAX_REMOTE_LOG_STREAMS"
 	// DefaultMaxLogStreams is the stream cap used when maxLogStreamsEnv is unset.
@@ -401,6 +406,7 @@ func (h *Handler) handleWorkerAction(w http.ResponseWriter, r *http.Request, res
 		writeBrokerRequestError(w, err)
 		return
 	}
+	forwardAttribution(req, r)
 	if len(body) > 0 {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -521,9 +527,7 @@ func (h *Handler) proxyCredentials(w http.ResponseWriter, r *http.Request, ep Br
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	if actor := sanitizeActor(claimsSubject(r.Context())); actor != "" {
-		req.Header.Set(actorHeader, actor)
-	}
+	forwardAttribution(req, r)
 	res, err := ep.Client.Do(req)
 	if err != nil {
 		if limited != nil && limited.tooLarge.Load() {
@@ -636,6 +640,43 @@ func sanitizeActor(s string) string {
 		b.WriteRune(r)
 	}
 	return b.String()
+}
+
+// forwardAttribution adds the caller's sanitized identity and a correlation
+// identifier to a request that changes broker state. The broker records both
+// and nothing else from the incoming request: no body, header or credential.
+func forwardAttribution(req, r *http.Request) {
+	if actor := sanitizeActor(claimsSubject(r.Context())); actor != "" {
+		req.Header.Set(actorHeader, actor)
+	}
+	req.Header.Set(correlationHeader, correlationFor(r))
+}
+
+// correlationFor keeps a caller's bounded identifier, so a request can be
+// followed from the caller's tooling, and otherwise names one for this request.
+func correlationFor(r *http.Request) string {
+	if v := sanitizeCorrelation(r.Header.Get(correlationHeader)); v != "" {
+		return v
+	}
+	return "srv-" + api.RandomHex(8)
+}
+
+// sanitizeCorrelation accepts letters, digits, dots, dashes, underscores and
+// colons only. A malformed value is replaced rather than truncated.
+func sanitizeCorrelation(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" || len(s) > maxCorrelationBytes {
+		return ""
+	}
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case r == '.', r == '-', r == '_', r == ':':
+		default:
+			return ""
+		}
+	}
+	return s
 }
 
 func (h *Handler) handleLogs(w http.ResponseWriter, r *http.Request) {

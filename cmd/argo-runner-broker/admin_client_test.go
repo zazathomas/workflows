@@ -19,6 +19,26 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestAuditRequest(t *testing.T) {
+	// --attempts selects the history route, and the filters become a bounded
+	// query; nothing is sent when an argument is malformed.
+	path, attempts, flags, err := auditRequest([]string{"--attempts", "--job", "j1", "--limit", "5", "--json"})
+	require.NoError(t, err)
+	require.True(t, attempts)
+	require.NotNil(t, flags["json"])
+	require.Equal(t, "audit/attempts?job=j1&limit=5", path)
+
+	path, attempts, _, err = auditRequest(nil)
+	require.NoError(t, err)
+	require.False(t, attempts)
+	require.Equal(t, "audit", path)
+
+	for _, args := range [][]string{{"extra"}, {"--unknown"}, {"--limit", "1", "--limit", "2"}, {"--limit"}} {
+		_, _, _, err := auditRequest(args)
+		require.Error(t, err, args)
+	}
+}
+
 // Operator commands need only the remote origin, its CA, and a single token.
 // In particular the command process does not get the broker's DSN or keyring.
 func TestPostgresOperatorCLI(t *testing.T) {

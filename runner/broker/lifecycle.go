@@ -56,15 +56,46 @@ func (s *Server) updateMetadata(ctx context.Context, worker string, raw []byte) 
 }
 
 func (s *Server) RevokeToken(ctx context.Context, id string) error {
-	return requireOne(s.db.ExecContext(ctx, `DELETE FROM runner_broker_tokens WHERE scope=$1 AND hash=$2 AND expires>clock_timestamp()`, s.scope, id))
-}
-func (s *Server) DeleteRevokedWorker(ctx context.Context, id string) error {
-	err := requireOne(s.db.ExecContext(ctx, `DELETE FROM runner_broker_workers WHERE scope=$1 AND id=$2 AND NOT active`, s.scope, id))
-	if err == nil {
-		s.invalidateWorkerKey(id)
-		s.invalidateFleet()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
 	}
-	return err
+	defer func() { _ = tx.Rollback() }()
+	if err = requireOne(tx.ExecContext(ctx, `DELETE FROM runner_broker_tokens WHERE scope=$1 AND hash=$2 AND expires>clock_timestamp()`, s.scope, id)); err != nil {
+		return err
+	}
+	attr := auditAttributionFrom(ctx)
+	if err = recordAuditEvent(ctx, tx, s.scope, auditEvent{
+		operation: opTokenRevoke, outcome: outcomeSuccess, identity: identityBrokerAdmin,
+		actor: attr.actor, correlation: attr.correlation, target: id,
+	}); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *Server) DeleteRevokedWorker(ctx context.Context, id string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err = requireOne(tx.ExecContext(ctx, `DELETE FROM runner_broker_workers WHERE scope=$1 AND id=$2 AND NOT active`, s.scope, id)); err != nil {
+		return err
+	}
+	attr := auditAttributionFrom(ctx)
+	if err = recordAuditEvent(ctx, tx, s.scope, auditEvent{
+		operation: opWorkerDelete, outcome: outcomeSuccess, identity: identityBrokerAdmin,
+		actor: attr.actor, correlation: attr.correlation, target: id,
+	}); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	s.invalidateWorkerKey(id)
+	s.invalidateFleet()
+	return nil
 }
 func requireOne(r sql.Result, err error) error {
 	if err != nil {

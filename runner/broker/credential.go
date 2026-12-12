@@ -746,6 +746,16 @@ func (s *Server) PutCredential(ctx context.Context, name string, req PutCredenti
 	if err != nil {
 		return CredentialMetadata{}, err
 	}
+	// The write and the event recording it commit together; the detail names
+	// the version and the key that sealed it, never an entry or a value.
+	attr := auditAttributionFrom(ctx)
+	if err = recordAuditEvent(ctx, tx, s.scope, auditEvent{
+		operation: opCredentialPut, outcome: outcomeSuccess, identity: identityBrokerAdmin,
+		actor: trimMeta(actor), correlation: attr.correlation, target: name,
+		detail: fmt.Sprintf("version %d, key %s", meta.Version, meta.KeyID),
+	}); err != nil {
+		return CredentialMetadata{}, err
+	}
 	if err = tx.Commit(); err != nil {
 		return CredentialMetadata{}, err
 	}
@@ -772,6 +782,13 @@ func (s *Server) DeleteCredential(ctx context.Context, name string) error {
 	} else if n != 1 {
 		return errNotFound
 	}
+	attr := auditAttributionFrom(ctx)
+	if err := recordAuditEvent(ctx, tx, s.scope, auditEvent{
+		operation: opCredentialDelete, outcome: outcomeSuccess, identity: identityBrokerAdmin,
+		actor: attr.actor, correlation: attr.correlation, target: name,
+	}); err != nil {
+		return err
+	}
 	if err = tx.Commit(); err != nil {
 		return err
 	}
@@ -788,6 +805,27 @@ func (s *Server) DeleteCredential(ctx context.Context, name string) error {
 // how many credentials moved. A row whose key the broker no longer holds
 // stops it with an error that names the credential.
 func (s *Server) RekeyCredentials(ctx context.Context) (int, error) {
+	moved, err := s.rekeyCredentials(ctx)
+	attr := auditAttributionFrom(ctx)
+	e := auditEvent{
+		operation: opCredentialRekey, outcome: outcomeSuccess, identity: identityBrokerAdmin,
+		actor: attr.actor, correlation: attr.correlation, detail: fmt.Sprintf("moved %d", moved),
+	}
+	if err != nil {
+		// A partial rekey is a failure, never a success; the event says how
+		// many rows moved before it stopped, with a fixed reason.
+		e.outcome = outcomeFailed
+		e.reason = "credential re-encryption stopped; some rows may still use an earlier key"
+		_ = s.recordEvent(ctx, e)
+		return moved, err
+	}
+	if err := s.recordEvent(ctx, e); err != nil {
+		return moved, fmt.Errorf("credentials were re-encrypted but the audit event could not be recorded: %w", err)
+	}
+	return moved, nil
+}
+
+func (s *Server) rekeyCredentials(ctx context.Context) (int, error) {
 	c, err := s.credentialCipher()
 	if err != nil {
 		return 0, err

@@ -23,12 +23,19 @@ type WorkflowReader interface {
 	WorkflowsByUID(ctx context.Context, uids []types.UID) (wfv1.Workflows, error)
 }
 
+// NoWorkflowCount is the Count of a page that was read without counting the live workflows that
+// match it.
+const NoWorkflowCount int64 = -1
+
 // WorkflowPage is what one list request reads from the live workflows: the number that match its
-// filters, the page of them its limit and continuation select, and the resourceVersion all of it
-// was read at.
+// filters (or NoWorkflowCount when only the page was asked for), the page of them its limit and
+// continuation select, and the resourceVersion all of it was read at.
 type WorkflowPage struct {
-	Items           wfv1.Workflows
-	Count           int64
+	Items wfv1.Workflows
+	Count int64
+	// HasMore reports that a live workflow follows the page. A read that does not count the scope
+	// learns it by reading one row beyond the page.
+	HasMore         bool
 	ResourceVersion string
 	// Projected reports that Items are compact projections rather than decoded workflows: they hold
 	// only the fields a supported list field mask selects, and their node status was never hydrated.
@@ -40,6 +47,13 @@ type WorkflowPage struct {
 // including when nothing matched.
 type WorkflowPageLister interface {
 	ListWorkflowPage(ctx context.Context, namespace, nameFilter, createdAfter, finishedBefore string, listOptions metav1.ListOptions) (*WorkflowPage, error)
+}
+
+// WorkflowUncountedPageLister is a WorkflowPageLister that also reads a page without counting the
+// whole scope. It reads one row beyond the requested limit, so a caller that only needs to know
+// whether another page follows does not have to count the matching workflows.
+type WorkflowUncountedPageLister interface {
+	ListWorkflowPageUncounted(ctx context.Context, namespace, nameFilter, createdAfter, finishedBefore string, listOptions metav1.ListOptions) (*WorkflowPage, error)
 }
 
 // WorkflowProjector reads compact projections of workflows: the scalar columns and labels a
@@ -54,6 +68,14 @@ type WorkflowProjector interface {
 type WorkflowProjectionPageLister interface {
 	WorkflowPageLister
 	ListWorkflowProjectionPage(ctx context.Context, namespace, nameFilter, createdAfter, finishedBefore string, listOptions metav1.ListOptions) (*WorkflowPage, error)
+}
+
+// WorkflowUncountedProjectionPageLister is a WorkflowUncountedPageLister that reads the live rows
+// of an uncounted page as a compact projection when the field mask supports it. The archive has no
+// compact read, so a page that reaches the archive holds projected live rows and full archived ones.
+type WorkflowUncountedProjectionPageLister interface {
+	WorkflowUncountedPageLister
+	ListWorkflowProjectionPageUncounted(ctx context.Context, namespace, nameFilter, createdAfter, finishedBefore string, listOptions metav1.ListOptions) (*WorkflowPage, error)
 }
 
 type kubeLister struct {

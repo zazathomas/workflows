@@ -2544,9 +2544,10 @@ func TestListWorkflowsProjectionPreservesTotals(t *testing.T) {
 	assert.Equal(t, int64(1), counting.projections.Load())
 }
 
-// TestListWorkflowsArchivePageUsesFullRows checks the source fallback: an archived row has no compact
-// read, so a page that reaches the archive is read in full, even for a supported mask.
-func TestListWorkflowsArchivePageUsesFullRows(t *testing.T) {
+// TestListWorkflowsArchivePageProjectsLiveRows checks the mixed source of a page that reaches the
+// archive: its live rows are still read compactly, while the archived rows it appends are read in
+// full, because the archive has no compact read. The page a supported mask selects is unchanged.
+func TestListWorkflowsArchivePageProjectsLiveRows(t *testing.T) {
 	archived := &v1alpha1.Workflow{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:              "run-archived",
@@ -2577,8 +2578,8 @@ func TestListWorkflowsArchivePageUsesFullRows(t *testing.T) {
 
 	assert.Equal(t, want, got)
 	assert.Len(t, got.Items, 5)
-	assert.Zero(t, counting.projections.Load(), "a page reaching the archive must be read in full")
-	assert.Equal(t, int64(1), counting.fullLists.Load())
+	assert.Equal(t, int64(1), counting.projections.Load(), "the live rows of a page reaching the archive are still projected")
+	assert.Zero(t, counting.fullLists.Load(), "the stored live workflows are never decoded for a supported mask")
 }
 
 // TestListWorkflowsUnsupportedFieldsUseFullRows checks the mask fallback: a mask that selects the

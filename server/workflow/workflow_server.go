@@ -232,7 +232,8 @@ func (s *workflowServer) ListWorkflows(ctx context.Context, req *workflowpkg.Wor
 		return nil, status.Error(codes.PermissionDenied, fmt.Sprintf("Permission denied, you are not allowed to list workflows in namespace \"%s\". Maybe you want to specify a namespace with query parameter `.namespace=%s`?", targetNamespace, targetNamespace))
 	}
 
-	liveWfList, liveWfCount, projected, err := s.listLiveWorkflows(ctx, options, req.Namespace, req.NameFilter, req.CreatedAfter, req.FinishedBefore, listOption, compactListFieldsSupported(req.Fields))
+	project := compactListFieldsSupported(req.Fields)
+	liveWfList, liveWfCount, liveHasMore, projected, err := s.listLiveWorkflows(ctx, options, req.Namespace, req.NameFilter, req.CreatedAfter, req.FinishedBefore, listOption, project, options.ShowRemainingItemCount)
 	if err != nil {
 		return nil, sutils.ToStatusError(err, codes.Internal)
 	}
@@ -240,62 +241,83 @@ func (s *workflowServer) ListWorkflows(ctx context.Context, req *workflowpkg.Wor
 	// first fetch live workflows
 	wfs = append(wfs, liveWfList.Items...)
 
-	// Only calculate archivedCount when it's actually needed
-	// This avoids expensive COUNT queries when not necessary
+	// A count of the archive is only needed for a requested total. Continuation is learned from the
+	// pages themselves, one row at a time.
 	var archivedCount int64
-	var totalCount int64
 	if options.ShowRemainingItemCount {
 		archivedCount, err = s.wfArchive.CountWorkflows(ctx, options)
 		if err != nil {
 			return nil, sutils.ToStatusError(err, codes.Internal)
 		}
-		totalCount = liveWfCount + archivedCount
-	} else {
-		// For pagination without remaining count, we can use a more efficient approach
-		// Just check if there are more items beyond the current page
-		totalCount = liveWfCount // Start with live count, will be updated if needed
 	}
 
-	// then fetch archived workflows
-	if options.Limit == 0 ||
-		int64(options.Offset+options.Limit) > liveWfCount {
+	// Then fetch archived workflows when the live page does not fill the request. An unbounded page
+	// always reaches the archive; a page with a limit reaches it only when fewer live workflows than
+	// it asked for remain.
+	archivedHasMore := false
+	fetchArchive := options.Limit == 0 || (liveWfCount < 0 && len(liveWfList.Items) < options.Limit) || (liveWfCount >= 0 && int64(options.Offset+options.Limit) > liveWfCount)
+	if fetchArchive {
+		if liveWfCount < 0 {
+			// Translate the numeric offset into the archive. A page with rows ends at the last live
+			// workflow, and a request at offset zero starts the archive at its first row, so neither
+			// needs a count. An empty page at a later offset cannot tell how many live workflows it
+			// skipped, so only that boundary is counted.
+			if len(liveWfList.Items) > 0 || options.Offset == 0 {
+				liveWfCount = int64(options.Offset + len(liveWfList.Items))
+			} else {
+				liveWfCount, err = s.wfLister.CountWorkflows(ctx, req.Namespace, req.NameFilter, req.CreatedAfter, req.FinishedBefore, listOption)
+				if err != nil {
+					return nil, sutils.ToStatusError(err, codes.Internal)
+				}
+			}
+		}
 		archivedOffset := options.Offset - int(liveWfCount)
 		archivedLimit := options.Limit
 		if archivedOffset < 0 {
 			archivedOffset = 0
 			archivedLimit = options.Limit - len(liveWfList.Items)
 		}
-		archivedWfList, err := s.wfArchive.ListWorkflows(ctx, options.WithLimit(archivedLimit).WithOffset(archivedOffset))
-		if err != nil {
-			return nil, sutils.ToStatusError(err, codes.Internal)
+		archiveOptions := options.WithOffset(archivedOffset).WithLimit(archivedLimit)
+		var archivedWfList wfv1.Workflows
+		if !options.ShowRemainingItemCount && archivedLimit > 0 {
+			// Read one row beyond the page, as for the live rows: an exact total is not requested, so
+			// the continuation is all this read has to learn. A zero or negative limit reads the whole
+			// archive, after which nothing can follow.
+			archivedWfList, err = s.wfArchive.ListWorkflows(ctx, archiveOptions.WithLimit(archivedLimit+1))
+			if err != nil {
+				return nil, sutils.ToStatusError(err, codes.Internal)
+			}
+			archivedWfList, archivedHasMore = pageItems(archivedWfList, int64(archivedLimit))
+		} else {
+			archivedWfList, err = s.wfArchive.ListWorkflows(ctx, archiveOptions)
+			if err != nil {
+				return nil, sutils.ToStatusError(err, codes.Internal)
+			}
 		}
 		wfs = append(wfs, archivedWfList...)
 	}
-	// The version is the one the live rows, their count and this page were read together at, so a
-	// watch started from it neither misses nor repeats a change: a page found empty, or read past
-	// every live workflow, still carries the version at which that was so.
+	// The version is the one the live rows, their page and this read were paired at, so a watch
+	// started from it neither misses nor repeats a change: a page found empty, or read past every
+	// live workflow, still carries the version at which that was so.
 	meta := metav1.ListMeta{ResourceVersion: liveWfList.ResourceVersion}
 	var remainCount int64
 	if options.ShowRemainingItemCount {
 		// Calculate exact remaining count when requested
+		totalCount := liveWfCount + archivedCount
 		remainCount = max(totalCount-int64(options.Offset)-int64(len(wfs)), 0)
 		meta.RemainingItemCount = &remainCount
-	} else {
-		// For pagination without remaining count, use the efficient HasMoreWorkflows method
-		// This avoids expensive COUNT queries
-		hasMore := int64(options.Offset)+int64(len(wfs)) < liveWfCount
-		var err error
-		if !hasMore && options.Limit > 0 {
-			archivedCursor := max(options.Offset+len(wfs)-int(liveWfCount), 0)
-			hasMore, err = s.wfArchive.HasMoreWorkflows(ctx, options.WithOffset(archivedCursor).WithLimit(0))
+	} else if options.Limit > 0 {
+		if !liveHasMore && !fetchArchive && len(wfs) == options.Limit {
+			// The live rows filled the page and ended at its last one, so the archive was not read:
+			// whether another page follows is the only thing a continuation still needs. Probe the
+			// archive for its first row instead of counting either source.
+			archivedHasMore, err = s.wfArchive.HasMoreWorkflows(ctx, options.WithOffset(0).WithLimit(0))
+			if err != nil {
+				return nil, sutils.ToStatusError(err, codes.Internal)
+			}
 		}
-		if err != nil {
-			return nil, sutils.ToStatusError(err, codes.Internal)
-		}
-		if hasMore {
-			remainCount = 1 // There are more items
-		} else {
-			remainCount = 0 // No more items
+		if liveHasMore || archivedHasMore {
+			remainCount = 1
 		}
 	}
 
@@ -304,8 +326,8 @@ func (s *workflowServer) ListWorkflows(ctx context.Context, req *workflowpkg.Wor
 	}
 
 	cleaner := fields.NewCleaner(req.Fields)
-	// A projected page holds only the fields its mask selects, so it carries no node status to
-	// hydrate; the page also reaches no archived workflow, which is why it was projected.
+	// A projected page's live rows hold only the fields its mask selects, so they carry no node
+	// status to hydrate; the mask is also why they were read compactly.
 	if !projected && !cleaner.WillExclude("items.status.nodes") {
 		if err := s.hydrateOffloadPage(ctx, wfs); err != nil {
 			return nil, sutils.ToStatusError(err, codes.Internal)
@@ -392,44 +414,89 @@ func (s *workflowServer) hydrateOffloadPage(ctx context.Context, wfs wfv1.Workfl
 	return nil
 }
 
-// listLiveWorkflows reads the count of live workflows that match a list request and the page of
-// them the request selects, together with the resourceVersion both were read at where the lister
-// can couple them. When project is set and the lister can serve a compact page, a page that lies
-// entirely within the live workflows is read from the store's scalar columns and labels instead
-// of decoded workflow JSON, and projected reports that it was.
-func (s *workflowServer) listLiveWorkflows(ctx context.Context, options sutils.ListOptions, namespace, nameFilter, createdAfter, finishedBefore string, listOptions metav1.ListOptions, project bool) (*wfv1.WorkflowList, int64, bool, error) {
-	if project {
-		if pages, ok := s.wfLister.(store.WorkflowProjectionPageLister); ok {
-			page, err := pages.ListWorkflowProjectionPage(ctx, namespace, nameFilter, createdAfter, finishedBefore, listOptions)
+// listLiveWorkflows reads the page of live workflows a list request selects, together with the
+// resourceVersion it was read at where the lister can couple them. When withCount is set it also
+// reads the number of live workflows that match; otherwise it reads one row beyond the page and
+// reports through hasMore whether a further live workflow follows, without counting the scope.
+// When project is set and the lister can serve a compact page, the page's live rows are read from
+// the store's scalar columns and labels instead of decoded workflow JSON, and projected reports
+// that they were.
+func (s *workflowServer) listLiveWorkflows(ctx context.Context, options sutils.ListOptions, namespace, nameFilter, createdAfter, finishedBefore string, listOptions metav1.ListOptions, project, withCount bool) (*wfv1.WorkflowList, int64, bool, bool, error) {
+	if withCount {
+		if project {
+			if pages, ok := s.wfLister.(store.WorkflowProjectionPageLister); ok {
+				page, err := pages.ListWorkflowProjectionPage(ctx, namespace, nameFilter, createdAfter, finishedBefore, listOptions)
+				if err != nil {
+					return nil, 0, false, false, err
+				}
+				recordProjectionPage(page)
+				return pageWorkflowList(page), page.Count, false, page.Projected, nil
+			}
+		}
+		if pages, ok := s.wfLister.(store.WorkflowPageLister); ok {
+			page, err := pages.ListWorkflowPage(ctx, namespace, nameFilter, createdAfter, finishedBefore, listOptions)
 			if err != nil {
-				return nil, 0, false, err
+				return nil, 0, false, false, err
 			}
-			result := projectionResultFull
-			if page.Projected {
-				result = projectionResultProjected
-			}
-			listProjectionPages.WithLabelValues(result).Inc()
-			return &wfv1.WorkflowList{ListMeta: metav1.ListMeta{ResourceVersion: page.ResourceVersion}, Items: page.Items}, page.Count, page.Projected, nil
+			return pageWorkflowList(page), page.Count, false, false, nil
 		}
-	}
-	if pages, ok := s.wfLister.(store.WorkflowPageLister); ok {
-		page, err := pages.ListWorkflowPage(ctx, namespace, nameFilter, createdAfter, finishedBefore, listOptions)
+		liveWfCount, err := s.wfLister.CountWorkflows(ctx, namespace, nameFilter, createdAfter, finishedBefore, listOptions)
 		if err != nil {
-			return nil, 0, false, err
+			return nil, 0, false, false, err
 		}
-		return &wfv1.WorkflowList{ListMeta: metav1.ListMeta{ResourceVersion: page.ResourceVersion}, Items: page.Items}, page.Count, false, nil
+		liveWfList := &wfv1.WorkflowList{}
+		if liveWfCount > 0 && (options.Limit == 0 || options.Offset < int(liveWfCount)) {
+			if liveWfList, err = s.wfLister.ListWorkflows(ctx, namespace, nameFilter, createdAfter, finishedBefore, listOptions); err != nil {
+				return nil, 0, false, false, err
+			}
+		}
+		return liveWfList, liveWfCount, false, false, nil
 	}
-	liveWfCount, err := s.wfLister.CountWorkflows(ctx, namespace, nameFilter, createdAfter, finishedBefore, listOptions)
+
+	if project {
+		if pages, ok := s.wfLister.(store.WorkflowUncountedProjectionPageLister); ok {
+			page, err := pages.ListWorkflowProjectionPageUncounted(ctx, namespace, nameFilter, createdAfter, finishedBefore, listOptions)
+			if err != nil {
+				return nil, 0, false, false, err
+			}
+			recordProjectionPage(page)
+			return pageWorkflowList(page), store.NoWorkflowCount, page.HasMore, page.Projected, nil
+		}
+	}
+	if pages, ok := s.wfLister.(store.WorkflowUncountedPageLister); ok {
+		page, err := pages.ListWorkflowPageUncounted(ctx, namespace, nameFilter, createdAfter, finishedBefore, listOptions)
+		if err != nil {
+			return nil, 0, false, false, err
+		}
+		return pageWorkflowList(page), store.NoWorkflowCount, page.HasMore, false, nil
+	}
+	// A lister without an uncounted page read is still asked for one row beyond the page, so its
+	// caller learns the continuation without a count.
+	liveWfList, err := s.wfLister.ListWorkflows(ctx, namespace, nameFilter, createdAfter, finishedBefore, extendedListOptions(listOptions))
 	if err != nil {
-		return nil, 0, false, err
+		return nil, 0, false, false, err
 	}
-	liveWfList := &wfv1.WorkflowList{}
-	if liveWfCount > 0 && (options.Limit == 0 || options.Offset < int(liveWfCount)) {
-		if liveWfList, err = s.wfLister.ListWorkflows(ctx, namespace, nameFilter, createdAfter, finishedBefore, listOptions); err != nil {
-			return nil, 0, false, err
-		}
+	if liveWfList == nil {
+		liveWfList = &wfv1.WorkflowList{}
 	}
-	return liveWfList, liveWfCount, false, nil
+	items, liveHasMore := pageItems(liveWfList.Items, int64(options.Limit))
+	liveWfList.Items = items
+	return liveWfList, store.NoWorkflowCount, liveHasMore, false, nil
+}
+
+// pageWorkflowList wraps a page read together with a version as the list its caller returns.
+func pageWorkflowList(page *store.WorkflowPage) *wfv1.WorkflowList {
+	return &wfv1.WorkflowList{ListMeta: metav1.ListMeta{ResourceVersion: page.ResourceVersion}, Items: page.Items}
+}
+
+// recordProjectionPage counts a page requested with a compact-projection field mask by whether its
+// live rows were actually projected or read in full.
+func recordProjectionPage(page *store.WorkflowPage) {
+	result := projectionResultFull
+	if page.Projected {
+		result = projectionResultProjected
+	}
+	listProjectionPages.WithLabelValues(result).Inc()
 }
 
 func (s *workflowServer) WatchWorkflows(req *workflowpkg.WatchWorkflowsRequest, ws workflowpkg.WorkflowService_WatchWorkflowsServer) error {
@@ -1268,11 +1335,11 @@ var compactListFields = []string{
 }
 
 // listProjectionPages counts the list requests whose field mask the compact projection supports, by
-// whether the page was actually projected or read in full because it reaches the archive. It makes
-// the dispatch measurable without changing the page itself.
+// whether their live rows were actually projected or read in full. It makes the dispatch measurable
+// without changing the page itself.
 var listProjectionPages = promauto.NewCounterVec(prometheus.CounterOpts{
 	Name: "argo_fork_workflow_list_projection_total",
-	Help: "Workflow list pages requested with a compact-projection field mask, by result.",
+	Help: "Workflow list pages requested with a compact-projection field mask, by whether their live rows were projected or read in full.",
 }, []string{"result"})
 
 // compactListFieldsSupported reports whether every workflow field the request's mask selects is one

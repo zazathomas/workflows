@@ -403,7 +403,7 @@ func TestPostgresCredentials(t *testing.T) {
 	// claim moves on to the next job.
 	submit("unknown", []string{"missing"}, nil)
 	submit("plain", nil, nil)
-	job := rejected(keyed, aID)
+	job = rejected(keyed, aID)
 	failed("unknown", `credential "missing" is not registered for this pool`)
 	require.NotNil(t, job, "the claim continues past the rejected job")
 	require.Equal(t, "workflow.plain", job.NodeID)

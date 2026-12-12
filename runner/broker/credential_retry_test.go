@@ -462,11 +462,11 @@ func TestPostgresCredentialRetryIsolatesBlockedJob(t *testing.T) {
 }
 
 // jsonPhase is the phase of a stored result document.
-func jsonPhase(t *testing.T, result string) api.Phase {
+func jsonPhase(t *testing.T, result string) string {
 	t.Helper()
 	var res api.Result
 	require.NoError(t, json.Unmarshal([]byte(result), &res))
-	return res.Phase
+	return string(res.Phase)
 }
 
 // TestPostgresCredentialRetryStaleCandidates covers the races a claim can

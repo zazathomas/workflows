@@ -366,11 +366,11 @@ func (s *Server) claimPass(ctx context.Context, worker string) (job *api.JobSpec
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	if err := s.lock(ctx, tx); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	var allowed, draining bool
 	if err := tx.QueryRowContext(ctx, `SELECT active, draining FROM runner_broker_workers WHERE id=$1 AND scope=$2 FOR SHARE`, worker, s.scope).Scan(&allowed, &draining); err != nil {

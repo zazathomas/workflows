@@ -27,15 +27,24 @@ if [ "${1:-}" = '--inside' ]; then
 	fi
 	log=$(mktemp)
 	trap 'rm -f "$log"' EXIT
-	# -count=1 discards cached results, so every test really runs. The
-	# output goes to a file first: the exit status of go test must not be
-	# tee's.
-	set +e
-	go test -count=1 -v "$packages" >"$log" 2>&1
-	status=$?
-	set -e
-	cat "$log"
+	# -count=1 discards cached results, so every test really runs. Each
+	# completed test is printed as it ends, so a slow or stalled run shows
+	# its progress; the exit status is the one of go test itself.
+	status=0
+	go test -count=1 -v "$packages" >"$log" 2>&1 &
+	pid=$!
+	shown=0
+	while kill -0 "$pid" 2>/dev/null; do
+		total=$(grep -c -E '^--- (PASS|FAIL|SKIP): ' "$log" || true)
+		if [ "$total" -gt "$shown" ]; then
+			grep -E '^--- (PASS|FAIL|SKIP): ' "$log" | tail -n "$((total - shown))"
+			shown=$total
+		fi
+		sleep 2
+	done
+	wait "$pid" || status=$?
 	if [ "$status" -ne 0 ]; then
+		cat "$log"
 		echo "broker test suite failed (exit $status)" >&2
 		exit "$status"
 	fi

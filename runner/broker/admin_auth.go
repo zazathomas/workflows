@@ -20,7 +20,8 @@ import (
 type Scope string
 
 const (
-	// ScopeFleetRead reads the fleet snapshot: GET /v1/admin/fleet.
+	// ScopeFleetRead reads the fleet snapshot and optional component health:
+	// GET /v1/admin/fleet and GET /v1/admin/health.
 	ScopeFleetRead Scope = "fleet:read"
 	// ScopeFleetWrite drains and resumes workers and revokes them:
 	// POST /v1/admin/workers/{id}/{drain,revoke}.

@@ -166,7 +166,7 @@ func adminRoute(rest, method string) (Scope, int) {
 			return "", http.StatusMethodNotAllowed
 		}
 		return ScopeCredentialsWrite, 0
-	case rest == "fleet", rest == "logs":
+	case rest == "fleet", rest == "logs", rest == "health":
 		if method != http.MethodGet {
 			return "", http.StatusMethodNotAllowed
 		}
@@ -255,6 +255,8 @@ func (s *Server) serveAdmin(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(raw)
+	case rest == "health":
+		reply(w, http.StatusOK, s.ComponentHealth(r.Context()))
 	case rest == "logs":
 		s.serveAdminLogs(w, r)
 	case rest == "audit" || strings.HasPrefix(rest, "audit/"):

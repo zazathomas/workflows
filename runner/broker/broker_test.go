@@ -336,12 +336,13 @@ func TestPostgresCredentials(t *testing.T) {
 		require.NoError(t, err)
 		return res.Job
 	}
-	// rejected asserts the store-level claim hands nothing out for the
-	// queued job; the HTTP claim loop then moves on within the same poll.
-	rejected := func(s *Server, workerID string) {
+	// rejected asserts that the store-level claim of the given worker fails
+	// the queued job that can never receive its credentials instead of
+	// handing it out, and returns whatever job the same claim moves on to.
+	rejected := func(s *Server, workerID string) *api.JobSpec {
 		job, err := s.claim(ctx, workerID)
 		require.NoError(t, err)
-		require.Nil(t, job)
+		return job
 	}
 	// failed asserts the job for a node was terminalised with an Error result
 	// instead of being handed out, and that the plugin reports it.
@@ -399,13 +400,12 @@ func TestPostgresCredentials(t *testing.T) {
 	require.Equal(t, wfv1.NodeSucceeded, post("injected").Node.Phase)
 
 	// An unknown name fails the job instead of handing it out, and the same
-	// claim loop goes on to the next job.
+	// claim moves on to the next job.
 	submit("unknown", []string{"missing"}, nil)
 	submit("plain", nil, nil)
-	rejected(keyed, aID)
+	job := rejected(keyed, aID)
 	failed("unknown", `credential "missing" is not registered for this pool`)
-	job = claim(a)
-	require.NotNil(t, job)
+	require.NotNil(t, job, "the claim continues past the rejected job")
 	require.Equal(t, "workflow.plain", job.NodeID)
 	require.Nil(t, job.Credentials)
 	require.Empty(t, job.Task.Env)
@@ -416,7 +416,7 @@ func TestPostgresCredentials(t *testing.T) {
 	put(keyed, "alpha", `{"entries":[{"name":"TOKEN","value":"a"}]}`, "")
 	put(keyed, "beta", `{"entries":[{"name":"TOKEN","value":"b"}]}`, "")
 	submit("twice", []string{"alpha", "beta"}, nil)
-	rejected(keyed, aID)
+	require.Nil(t, rejected(keyed, aID))
 	failed("twice", `credentials define environment variable "TOKEN" twice`)
 	var wide []api.EnvVar
 	for i := 0; i < 100; i++ {
@@ -430,7 +430,7 @@ func TestPostgresCredentials(t *testing.T) {
 		env = append(env, api.EnvVar{Name: fmt.Sprintf("J%03d", i), Value: "v"})
 	}
 	submit("overflow", []string{"wide"}, env)
-	rejected(keyed, aID)
+	require.Nil(t, rejected(keyed, aID))
 	failed("overflow", "job exceeds the 128 environment variable limit with credentials")
 
 	// A broker without a key serves no credentials and fails jobs that need
@@ -443,7 +443,7 @@ func TestPostgresCredentials(t *testing.T) {
 		require.Contains(t, rec.Body.String(), errCredentialsUnavailable.Error())
 	}
 	submit("nokey", []string{"registry"}, nil)
-	rejected(plain, bID)
+	require.Nil(t, rejected(plain, bID))
 	failed("nokey", "runner credentials are not configured on this broker")
 	submit("unlocked", nil, nil)
 	job = claim(b)
@@ -472,7 +472,7 @@ func TestPostgresCredentials(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, admin(keyed, http.MethodGet, "credentials/registry", "", "").Code)
 	require.Equal(t, http.StatusNotFound, admin(keyed, http.MethodDelete, "credentials/registry", "", "").Code)
 	submit("deleted", []string{"registry"}, nil)
-	rejected(keyed, aID)
+	require.Nil(t, rejected(keyed, aID))
 	failed("deleted", `credential "registry" is not registered for this pool`)
 
 	// An allowlist restricts a credential to workflows with a matching
@@ -544,16 +544,22 @@ func TestPostgresCredentials(t *testing.T) {
 	for _, w := range wrapped {
 		require.Empty(t, w, "local mode stores no wrapped data key")
 	}
-	// A broker still holding only k7 can no longer open the rekeyed rows and
-	// leaves the job queued, while one that has reloaded k8 (retiring k7)
-	// hands it out.
-	_, h3 := newServer(testKeyring(t, "k7", 7))
+	// A broker still holding only k7 cannot open the rekeyed rows. It delays
+	// the job, visible with a reason and a retry time, rather than failing it
+	// or blocking its own queue; the job stays queued with no attempt spent.
+	stale, h3 := newServer(testKeyring(t, "k7", 7))
 	c, _ := enroll(keyed, h3)
-	_, err = c.Claim(ctx)
-	require.Error(t, err, "a broker without the current key cannot read rekeyed rows")
+	res, err := c.Claim(ctx)
+	require.NoError(t, err)
+	require.Nil(t, res.Job, "a broker without the current key cannot hand out the job")
 	var queued int
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM runner_broker_jobs WHERE scope=$1 AND request->>'node'='workflow.rotated' AND result IS NULL AND attempt=0`, keyed.scope).Scan(&queued))
 	require.Equal(t, 1, queued, "the unreadable job stays queued")
+	fleet, err := stale.Fleet(ctx)
+	require.NoError(t, err)
+	require.Len(t, fleet.ActiveJobs, 1)
+	assert.Equal(t, blockedReasonKey, fleet.ActiveJobs[0].BlockedReason)
+	require.NotNil(t, fleet.ActiveJobs[0].RetryAt)
 	require.NoError(t, keyed.ReloadCredentialKeys(testKeyring(t, "k8", 8)))
 	job = claim(a)
 	require.NotNil(t, job)

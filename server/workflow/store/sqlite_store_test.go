@@ -500,3 +500,133 @@ func TestWorkflowsByUID(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, none)
 }
+
+// runViewFixture stores a workflow with an explicit start time. A zero start
+// time is stored the way a workflow that has not started yet is.
+func runViewFixture(t *testing.T, s *SQLiteStore, uid, name string, startedAt time.Time) *wfv1.Workflow {
+	t.Helper()
+	wf := &wfv1.Workflow{
+		ObjectMeta: metav1.ObjectMeta{UID: types.UID(uid), Name: name, Namespace: "argo", CreationTimestamp: metav1.Time{Time: startedAt}},
+		Status:     wfv1.WorkflowStatus{Phase: wfv1.WorkflowRunning, StartedAt: metav1.Time{Time: startedAt}},
+	}
+	if startedAt.IsZero() {
+		wf.Status.StartedAt = metav1.Time{}
+	}
+	require.NoError(t, s.Add(wf))
+	return wf
+}
+
+func runViewUIDs(items wfv1.Workflows) []string {
+	uids := make([]string, 0, len(items))
+	for _, wf := range items {
+		uids = append(uids, string(wf.UID))
+	}
+	return uids
+}
+
+func TestListRunViewPageOrdersTiesAndMissingTimes(t *testing.T) {
+	s, err := NewSQLiteStore(instanceid.NewService(""))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = s.Close() })
+	base := time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)
+	// Insertion order is deliberately not the page order.
+	for _, wf := range []struct {
+		uid, name string
+		started   time.Time
+	}{
+		{"uid-b", "shared-b", base},
+		{"uid-z", "missing-z", time.Time{}},
+		{"uid-a", "shared-a", base},
+		{"uid-new", "newest", base.Add(time.Hour)},
+		{"uid-y", "missing-y", time.Time{}},
+		{"uid-old", "older", base.Add(-time.Hour)},
+	} {
+		runViewFixture(t, s, wf.uid, wf.name, wf.started)
+	}
+
+	ctx := logging.TestContext(t.Context())
+	var after *RunViewPosition
+	var got []string
+	for pages := 0; ; pages++ {
+		require.Less(t, pages, 10, "keyset pagination did not terminate")
+		page, err := s.ListRunViewPage(ctx, "argo", after, 2)
+		require.NoError(t, err)
+		got = append(got, runViewUIDs(page.Items)...)
+		if !page.HasMore {
+			break
+		}
+		require.Len(t, page.Items, 2)
+		last := page.Items[len(page.Items)-1]
+		after = &RunViewPosition{StartedAt: last.Status.StartedAt, UID: last.UID}
+	}
+	// Newest first; equal start times fall back to UID descending; runs that
+	// never started come last even though their UID would otherwise sort early.
+	assert.Equal(t, []string{"uid-new", "uid-b", "uid-a", "uid-old", "uid-z", "uid-y"}, got)
+
+	// A cursor inside the missing-start group continues by UID without
+	// revisiting the runs that started.
+	page, err := s.ListRunViewPage(ctx, "argo", &RunViewPosition{UID: "uid-z"}, 2)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"uid-y"}, runViewUIDs(page.Items))
+	assert.False(t, page.HasMore)
+
+	// The namespace is part of the scope, not the cursor.
+	page, err = s.ListRunViewPage(ctx, "other", nil, 2)
+	require.NoError(t, err)
+	assert.Empty(t, page.Items)
+}
+
+func TestListRunViewPageNeverDecodesWorkflowJSON(t *testing.T) {
+	s, err := NewSQLiteStore(instanceid.NewService(""))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = s.Close() })
+	base := time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)
+	runViewFixture(t, s, "uid-0", "run-0", base)
+	runViewFixture(t, s, "uid-1", "run-1", base.Add(-time.Hour))
+	// A row whose JSON is unreadable still has its identity and sort columns.
+	execTestQuery(t, s, `update argo_workflows set workflow = ? where uid = 'uid-0'`,
+		&sqlitex.ExecOptions{Args: []any{`{"metadata":{"uid":"TOPSECRET-MARKER"`}})
+
+	page, err := s.ListRunViewPage(logging.TestContext(t.Context()), "argo", nil, 10)
+	require.NoError(t, err)
+	require.Len(t, page.Items, 2)
+	assert.Equal(t, "run-0", page.Items[0].Name)
+	assert.Equal(t, wfv1.WorkflowRunning, page.Items[0].Status.Phase)
+	assert.Empty(t, page.Items[0].Spec.Entrypoint)
+	assert.Empty(t, page.Items[0].Status.Nodes)
+}
+
+func TestListRunViewPageFollowsInsertsAndMovingSortKeys(t *testing.T) {
+	s, err := NewSQLiteStore(instanceid.NewService(""))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = s.Close() })
+	ctx := logging.TestContext(t.Context())
+	base := time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)
+	runViewFixture(t, s, "uid-a", "a", base.Add(2*time.Hour))
+	runViewFixture(t, s, "uid-b", "b", base.Add(time.Hour))
+
+	first, err := s.ListRunViewPage(ctx, "argo", nil, 1)
+	require.NoError(t, err)
+	require.Equal(t, []string{"uid-a"}, runViewUIDs(first.Items))
+	require.True(t, first.HasMore)
+	after := &RunViewPosition{StartedAt: first.Items[0].Status.StartedAt, UID: first.Items[0].UID}
+
+	// An insert ahead of the cursor belongs to the page already read, so the next
+	// page must not repeat it; an insert behind the cursor is picked up.
+	runViewFixture(t, s, "uid-newer", "newer", base.Add(3*time.Hour))
+	runViewFixture(t, s, "uid-older", "older", base)
+
+	second, err := s.ListRunViewPage(ctx, "argo", after, 10)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"uid-b", "uid-older"}, runViewUIDs(second.Items))
+	assert.NotContains(t, runViewUIDs(second.Items), "uid-a")
+	assert.NotContains(t, runViewUIDs(second.Items), "uid-newer")
+
+	// A row moved behind the cursor is seen again: keyset paging follows sort
+	// keys, it does not snapshot the result set.
+	runViewFixture(t, s, "uid-a", "a", base.Add(-time.Hour))
+	third, err := s.ListRunViewPage(ctx, "argo", after, 10)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"uid-b", "uid-older", "uid-a"}, runViewUIDs(third.Items))
+	assert.False(t, third.HasMore)
+}

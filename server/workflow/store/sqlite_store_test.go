@@ -402,18 +402,21 @@ func TestStoreRejectsNonWorkflowObjectsWithoutRepeatingThem(t *testing.T) {
 	store, err := NewSQLiteStore(instanceid.NewService("my-instanceid"))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
+	now := time.Now().UTC()
 
 	// A Workflow handed over by value instead of pointer is the likely mistake; formatting it would
-	// repeat the whole object, parameters included. Formatting a string repeats it verbatim.
-	wf := generateWorkflow(time.Now().UTC(), 0)
+	// repeat the whole object, parameters included. Formatting a string repeats it verbatim. A nil
+	// *Workflow has the right type but no fields to read.
+	wf := generateWorkflow(now, 0)
 	wf.Spec.Arguments.Parameters = wfv1.Parameters{{Name: "token", Value: wfv1.AnyStringPtr(secretMarker)}}
 	for _, tc := range []struct {
 		name    string
 		obj     any
-		objType string
+		wantErr string
 	}{
-		{name: "Workflow by value", obj: *wf, objType: "v1alpha1.Workflow"},
-		{name: "string", obj: secretMarker, objType: "string"},
+		{name: "Workflow by value", obj: *wf, wantErr: "unable to convert object of type v1alpha1.Workflow to Workflow"},
+		{name: "string", obj: secretMarker, wantErr: "unable to convert object of type string to Workflow"},
+		{name: "nil Workflow pointer", obj: (*wfv1.Workflow)(nil), wantErr: "unable to convert nil object to Workflow"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			operations := []struct {
@@ -427,14 +430,28 @@ func TestStoreRejectsNonWorkflowObjectsWithoutRepeatingThem(t *testing.T) {
 			}
 			for _, op := range operations {
 				t.Run(op.name, func(t *testing.T) {
-					err := op.call(tc.obj)
+					var err error
+					require.NotPanics(t, func() { err = op.call(tc.obj) })
 					// The error names the object's type and nothing from the object itself.
-					require.EqualError(t, err, "unable to convert object of type "+tc.objType+" to Workflow")
+					require.EqualError(t, err, tc.wantErr)
 					assert.NotContains(t, err.Error(), secretMarker)
 				})
 			}
 		})
 	}
+
+	// Every object is checked before anything is replaced, so a rejected list leaves the stored
+	// workflows as they were.
+	t.Run("Replace keeps stored workflows", func(t *testing.T) {
+		stored := generateWorkflow(now, 1)
+		require.NoError(t, store.Add(stored))
+		err := store.Replace([]any{stored, (*wfv1.Workflow)(nil)}, "1")
+		require.EqualError(t, err, "unable to convert nil object to Workflow")
+		wfList, err := store.ListWorkflows(logging.TestContext(t.Context()), "argo", "", "", "", metav1.ListOptions{})
+		require.NoError(t, err)
+		require.Len(t, wfList.Items, 1)
+		assert.Equal(t, "workflow-1", wfList.Items[0].Name)
+	})
 }
 
 func generateWorkflow(now time.Time, uid int) *wfv1.Workflow {

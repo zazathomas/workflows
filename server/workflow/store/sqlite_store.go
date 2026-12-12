@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -512,6 +513,10 @@ func workflowFromObject(obj any) (*wfv1.Workflow, error) {
 	wf, ok := obj.(*wfv1.Workflow)
 	if !ok {
 		return nil, fmt.Errorf("unable to convert object of type %T to Workflow", obj)
+	}
+	// A nil *Workflow passes the type assertion but would panic when its fields are read.
+	if wf == nil {
+		return nil, errors.New("unable to convert nil object to Workflow")
 	}
 	return wf, nil
 }

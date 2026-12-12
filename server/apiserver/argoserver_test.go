@@ -2,6 +2,7 @@ package apiserver
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/argoproj/argo-workflows/v4/config"
 	"github.com/argoproj/argo-workflows/v4/server/auth"
+	"github.com/argoproj/argo-workflows/v4/server/runnerfleet"
 	"github.com/argoproj/argo-workflows/v4/server/types"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
@@ -154,6 +156,46 @@ func TestNewArgoServerRejectsInvalidSSOLogoutRedirect(t *testing.T) {
 		AuthModes:  auth.Modes{auth.SSO: true},
 	})
 	require.ErrorContains(t, err, "logout redirect URL must be an absolute HTTP(S) URL")
+}
+
+// TestWarnLegacyRunnerBrokers covers the legacy startup warning: an entry that omits its mode
+// is reported once, by pool, while entries with an explicit mode are not, and the log names no
+// token.
+func TestWarnLegacyRunnerBrokers(t *testing.T) {
+	const readToken, writeToken = "read-token-00000000000000000000000000", "write-token-0000000000000000000000000"
+	endpoints, err := runnerfleet.ParseBrokers(`[
+		{"namespace":"builds","pool":"legacy","url":"https://a.example","token":"` + readToken + `"},
+		{"namespace":"builds","pool":"managed","url":"https://b.example","mode":"managed","token":"` + readToken + `","writeToken":"` + writeToken + `"},
+		{"namespace":"builds","pool":"view","url":"https://c.example","mode":"read-only","token":"` + readToken + `"}
+	]`)
+	require.NoError(t, err)
+	require.Len(t, endpoints, 3)
+
+	for _, level := range []logging.Level{logging.Warn, logging.Error} {
+		hook := logging.NewTestHook()
+		ctx := logging.WithLogger(t.Context(), logging.NewTestLogger(level, logging.Text, hook))
+		warnLegacyRunnerBrokers(ctx, endpoints)
+		if level == logging.Error {
+			// A deployment that logs at error level does not see the warning, and is not stopped.
+			assert.Empty(t, hook.AllEntries())
+			continue
+		}
+		entries := hook.AllEntries()
+		require.Len(t, entries, 1, "one warning per entry that omits its mode")
+		assert.Equal(t, logging.Warn, entries[0].Level)
+		assert.Equal(t, runnerfleet.LegacyModeWarning, entries[0].Msg)
+		assert.Equal(t, "builds", entries[0].Fields["namespace"])
+		assert.Equal(t, "legacy", entries[0].Fields["pool"])
+		assert.NotContains(t, fmt.Sprint(entries), readToken)
+		assert.NotContains(t, fmt.Sprint(entries), writeToken)
+	}
+
+	// A configured server without brokers, or with only explicit modes, logs nothing.
+	hook := logging.NewTestHook()
+	ctx := logging.WithLogger(t.Context(), logging.NewTestLogger(logging.Warn, logging.Text, hook))
+	warnLegacyRunnerBrokers(ctx, nil)
+	warnLegacyRunnerBrokers(ctx, endpoints[1:])
+	assert.Empty(t, hook.AllEntries())
 }
 
 func TestValidateArtifactDriverImages(t *testing.T) {

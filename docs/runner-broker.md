@@ -34,6 +34,7 @@ Each broker deployment serves one namespace and pool; use separate credentials a
    Once the process starts, a bad CA, broker URL or plugin token configuration produces an Error node with the configuration reason; an RPC caller still needs the agent token.
    Create `runner-broker-admin` in `runner-system` with the key `tokens.json` holding the [scoped token list](#scoped-admin-tokens), including an operator token with `tokens:write` for enrollment.
 4. Apply `broker.yaml`, `plugin.yaml`, and `workflow-rbac.yaml`.
+   Apply `fleet-rbac.yaml` as well when people manage the pool from the Runner Fleet page; it holds the [fleet permissions](#fleet-permissions-on-argo-server) they need.
    Give the controller its upstream task-set permissions, including `patch` on `workflowtasksets/status` for reconciliation.
    The example creates the token Secret the stock v4.1 agent mounts for `runner-workflow`.
    Keep that Secret scoped to the workflow service account and out of reach of job authors.
@@ -74,9 +75,10 @@ The broker supports parameters, inline raw inputs and UTF-8 output artifacts, wi
 Logs are persisted in PostgreSQL with a per-attempt cap of 1 MiB.
 To enable the operator-scoped **Runner Fleet** page (`/runners`) and live remote step log streaming in the Run's Logs panel, configure [scoped admin tokens](#scoped-admin-tokens) on each broker with `BROKER_ADMIN_TOKENS_FILE` and point `argo-server` at those brokers with `ARGO_SERVER_RUNNER_BROKERS` or `ARGO_SERVER_RUNNER_BROKERS_FILE`.
 Each open Logs panel holds one live stream, and an argo-server replica serves at most `ARGO_SERVER_MAX_REMOTE_LOG_STREAMS` of them at once (default `64`); a stream opened beyond that cap answers `429` with `Retry-After`.
-Viewing the Runner Fleet page and draining or revoking workers requires caller-scoped authentication (client auth or SSO with RBAC) with Kubernetes RBAC to `update` `workflowtasksets` in the pool's namespace.
-Managing credentials needs the same access plus `update` on `secrets` in the pool's namespace; see [Manage credentials](#manage-credentials).
-Streaming live logs for a remote step requires read access to the Workflow in Kubernetes.
+Viewing the Runner Fleet page requires caller-scoped authentication (client auth or SSO with RBAC).
+It shows a pool only to callers who may `get` the virtual `argoproj.io/runnerpools` resource in the pool's namespace, and draining or revoking workers, reading credential metadata, writing credentials, and managing enrollment each need their own permission; see [Fleet permissions on argo-server](#fleet-permissions-on-argo-server).
+What argo-server may send a broker also depends on that broker entry's `mode`; see [Broker modes on argo-server](#broker-modes-on-argo-server).
+Streaming live logs for a remote step requires read access to the Workflow in Kubernetes and no fleet permission.
 You can also drain or revoke workers directly from the CLI with `argo-runner-broker drain RUNNER_ID` and `argo-runner-broker revoke RUNNER_ID`.
 Draining stops a worker from claiming new jobs while allowing its active attempt to finish; revoking immediately terminates its access.
 This implementation does not provide object-store transfers, worker attestation, or automatic retention of completed jobs.
@@ -122,9 +124,21 @@ kubectl -n runner-system debug deploy/runner-broker --image=busybox:1.36 --targe
 The broker answers `401` with `WWW-Authenticate: Bearer` when the token is missing or unknown, and `403` naming the missing scope when a valid token lacks it.
 argo-server turns both into a `502` on the Runner Fleet page: the first means the broker rejected the token configured on this server, the second that the token is not allowed to do that on the runner broker.
 
-Give argo-server the smallest set of scopes it needs: `fleet:read` for the Runner Fleet page, `logs:read` for live remote step logs, `credentials:read` for the credentials panel, and `fleet:write` and `credentials:write` only when operators may drain, revoke, or write credentials from the UI.
-To keep the token that argo-server sends on every call read-only, list the write scopes on a second token and configure it as `writeToken` or `writeTokenFile` in that broker's `ARGO_SERVER_RUNNER_BROKERS` entry; argo-server uses it only for the calls that change broker state.
-Keep a separate token with the write scopes for operator tooling that calls the admin API directly, and never place it in argo-server's configuration or the plugin.
+Give argo-server the smallest set of scopes it needs on the read token: `fleet:read` for the Runner Fleet page, `logs:read` for live remote step logs, and `credentials:read` for the credentials panel.
+Only when operators may drain, resume, revoke, or write credentials from the UI, list `fleet:write` and `credentials:write` on a second token and configure it as `writeToken` or `writeTokenFile` in that broker's `ARGO_SERVER_RUNNER_BROKERS` entry; argo-server uses it only for the calls that change broker state.
+The scopes match the [fleet permissions](#fleet-permissions-on-argo-server) one to one.
+
+| Fleet permission in the pool's namespace | Broker scope and the token that carries it |
+| --- | --- |
+| `get` on `argoproj.io/runnerpools` | `fleet:read`, on the read token |
+| `update` on `argoproj.io/runnerpools` | `fleet:write`, on the write token |
+| `get` on `argoproj.io/runnercredentials` | `credentials:read`, on the read token |
+| `update` on `argoproj.io/runnercredentials` | `credentials:write`, on the write token |
+| `update` on `argoproj.io/runnerenrollments` | `tokens:write`, on an operator token at the broker; argo-server never holds it |
+
+Never give argo-server a token with `tokens:write`.
+It offers no request that mints or revokes a join token, and draining or revoking a worker never issues one.
+Keep a separate token with `tokens:write` for operator tooling that mints join tokens, and never place it in argo-server's configuration or the plugin.
 Operator commands use the running broker's HTTPS admin API, including when invoked inside the pod; the CLI never selects a token from the server's token list.
 Supply one token via `BROKER_ADMIN_TOKEN_FILE` (preferred) or `BROKER_ADMIN_TOKEN` and use `BROKER_CA_FILE` if needed.
 With no admin API configured these commands cannot run; only `migrate` uses the database directly and `credential keygen` needs neither database nor API.
@@ -177,6 +191,8 @@ You can also open the pool's credentials panel on the Runner Fleet page to list 
 A credential name is a DNS-1123 label of at most 32 characters.
 A pool stores at most 64 credentials (a further write fails with `409 credential limit reached`), one job requests at most 16, and the plaintext of one credential is at most 256 KiB.
 
+Both `import` and `set` write through the broker's admin API and never expose a value to the caller.
+A temporary failure to open a credential for a job delays that job alone while other jobs keep running; the [runner credential retry guide](runner-credential-retry.md) explains the delay, how a delayed job shows it, and how to verify recovery.
 Replacing a credential with `import`, `set`, or the page creates a new version and replaces its allowlists.
 A claim that starts afterwards receives the new values; an attempt that has already started keeps the values it was given.
 `argo-runner-broker credential rekey` re-encrypts every stored credential under the current key: the keyring's current key, or the KMS in envelope mode.
@@ -288,31 +304,114 @@ The runner redacts the values from streamed logs like any other secret variable;
 The runner policy's `credentials` allow-list decides which names a host accepts (see [the policy file](runners.md#policy-file)); a job that names a credential the runner does not allow fails before any container is created.
 Request a credential only from a template you trust, because the job container can read every value you request for it.
 
-### Required RBAC on argo-server
+## Fleet permissions on argo-server
 
-argo-server proxies `/api/v1/extensions/runner-fleet/pools/{namespace}/{pool}/credentials` and `/credentials/{name}` to the broker's admin API, so credential management needs a broker admin token with `credentials:read`, and `credentials:write` for changes, on each broker and the `ARGO_SERVER_RUNNER_BROKERS` configuration described above.
-Both paths require caller-scoped authentication (client auth or SSO with RBAC):
+The Runner Fleet page and its proxy routes require caller-scoped authentication (client auth or SSO with RBAC).
+argo-server decides each fleet request with a namespace-scoped `SelfSubjectAccessReview` of a virtual resource in the `argoproj.io` group.
+No CRD defines these resources and no object of them exists: they only name the five fleet actions, so a Role in the pool's namespace grants exactly the actions its rules list and nothing else.
 
-- Listing and reading credentials require `update` on `workflowtasksets` in the pool's namespace, the same check as the Runner Fleet page.
-- Creating, replacing, or deleting a credential additionally requires `update` on `secrets` in the pool's namespace.
+| Action | Permission in the pool's namespace | Broker scope |
+| --- | --- | --- |
+| See a pool on the Runner Fleet page | `get` on `argoproj.io/runnerpools` | `fleet:read` |
+| Drain, resume, or revoke a worker | `update` on `argoproj.io/runnerpools` | `fleet:write` |
+| List credentials and read their metadata | `get` on `argoproj.io/runnercredentials` | `credentials:read` |
+| Create, replace, or delete a credential | `update` on `argoproj.io/runnercredentials` | `credentials:write` |
+| Manage enrollment | `update` on `argoproj.io/runnerenrollments` | `tokens:write`, on an operator token at the broker |
 
-argo-server forwards the caller's user name, and the broker records it as the credential's last writer.
-A Role for operators allowed to manage credentials in `builds` (bind it with a RoleBinding):
+A fleet Role needs no `update` on `workflowtasksets` and no access to Secrets, so a viewer without task-set rights can inspect a pool and a credential manager never receives Secret write access.
+The workflow service account keeps its own task-set permissions from `workflow-rbac.yaml`; they let the stock agent run a step and play no part in the fleet page.
+A RoleBinding to a ClusterRole whose rules match every resource of `argoproj.io`, such as one with `resources: ["*"]`, grants all five actions.
 
-```yaml
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: runner-fleet-credentials
-  namespace: builds
-rules:
-  - apiGroups: [argoproj.io]
-    resources: [workflowtasksets]
-    verbs: [update]
-  - apiGroups: [""]
-    resources: [secrets]
-    verbs: [update]
+[`deploy/runner-broker/fleet-rbac.yaml`](../deploy/runner-broker/fleet-rbac.yaml) holds one Role per combination of actions, with a RoleBinding for each.
+It uses namespace `builds` and example groups; change both to yours.
+
+| Role | See the pool | Drain, resume, revoke | Read credential metadata | Write credentials | Manage enrollment |
+| --- | --- | --- | --- | --- | --- |
+| `runner-fleet-viewer` | yes | no | no | no | no |
+| `runner-fleet-operator` | yes | yes | no | no | no |
+| `runner-fleet-credential-reader` | yes | no | yes | no | no |
+| `runner-fleet-credential-writer` | yes | no | yes | yes | no |
+| `runner-fleet-enroller` | yes | no | no | no | yes |
+
+argo-server also proxies `/api/v1/extensions/runner-fleet/pools/{namespace}/{pool}/credentials` and `/credentials/{name}` to the broker's admin API, so the page needs the [scoped admin tokens](#scoped-admin-tokens) described above on each broker.
+It forwards the caller's user name with a credential write, and the broker records it as the credential's last writer.
+
+**Enrollment stays at the broker.**
+argo-server offers no request that mints or revokes a join token and holds no token with `tokens:write`, so `update` on `runnerenrollments` changes nothing that argo-server sends.
+It marks the caller as allowed to manage the pool's enrollment, and that person mints a token with `argo-runner-broker mint` and an operator token, as in step 6 of [Install for one trust domain](#install-for-one-trust-domain).
+Draining or revoking a worker through the page never issues a token.
+
+**Remote step logs are independent of fleet permissions.**
+The Logs panel streams a remote step's log for any caller who can read the Workflow in Kubernetes, because argo-server reads the Workflow with the caller's identity before it asks the broker.
+No `runnerpools`, `runnercredentials`, or `runnerenrollments` permission applies to logs.
+
+**Each request is checked when it arrives.**
+A caller without the permission for a request receives `403` with a message that names it, such as `operator permission required (update runnercredentials)`.
+The check runs in the namespace of the request and before argo-server looks up the pool, so the status reveals neither which pools exist nor anything about another namespace: a caller who holds every fleet Role in one namespace sees no pool of another.
+Hiding a control never enforces a permission; the server does.
+
+**The fleet reply tells the page what the caller may do.**
+Each pool in the reply of `GET /api/v1/extensions/runner-fleet` carries a `permissions` object:
+
+```json
+"permissions": {
+  "manageWorkers": true,
+  "readCredentials": true,
+  "writeCredentials": false,
+  "manageEnrollment": false
+}
 ```
+
+- `manageWorkers`: the caller may drain, resume, and revoke the pool's workers, and the broker entry is in managed mode.
+- `readCredentials`: the caller may list the pool's credentials and read their metadata.
+- `writeCredentials`: the caller may create, replace, and delete the pool's credentials, and the broker entry is in managed mode.
+- `manageEnrollment`: the caller holds `update` on `runnerenrollments` and the broker entry is in managed mode; enrollment itself happens at the broker.
+
+argo-server computes these values for the caller of each request after reviewing the five permissions and applying the broker's mode.
+It never stores them with the fleet snapshot that callers share, so one caller's permissions are never shown to another.
+
+## Broker modes on argo-server
+
+Each entry of `ARGO_SERVER_RUNNER_BROKERS` or `ARGO_SERVER_RUNNER_BROKERS_FILE` names a `mode` that says whether argo-server may change that broker.
+
+| Mode | What argo-server sends the broker | Tokens the entry takes |
+| --- | --- | --- |
+| `read-only` | Reads only: the fleet snapshot, credential metadata, and remote step logs. A drain, resume, revoke, or credential write is refused with `403 this server is configured read-only for this runner broker`, and the pool reports no management permission. | `token` or `tokenFile`; the entry must not set a write token. |
+| `managed` | Reads, and for callers with the matching permission a drain, resume, revoke, or credential write. | `token` or `tokenFile` for reads and `writeToken` or `writeTokenFile` for changes. The write token must differ from the read token. |
+
+```json
+[
+  {"namespace": "builds", "pool": "build", "url": "https://broker.example:8443", "mode": "read-only", "tokenFile": "/etc/broker-admin/read"},
+  {"namespace": "builds", "pool": "gpu", "url": "https://gpu-broker.example:8443", "mode": "managed", "tokenFile": "/etc/broker-admin/read", "writeTokenFile": "/etc/broker-admin/write"}
+]
+```
+
+In `read-only` mode argo-server never builds a request that changes broker state, whatever permission a caller holds.
+In `managed` mode every change goes out with the write token, so the read token can stay free of `fleet:write` and `credentials:write`.
+An entry in `managed` mode without a write token, with a write token equal to the read token, or an entry in `read-only` mode with a write token stops the server at startup.
+
+### Migrate an entry that omits `mode`
+
+An entry without `mode` keeps the behaviour of releases that predate modes: changes are allowed, and when no write token is set the read token authorizes them as well.
+argo-server accepts such an entry and logs one warning per pool at startup, naming the pool and no token.
+The legacy default is deprecated: it keeps working for the 4.1 release line, and a later release refuses an entry without `mode` at startup.
+Set the mode on every entry before you upgrade past 4.1.
+
+Upgrade in this order, so no step leaves callers without access:
+
+1. Apply `fleet-rbac.yaml` with your namespace and groups, and keep the grants that older servers need meanwhile.
+   The virtual resources are inert for an argo-server that predates them.
+2. Put a read token with `fleet:read`, `logs:read`, and where the credentials panel is used `credentials:read` in the broker's token list, and for pools that operators manage from the UI a separate write token with `fleet:write` and `credentials:write`.
+   Leave `tokens:write` on the operator token only, and send the broker `SIGHUP`.
+3. Set `mode` on each entry: `managed` with the write token for pools that operators manage from the UI, and `read-only` with no write token for the others.
+4. Roll out argo-server and check that its startup log no longer warns about an entry without `mode`.
+   Open the Runner Fleet page as a viewer, as an operator, and as a credential role.
+5. Remove `update` on `workflowtasksets` and `update` on `secrets` from the people who used the older fleet page, once you no longer need to roll back.
+
+To roll back, deploy the previous image and restore the older grants until the rollback is complete.
+Remove `mode` from each entry first: an image that predates modes rejects the unknown field and does not start.
+`writeToken` and `writeTokenFile` are understood by both versions.
+The previous image checks `update` on `workflowtasksets` for every fleet request and additionally `update` on `secrets` for a credential write, so keep those grants for the fleet operators until the rollback window has passed.
 
 ## Decoupling into a standalone repository
 

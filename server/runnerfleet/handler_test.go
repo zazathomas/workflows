@@ -149,63 +149,71 @@ func TestFleetOperatorAuthAndActions(t *testing.T) {
 		assert.Empty(t, resp.Pools)
 	})
 
-	t.Run("non-operator gets 403", func(t *testing.T) {
+	t.Run("a caller who may not view the pool gets 403", func(t *testing.T) {
 		h := NewHandler([]BrokerEndpoint{ep}, "", nil)
-		h.canOperate = func(context.Context, string) (bool, error) { return false, nil }
+		h.can = permit(false)
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, PathPrefix, nil))
 		assert.Equal(t, http.StatusForbidden, rec.Code)
+		assert.Equal(t, "operator permission required (get runnerpools)", errorMessageOf(t, rec))
 	})
 
-	// S7: the RBAC check runs before the pool is resolved, so a non-operator cannot
-	// tell a configured pool from an unconfigured one by the status code.
-	t.Run("non-operator gets 403 for worker actions on any pool", func(t *testing.T) {
+	// S7: the review runs in the namespace of the request path before the pool is resolved, so
+	// a caller without the permission cannot tell a configured pool from an unconfigured one by
+	// the status code, and nothing reaches the broker.
+	t.Run("a viewer gets 403 for worker actions on any pool", func(t *testing.T) {
+		ctx, reviews := newCaller(t, fleetGrant{"get", "runnerpools", "builds"})
 		h := NewHandler([]BrokerEndpoint{ep}, "", nil)
-		h.canOperate = func(context.Context, string) (bool, error) { return false, nil }
 		for _, pool := range []string{"build", "unconfigured"} {
 			for _, action := range []string{"drain", "revoke"} {
-				req := httptest.NewRequest(http.MethodPost, PathPrefix+"/pools/builds/"+pool+"/workers/"+workerID+"/"+action, nil)
+				req := httptest.NewRequestWithContext(ctx, http.MethodPost, PathPrefix+"/pools/builds/"+pool+"/workers/"+workerID+"/"+action, nil)
 				rec := httptest.NewRecorder()
 				h.ServeHTTP(rec, req)
 				assert.Equal(t, http.StatusForbidden, rec.Code, pool+" "+action)
-				assert.Contains(t, rec.Body.String(), "operator permission required (update workflowtasksets)", pool+" "+action)
+				assert.Equal(t, "operator permission required (update runnerpools)", errorMessageOf(t, rec), pool+" "+action)
 			}
 		}
 		assert.False(t, drained.Load(), "no action reached the broker")
 		assert.False(t, revoked.Load(), "no action reached the broker")
+		// Each attempt asked about update on runnerpools in builds, and about nothing else.
+		assert.Equal(t, []string{
+			`update argoproj.io/runnerpools builds name=""`, `update argoproj.io/runnerpools builds name=""`,
+			`update argoproj.io/runnerpools builds name=""`, `update argoproj.io/runnerpools builds name=""`,
+		}, reviews.all())
 	})
 
-	t.Run("operator lists fleet and drains/revokes worker", func(t *testing.T) {
+	t.Run("an operator lists the fleet with its permissions and drains or revokes workers", func(t *testing.T) {
+		ctx, _ := newCaller(t, everyFleetGrant("builds")...)
 		h := NewHandler([]BrokerEndpoint{ep}, "", nil)
-		h.canOperate = func(context.Context, string) (bool, error) { return true, nil }
 
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, PathPrefix+"?namespace=builds", nil))
+		h.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, PathPrefix+"?namespace=builds", nil))
 		require.Equal(t, http.StatusOK, rec.Code)
 		var resp FleetResponse
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
 		assert.True(t, resp.Configured)
 		require.Len(t, resp.Pools, 1)
+		assert.Equal(t, Permissions{ManageWorkers: true, ReadCredentials: true, WriteCredentials: true, ManageEnrollment: true}, resp.Pools[0].Permissions)
 		assert.Equal(t, "healthy", resp.Pools[0].Health.Status)
 		require.Len(t, resp.Pools[0].Workers, 1)
 		assert.Equal(t, "linux-gpu-1", resp.Pools[0].Workers[0].Hostname)
 		assert.Equal(t, 1, resp.Pools[0].Health.EnrolledWorkers)
 		assert.Equal(t, 1, resp.Pools[0].Health.RevokedWorkers)
 
-		drainReq := httptest.NewRequest(http.MethodPost, PathPrefix+"/pools/builds/build/workers/"+workerID+"/drain", strings.NewReader(`{"draining":true}`))
+		drainReq := httptest.NewRequestWithContext(ctx, http.MethodPost, PathPrefix+"/pools/builds/build/workers/"+workerID+"/drain", strings.NewReader(`{"draining":true}`))
 		rec = httptest.NewRecorder()
 		h.ServeHTTP(rec, drainReq)
 		require.Equal(t, http.StatusOK, rec.Code)
 		assert.True(t, drained.Load())
 
-		revokeReq := httptest.NewRequest(http.MethodPost, PathPrefix+"/pools/builds/build/workers/"+workerID+"/revoke", nil)
+		revokeReq := httptest.NewRequestWithContext(ctx, http.MethodPost, PathPrefix+"/pools/builds/build/workers/"+workerID+"/revoke", nil)
 		rec = httptest.NewRecorder()
 		h.ServeHTTP(rec, revokeReq)
 		require.Equal(t, http.StatusOK, rec.Code)
 		assert.True(t, revoked.Load())
 
 		// An operator does learn that a pool is not configured.
-		req := httptest.NewRequest(http.MethodPost, PathPrefix+"/pools/builds/other/workers/"+workerID+"/drain", nil)
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, PathPrefix+"/pools/builds/other/workers/"+workerID+"/drain", nil)
 		rec = httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		assert.Equal(t, http.StatusNotFound, rec.Code)
@@ -378,19 +386,16 @@ func TestCredentialRoutes(t *testing.T) {
 		route           = PathPrefix + "/pools/builds/build/credentials"
 	)
 
-	allow := func(ok bool) func(context.Context, string) (bool, error) {
-		return func(context.Context, string) (bool, error) { return ok, nil }
-	}
-	grant, deny := allow(true), allow(false)
-	failing := func(context.Context, string) (bool, error) { return false, errors.New("api server unavailable") }
+	grant, deny := permit(true), permit(false)
+	failing := failingCheck()
 	// setup starts a fresh fake broker for one subtest, so the calls it records do
 	// not leak into the next one, and returns a handler constructor bound to it.
-	setup := func(t *testing.T) (newHandler func(managedNamespace string, operate, manage func(context.Context, string) (bool, error)) *Handler, calls func() []brokerCall, forceReply func(status int, body string)) {
+	setup := func(t *testing.T) (newHandler func(managedNamespace string, can canFunc) *Handler, calls func() []brokerCall, forceReply func(status int, body string)) {
 		brokerSrv, calls, forceReply := newCredentialBroker(t, adminToken)
 		ep := BrokerEndpoint{Namespace: "builds", Pool: "build", BaseURL: brokerSrv.URL, Token: adminToken, Client: brokerSrv.Client()}
-		return func(managedNamespace string, operate, manage func(context.Context, string) (bool, error)) *Handler {
+		return func(managedNamespace string, can canFunc) *Handler {
 			h := NewHandler([]BrokerEndpoint{ep}, managedNamespace, nil)
-			h.canOperate, h.canManageCredentials = operate, manage
+			h.can = can
 			return h
 		}, calls, forceReply
 	}
@@ -416,42 +421,42 @@ func TestCredentialRoutes(t *testing.T) {
 	}
 	operator := &authTypes.Claims{Claims: jwt.Claims{Subject: "  alice@example.com\n"}}
 
-	t.Run("list needs the fleet gate", func(t *testing.T) {
+	t.Run("listing needs get on runnercredentials", func(t *testing.T) {
 		newHandler, calls, _ := setup(t)
-		h := newHandler("", deny, grant)
+		h := newHandler("", deny)
 		rec := serve(h, nil, http.MethodGet, route, "")
 		assert.Equal(t, http.StatusForbidden, rec.Code)
-		assert.Equal(t, "operator permission required (update workflowtasksets)", messageOf(t, rec))
+		assert.Equal(t, "operator permission required (get runnercredentials)", messageOf(t, rec))
 		assert.Empty(t, calls())
 	})
 
-	t.Run("writes need the secrets gate on top of the fleet gate", func(t *testing.T) {
+	t.Run("a write needs update on runnercredentials, and a reader cannot write", func(t *testing.T) {
 		newHandler, calls, _ := setup(t)
-		h := newHandler("", deny, grant)
-		rec := serve(h, nil, http.MethodPut, route+"/regcred", `{}`)
-		assert.Equal(t, http.StatusForbidden, rec.Code)
-		assert.Equal(t, "operator permission required (update workflowtasksets)", messageOf(t, rec))
-
-		h = newHandler("", grant, deny)
+		h := newHandler("", holding("get runnercredentials"))
 		for _, method := range []string{http.MethodPut, http.MethodDelete} {
 			rec := serve(h, nil, method, route+"/regcred", `{}`)
 			assert.Equal(t, http.StatusForbidden, rec.Code, method)
-			assert.Equal(t, "operator permission required (update secrets)", messageOf(t, rec), method)
+			assert.Equal(t, "operator permission required (update runnercredentials)", messageOf(t, rec), method)
 		}
 		assert.Empty(t, calls())
 
-		// Reads only need the fleet gate.
-		rec = serve(h, nil, http.MethodGet, route+"/regcred", "")
+		// Neither permission implies the other: a writer who cannot list credentials still writes
+		// one and receives the metadata of the credential it replaced.
+		h = newHandler("", holding("update runnercredentials"))
+		rec := serve(h, nil, http.MethodGet, route+"/regcred", "")
+		assert.Equal(t, http.StatusForbidden, rec.Code)
+		rec = serve(h, nil, http.MethodPut, route+"/regcred", `{}`)
 		assert.Equal(t, http.StatusOK, rec.Code)
+		assert.Len(t, calls(), 1)
 	})
 
 	t.Run("gate failures are 500", func(t *testing.T) {
 		newHandler, calls, _ := setup(t)
-		rec := serve(newHandler("", failing, grant), nil, http.MethodGet, route, "")
+		rec := serve(newHandler("", failing), nil, http.MethodGet, route, "")
 		assert.Equal(t, http.StatusInternalServerError, rec.Code)
 		assert.Equal(t, "could not verify operator permissions", messageOf(t, rec))
 
-		rec = serve(newHandler("", grant, failing), nil, http.MethodDelete, route+"/regcred", "")
+		rec = serve(newHandler("", failing), nil, http.MethodDelete, route+"/regcred", "")
 		assert.Equal(t, http.StatusInternalServerError, rec.Code)
 		assert.Equal(t, "could not verify operator permissions", messageOf(t, rec))
 		assert.Empty(t, calls())
@@ -459,7 +464,7 @@ func TestCredentialRoutes(t *testing.T) {
 
 	t.Run("proxies the method, body, admin token and actor", func(t *testing.T) {
 		newHandler, calls, _ := setup(t)
-		h := newHandler("", grant, grant)
+		h := newHandler("", grant)
 		rec := serve(h, operator, http.MethodGet, route, "")
 		require.Equal(t, http.StatusOK, rec.Code)
 		assert.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
@@ -488,7 +493,7 @@ func TestCredentialRoutes(t *testing.T) {
 
 	t.Run("escapes the credential name in the broker path", func(t *testing.T) {
 		newHandler, calls, _ := setup(t)
-		h := newHandler("", grant, grant)
+		h := newHandler("", grant)
 		// The fake broker does not know this credential, but the request reached it.
 		rec := serve(h, nil, http.MethodGet, route+"/a%20b", "")
 		assert.Equal(t, http.StatusNotFound, rec.Code)
@@ -500,7 +505,7 @@ func TestCredentialRoutes(t *testing.T) {
 
 	t.Run("relays broker statuses and messages", func(t *testing.T) {
 		newHandler, _, forceReply := setup(t)
-		h := newHandler("", grant, grant)
+		h := newHandler("", grant)
 		for _, tc := range []struct {
 			status  int
 			body    string
@@ -527,7 +532,7 @@ func TestCredentialRoutes(t *testing.T) {
 		closed, _, _ := newCredentialBroker(t, adminToken)
 		closed.Close()
 		h := NewHandler([]BrokerEndpoint{{Namespace: "builds", Pool: "build", BaseURL: closed.URL, Token: adminToken, Client: closed.Client()}}, "", nil)
-		h.canOperate, h.canManageCredentials = grant, grant
+		h.can = grant
 		rec := serve(h, nil, http.MethodGet, route, "")
 		assert.Equal(t, http.StatusBadGateway, rec.Code)
 		assert.Equal(t, "runner broker unreachable", messageOf(t, rec))
@@ -535,13 +540,13 @@ func TestCredentialRoutes(t *testing.T) {
 
 	t.Run("unmanaged namespace and unknown pool are 404", func(t *testing.T) {
 		newHandler, calls, _ := setup(t)
-		h := newHandler("other-ns", grant, grant)
+		h := newHandler("other-ns", grant)
 		rec := serve(h, nil, http.MethodGet, route, "")
 		assert.Equal(t, http.StatusNotFound, rec.Code)
 		assert.Equal(t, "namespace not managed by this server", messageOf(t, rec))
 		assert.Empty(t, calls())
 
-		h = newHandler("builds", grant, grant)
+		h = newHandler("builds", grant)
 		rec = serve(h, nil, http.MethodGet, PathPrefix+"/pools/builds/other/credentials", "")
 		assert.Equal(t, http.StatusNotFound, rec.Code)
 		assert.Equal(t, "runner pool is not configured", messageOf(t, rec))
@@ -553,7 +558,7 @@ func TestCredentialRoutes(t *testing.T) {
 
 	t.Run("method mismatches are 405", func(t *testing.T) {
 		newHandler, calls, _ := setup(t)
-		h := newHandler("", grant, grant)
+		h := newHandler("", grant)
 		for _, tc := range []struct{ method, target, allow string }{
 			{http.MethodPost, route, http.MethodGet},
 			{http.MethodPatch, route + "/regcred", "GET, PUT, DELETE"},
@@ -572,7 +577,7 @@ func TestCredentialRoutes(t *testing.T) {
 
 	t.Run("oversized PUT body is 413", func(t *testing.T) {
 		newHandler, _, _ := setup(t)
-		h := newHandler("", grant, grant)
+		h := newHandler("", grant)
 		rec := serve(h, nil, http.MethodPut, route+"/regcred", strings.Repeat("a", 512<<10+4096))
 		assert.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
 		assert.Equal(t, "request body too large", messageOf(t, rec))
@@ -895,7 +900,7 @@ func TestFleetFetchesPoolsConcurrently(t *testing.T) {
 		return ch
 	}
 	listFleet := func(h *Handler) FleetResponse {
-		h.canOperate = func(context.Context, string) (bool, error) { return true, nil }
+		h.can = permit(true)
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, PathPrefix, nil))
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
@@ -1047,7 +1052,7 @@ func TestBrokerTokens(t *testing.T) {
 		writeToken = "write-token-0000000000000000000000000"
 	)
 	workerID := "r-" + strings.Repeat("1", 32)
-	grant := func(context.Context, string) (bool, error) { return true, nil }
+	grant := permit(true)
 	serve := func(h *Handler, method, target string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(method, target, nil))
@@ -1063,9 +1068,9 @@ func TestBrokerTokens(t *testing.T) {
 
 	t.Run("reads use the primary token and writes the write token", func(t *testing.T) {
 		srv, calls := newTokenBroker(t, http.StatusForbidden, readToken, writeToken)
-		ep := BrokerEndpoint{Namespace: "builds", Pool: "build", BaseURL: srv.URL, Token: readToken, WriteToken: writeToken, Client: srv.Client()}
+		ep := BrokerEndpoint{Namespace: "builds", Pool: "build", BaseURL: srv.URL, Mode: ModeManaged, Token: readToken, WriteToken: writeToken, Client: srv.Client()}
 		h := NewHandler([]BrokerEndpoint{ep}, "", nil)
-		h.canOperate, h.canManageCredentials = grant, grant
+		h.can = grant
 
 		assert.Equal(t, http.StatusOK, serve(h, http.MethodGet, PathPrefix).Code)
 		assert.Equal(t, http.StatusOK, serve(h, http.MethodGet, PathPrefix+"/pools/builds/build/credentials").Code)
@@ -1093,7 +1098,7 @@ func TestBrokerTokens(t *testing.T) {
 		ep := endpoints[0]
 		ep.BaseURL, ep.Client = srv.URL, srv.Client()
 		h := NewHandler([]BrokerEndpoint{ep}, "", nil)
-		h.canOperate, h.canManageCredentials = grant, grant
+		h.can = grant
 		assert.Equal(t, http.StatusOK, serve(h, http.MethodPost, PathPrefix+"/pools/builds/build/workers/"+workerID+"/drain").Code)
 		assert.Equal(t, http.StatusOK, serve(h, http.MethodGet, PathPrefix+"/pools/builds/build/credentials").Code)
 		assert.Equal(t, []string{readToken, readToken}, tokensOf(calls()))
@@ -1109,9 +1114,9 @@ func TestBrokerTokens(t *testing.T) {
 		} {
 			// The broker accepts a token argo-server does not have, so every call is refused.
 			srv, _ := newTokenBroker(t, tc.status, "unrelated-token-000000000000000000000")
-			ep := BrokerEndpoint{Namespace: "builds", Pool: "build", BaseURL: srv.URL, Token: writeToken, Client: srv.Client()}
+			ep := BrokerEndpoint{Namespace: "builds", Pool: "build", BaseURL: srv.URL, Mode: ModeManaged, Token: writeToken, WriteToken: writeToken, Client: srv.Client()}
 			h := NewHandler([]BrokerEndpoint{ep}, "", nil)
-			h.canOperate, h.canManageCredentials = grant, grant
+			h.can = grant
 			for _, route := range []struct{ method, target string }{
 				{http.MethodPost, PathPrefix + "/pools/builds/build/workers/" + workerID + "/drain"},
 				{http.MethodGet, PathPrefix + "/pools/builds/build/credentials"},

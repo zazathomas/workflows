@@ -1,0 +1,156 @@
+# Runner Fleet permissions for the people who use the Runner Fleet page, in namespace builds.
+# Apply with the image that supports broker modes (the 4.1.6 release line of this fork).
+# The RoleBindings at the end bind each Role to an example group; replace the groups with yours.
+# To roll back, delete the RoleBindings and Roles: nothing else depends on them.
+#
+# The argoproj.io resources named here are virtual. No CRD defines them and no object exists:
+# argo-server asks the API server about them with a SelfSubjectAccessReview, so a Role grants
+# exactly the fleet actions its rules list and nothing else. None of these Roles grants a write
+# to workflowtasksets, workflowtasksets/status, or Secrets. Those belong to the workflow service
+# account in workflow-rbac.yaml and to whoever manages Secrets in the namespace.
+#
+# Role                          | See the pool | Drain, resume, revoke | Read credential metadata | Write credentials | Manage enrollment
+# ------------------------------|--------------|-----------------------|--------------------------|-------------------|------------------
+# runner-fleet-viewer           |     yes      |          no           |            no            |        no         |        no
+# runner-fleet-operator          |     yes      |         yes           |            no            |        no         |        no
+# runner-fleet-credential-reader |     yes      |          no           |           yes            |        no         |        no
+# runner-fleet-credential-writer |     yes      |          no           |           yes            |       yes         |        no
+# runner-fleet-enroller          |     yes      |          no           |            no            |        no         |       yes
+#
+# Every other operation, including reading or writing Secrets and updating task sets, is denied.
+#
+# Managing enrollment means minting join tokens at the broker's admin API with an operator
+# token that carries tokens:write. argo-server never holds that scope and offers no enrollment
+# request, so no Role here lets anyone enroll a worker through argo-server.
+#
+# Reading a remote step's log is not a fleet action: it follows read access to the Workflow.
+# A broker configured in read-only mode on argo-server reports no management permission, whatever
+# these Roles grant, because argo-server then sends the broker no change.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: runner-fleet-viewer
+  namespace: builds
+rules:
+  - apiGroups: [argoproj.io]
+    resources: [runnerpools]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: runner-fleet-operator
+  namespace: builds
+rules:
+  - apiGroups: [argoproj.io]
+    resources: [runnerpools]
+    verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: runner-fleet-credential-reader
+  namespace: builds
+rules:
+  - apiGroups: [argoproj.io]
+    resources: [runnerpools]
+    verbs: [get]
+  - apiGroups: [argoproj.io]
+    resources: [runnercredentials]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: runner-fleet-credential-writer
+  namespace: builds
+rules:
+  - apiGroups: [argoproj.io]
+    resources: [runnerpools]
+    verbs: [get]
+  - apiGroups: [argoproj.io]
+    resources: [runnercredentials]
+    verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: runner-fleet-enroller
+  namespace: builds
+rules:
+  - apiGroups: [argoproj.io]
+    resources: [runnerpools]
+    verbs: [get]
+  - apiGroups: [argoproj.io]
+    resources: [runnerenrollments]
+    verbs: [update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: runner-fleet-viewer
+  namespace: builds
+subjects:
+  - kind: Group
+    name: runner-fleet-viewers
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: runner-fleet-viewer
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: runner-fleet-operator
+  namespace: builds
+subjects:
+  - kind: Group
+    name: runner-fleet-operators
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: runner-fleet-operator
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: runner-fleet-credential-reader
+  namespace: builds
+subjects:
+  - kind: Group
+    name: runner-fleet-credential-readers
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: runner-fleet-credential-reader
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: runner-fleet-credential-writer
+  namespace: builds
+subjects:
+  - kind: Group
+    name: runner-fleet-credential-writers
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: runner-fleet-credential-writer
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: runner-fleet-enroller
+  namespace: builds
+subjects:
+  - kind: Group
+    name: runner-fleet-enrollers
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: runner-fleet-enroller

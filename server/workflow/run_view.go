@@ -1,15 +1,23 @@
 package workflow
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
-	"strconv"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	k8stypes "k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
@@ -19,20 +27,25 @@ import (
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
 )
 
-var runViewLatency = promauto.NewHistogramVec(prometheus.HistogramOpts{
-	Name: "argo_fork_run_view_duration_seconds",
-	Help: "Latency of authorized fork run-view requests.",
-}, []string{"view"})
+const (
+	runViewSummary         = "summary"
+	runViewPageSize        = 160
+	runViewCursorVersion   = 1
+	runViewCursorMaxLength = 1024
+)
 
-// WorkflowSummaryLister is an optional fast path implemented by SQLiteStore to
-// project compact workflow summaries straight from indexed columns without
-// unmarshaling full workflow JSON blobs.
-type WorkflowSummaryLister interface {
-	ListWorkflowSummaries(ctx context.Context, namespace string, limit, offset int) (*wfv1.WorkflowList, error)
-}
+var (
+	runViewLatency = promauto.NewHistogramVec(prometheus.HistogramOpts{
+		Name: "argo_fork_run_view_duration_seconds",
+		Help: "Latency of authorized fork run-view requests.",
+	}, []string{"view"})
+	errInvalidRunViewCursor = errors.New("invalid run view cursor")
+)
 
 // RunView returns a compact summary projection from the server's reflected
 // Workflow store. Projections omit Workflow specs, parameters, and node status.
+// Pages continue from an opaque keyset cursor rather than a numeric offset, so
+// a concurrent insert cannot shift a row across a page boundary.
 type RunView struct {
 	store store.WorkflowLister
 	slots chan struct{}
@@ -58,19 +71,18 @@ func (h *RunView) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view := q.Get("view")
-	if view != "summary" {
+	if view != runViewSummary {
 		http.Error(w, "invalid view", http.StatusBadRequest)
 		return
 	}
-	const limit = 160
-	offset := 0
+	var after *store.RunViewPosition
 	if raw := q.Get("continue"); raw != "" {
-		var err error
-		offset, err = strconv.Atoi(raw)
-		if err != nil || offset < 0 || offset > 1_000_000 {
+		decoded, err := decodeRunViewCursor(raw, view, namespace)
+		if err != nil {
 			http.Error(w, "invalid cursor", http.StatusBadRequest)
 			return
 		}
+		after = decoded
 	}
 	select {
 	case h.slots <- struct{}{}:
@@ -93,36 +105,145 @@ func (h *RunView) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	started := time.Now()
 	defer func() { runViewLatency.WithLabelValues(view).Observe(time.Since(started).Seconds()) }()
 	var (
-		list      *wfv1.WorkflowList
-		projected bool
+		items   wfv1.Workflows
+		hasMore bool
 	)
-	if summaryLister, ok := h.store.(WorkflowSummaryLister); ok {
-		list, err = summaryLister.ListWorkflowSummaries(ctx, namespace, limit+1, offset)
-		projected = true
-	} else {
-		opts := metav1.ListOptions{Limit: int64(limit + 1), Continue: strconv.Itoa(offset)}
-		list, err = h.store.ListWorkflows(ctx, namespace, "", "", "", opts)
-	}
-	if err != nil {
-		logging.RequireLoggerFromContext(ctx).WithError(err).Warn(ctx, "run view failed")
-		http.Error(w, "run view unavailable", http.StatusServiceUnavailable)
-		return
-	}
-	out := wfv1.WorkflowList{Items: make([]wfv1.Workflow, 0, min(len(list.Items), limit))}
-	if len(list.Items) > limit {
-		out.Continue = strconv.Itoa(offset + limit)
-		list.Items = list.Items[:limit]
-	}
-	if projected {
-		out.Items = list.Items
-	} else {
-		for i := range list.Items {
-			out.Items = append(out.Items, projectWorkflow(&list.Items[i]))
+	if pager, ok := h.store.(store.RunViewPager); ok {
+		page, err := pager.ListRunViewPage(ctx, namespace, after, runViewPageSize)
+		if err != nil {
+			logging.RequireLoggerFromContext(ctx).WithError(err).Warn(ctx, "run view failed")
+			http.Error(w, "run view unavailable", http.StatusServiceUnavailable)
+			return
 		}
+		items, hasMore = page.Items, page.HasMore
+	} else {
+		// A store without a keyset pager still serves a bounded live page; the
+		// position is applied to the sorted in-memory list.
+		list, err := h.store.ListWorkflows(ctx, namespace, "", "", "", metav1.ListOptions{})
+		if err != nil {
+			logging.RequireLoggerFromContext(ctx).WithError(err).Warn(ctx, "run view failed")
+			http.Error(w, "run view unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		items, hasMore = fallbackRunViewPage(list.Items, after, runViewPageSize)
+		for i := range items {
+			items[i] = projectWorkflow(&items[i])
+		}
+	}
+	out := wfv1.WorkflowList{Items: make(wfv1.Workflows, 0, len(items))}
+	out.Items = append(out.Items, items...)
+	if hasMore && len(out.Items) > 0 {
+		last := out.Items[len(out.Items)-1]
+		out.Continue = encodeRunViewCursor(view, namespace, store.RunViewPosition{StartedAt: last.Status.StartedAt, UID: last.UID})
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(out)
+}
+
+// fallbackRunViewPage orders a live list the way the keyset pager does and takes
+// the rows strictly after the cursor. It exists for a store without a keyset
+// pager; the SQLite store always uses ListRunViewPage.
+func fallbackRunViewPage(workflows wfv1.Workflows, after *store.RunViewPosition, limit int) (wfv1.Workflows, bool) {
+	sort.SliceStable(workflows, func(i, j int) bool {
+		return runViewCompare(workflows[i].Status.StartedAt, workflows[i].UID, workflows[j].Status.StartedAt, workflows[j].UID) < 0
+	})
+	start := 0
+	if after != nil {
+		for start < len(workflows) && runViewCompare(after.StartedAt, after.UID, workflows[start].Status.StartedAt, workflows[start].UID) >= 0 {
+			start++
+		}
+	}
+	rest := workflows[start:]
+	if len(rest) > limit {
+		return rest[:limit], true
+	}
+	return rest, false
+}
+
+// runViewCompare orders runs by startedat descending, runs that never started
+// last, and then by UID descending. It returns -1 when a sorts before b.
+func runViewCompare(aStart metav1.Time, aUID k8stypes.UID, bStart metav1.Time, bUID k8stypes.UID) int {
+	aMissing, bMissing := aStart.IsZero(), bStart.IsZero()
+	if aMissing != bMissing {
+		if aMissing {
+			return 1
+		}
+		return -1
+	}
+	if !aMissing {
+		if aStart.Time.After(bStart.Time) {
+			return -1
+		}
+		if bStart.Time.After(aStart.Time) {
+			return 1
+		}
+	}
+	switch {
+	case aUID > bUID:
+		return -1
+	case aUID < bUID:
+		return 1
+	}
+	return 0
+}
+
+// runViewCursor is the opaque payload of a run-view continuation token. The
+// view and namespace bind a cursor to the filters it was issued for; the
+// checksum rejects a corrupted or hand-edited token.
+type runViewCursor struct {
+	Version   int    `json:"v"`
+	View      string `json:"view"`
+	Namespace string `json:"ns"`
+	StartedAt string `json:"sa,omitempty"`
+	UID       string `json:"uid"`
+}
+
+func encodeRunViewCursor(view, namespace string, position store.RunViewPosition) string {
+	cursor := runViewCursor{Version: runViewCursorVersion, View: view, Namespace: namespace, UID: string(position.UID)}
+	if !position.StartedAt.IsZero() {
+		cursor.StartedAt = position.StartedAt.UTC().Format(time.RFC3339Nano)
+	}
+	// The payload holds only strings and an int, so marshaling cannot fail.
+	payload, _ := json.Marshal(cursor)
+	sum := sha256.Sum256(payload)
+	return base64.RawURLEncoding.EncodeToString(payload) + "." + hex.EncodeToString(sum[:16])
+}
+
+func decodeRunViewCursor(raw, view, namespace string) (*store.RunViewPosition, error) {
+	if len(raw) > runViewCursorMaxLength {
+		return nil, errInvalidRunViewCursor
+	}
+	encoded, signature, ok := strings.Cut(raw, ".")
+	if !ok || encoded == "" || signature == "" {
+		return nil, errInvalidRunViewCursor
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(encoded)
+	if err != nil {
+		return nil, errInvalidRunViewCursor
+	}
+	sum := sha256.Sum256(payload)
+	if subtle.ConstantTimeCompare([]byte(signature), []byte(hex.EncodeToString(sum[:16]))) != 1 {
+		return nil, errInvalidRunViewCursor
+	}
+	var cursor runViewCursor
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&cursor); err != nil {
+		return nil, errInvalidRunViewCursor
+	}
+	if cursor.Version != runViewCursorVersion || cursor.View != view || cursor.Namespace != namespace || cursor.UID == "" {
+		return nil, errInvalidRunViewCursor
+	}
+	var startedAt metav1.Time
+	if cursor.StartedAt != "" {
+		parsed, err := time.Parse(time.RFC3339Nano, cursor.StartedAt)
+		if err != nil || parsed.IsZero() {
+			return nil, errInvalidRunViewCursor
+		}
+		startedAt = metav1.NewTime(parsed.UTC())
+	}
+	return &store.RunViewPosition{StartedAt: startedAt, UID: k8stypes.UID(cursor.UID)}, nil
 }
 
 func projectWorkflow(wf *wfv1.Workflow) wfv1.Workflow {

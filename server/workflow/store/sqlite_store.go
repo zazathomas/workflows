@@ -226,7 +226,7 @@ func logUndecodableWorkflow(ctx context.Context, row storedWorkflowRow) {
 // scalar SQLite columns and the 3 template/cron labels without touching or
 // unmarshaling the full workflow JSON blob.
 func (s *SQLiteStore) ListWorkflowSummaries(ctx context.Context, namespace string, limit, offset int) (*wfv1.WorkflowList, error) {
-	query := `select uid, name, namespace, phase, creationtimestamp, startedat, finishedat from argo_workflows where instanceid = ?`
+	query := `select ` + runViewSummaryColumns + ` from argo_workflows where instanceid = ?`
 	args := []any{s.instanceService.InstanceID()}
 	if namespace != "" {
 		query += ` and namespace = ?`
@@ -235,65 +235,9 @@ func (s *SQLiteStore) ListWorkflowSummaries(ctx context.Context, namespace strin
 	query += ` order by startedat desc, uid desc limit ? offset ?`
 	args = append(args, limit, offset)
 
-	var items wfv1.Workflows
-	indexByUID := map[string]int{}
-	s.mtx.RLock()
-	defer s.mtx.RUnlock()
-	conn, err := s.pool.Take(ctx)
+	items, err := s.scanRunViewSummaries(ctx, query, args)
 	if err != nil {
 		return nil, err
-	}
-	defer s.pool.Put(conn)
-
-	err = sqlitex.Execute(conn, query, &sqlitex.ExecOptions{
-		Args: args,
-		ResultFunc: func(stmt *sqlite.Stmt) error {
-			uid := stmt.ColumnText(0)
-			wf := wfv1.Workflow{
-				ObjectMeta: metav1.ObjectMeta{
-					UID:               k8stypes.UID(uid),
-					Name:              stmt.ColumnText(1),
-					Namespace:         stmt.ColumnText(2),
-					CreationTimestamp: parseSQLiteTime(stmt.ColumnText(4)),
-				},
-				Status: wfv1.WorkflowStatus{
-					Phase:      wfv1.WorkflowPhase(stmt.ColumnText(3)),
-					StartedAt:  parseSQLiteTime(stmt.ColumnText(5)),
-					FinishedAt: parseSQLiteTime(stmt.ColumnText(6)),
-				},
-			}
-			indexByUID[uid] = len(items)
-			items = append(items, wf)
-			return nil
-		},
-	})
-	if err != nil {
-		return nil, err
-	}
-	if len(items) > 0 {
-		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(items)), ",")
-		labelArgs := make([]any, 0, len(items)+3)
-		labelArgs = append(labelArgs, common.LabelKeyWorkflowTemplate, common.LabelKeyClusterWorkflowTemplate, common.LabelKeyCronWorkflow)
-		for _, wf := range items {
-			labelArgs = append(labelArgs, string(wf.UID))
-		}
-		labelQuery := `select uid, name, value from argo_workflows_labels where name in (?, ?, ?) and uid in (` + placeholders + `)`
-		err = sqlitex.Execute(conn, labelQuery, &sqlitex.ExecOptions{
-			Args: labelArgs,
-			ResultFunc: func(stmt *sqlite.Stmt) error {
-				uid := stmt.ColumnText(0)
-				if idx, ok := indexByUID[uid]; ok {
-					if items[idx].Labels == nil {
-						items[idx].Labels = make(map[string]string, 3)
-					}
-					items[idx].Labels[stmt.ColumnText(1)] = stmt.ColumnText(2)
-				}
-				return nil
-			},
-		})
-		if err != nil {
-			return nil, err
-		}
 	}
 	return &wfv1.WorkflowList{Items: items}, nil
 }
@@ -523,7 +467,7 @@ func (s *SQLiteStore) Replace(list []any, resourceVersion string) (err error) {
 		stmt.BindText(5, wf.Namespace)
 		stmt.BindText(6, string(wf.Status.Phase))
 		stmt.BindText(7, wf.CreationTimestamp.Time.UTC().Format(time.RFC3339Nano))
-		stmt.BindText(8, wf.Status.StartedAt.Time.UTC().Format(time.RFC3339Nano))
+		stmt.BindText(8, formatRunViewStartedAt(wf.Status.StartedAt))
 		stmt.BindText(9, wf.Status.FinishedAt.Time.UTC().Format(time.RFC3339Nano))
 		stmt.BindText(10, item.raw)
 		stmt.BindText(11, wf.ResourceVersion)
@@ -618,7 +562,7 @@ func (s *SQLiteStore) upsertWorkflow(conn *sqlite.Conn, wf *wfv1.Workflow, raw s
 				wf.Namespace,
 				wf.Status.Phase,
 				wf.CreationTimestamp.Time.UTC().Format(time.RFC3339Nano),
-				wf.Status.StartedAt.Time.UTC().Format(time.RFC3339Nano),
+				formatRunViewStartedAt(wf.Status.StartedAt),
 				wf.Status.FinishedAt.Time.UTC().Format(time.RFC3339Nano),
 				raw,
 				wf.ResourceVersion,

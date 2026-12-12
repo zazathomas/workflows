@@ -157,6 +157,36 @@ test('shows failed runs from the last day in the needs-attention strip as phase 
     expect(within(attention).queryByText('deploy-3')).not.toBeInTheDocument();
 });
 
+test('continues from the opaque cursor the server returns without repeating loaded runs', async () => {
+    const nextRun = run('uid-next', 'nightly-next', NODE_PHASE.SUCCEEDED, 2 * MINUTE, MINUTE);
+    const runView = jest
+        .spyOn(services.workflows, 'runView')
+        .mockResolvedValueOnce({items: [running, pending], metadata: {continue: 'djE.fake-signature'}} as any)
+        // The second page repeats a loaded run on purpose: the dashboard merges
+        // pages by UID instead of appending blindly.
+        .mockResolvedValueOnce({items: [pending, nextRun], metadata: {}} as any);
+    jest.spyOn(services.cronWorkflows, 'list').mockResolvedValue(crons);
+    jest.spyOn(services.info, 'collectEvent').mockResolvedValue(undefined);
+    render(
+        <MemoryRouter>
+            <Context.Provider value={{popup: {confirm: jest.fn()}, notifications: {show: jest.fn()}, navigation: {goto: jest.fn()}} as any}>
+                <Dashboard match={{params: {}} as any} history={{} as any} location={{} as any} />
+            </Context.Provider>
+        </MemoryRouter>
+    );
+
+    await waitFor(() => expect(screen.getByRole('button', {name: 'Load more runs'})).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', {name: 'Load more runs'}));
+
+    // The token crosses the client boundary unchanged; it is not parsed as an offset.
+    await waitFor(() => expect(runView).toHaveBeenNthCalledWith(2, '', 'summary', 'djE.fake-signature'));
+    await waitFor(() => expect(screen.queryByRole('button', {name: 'Load more runs'})).not.toBeInTheDocument());
+
+    const recent = screen.getByRole('region', {name: 'Recent runs'});
+    expect(within(recent).getAllByText('queued-etl')).toHaveLength(1);
+    expect(within(recent).getByRole('link', {name: 'nightly-next'})).toHaveAttribute('href', expect.stringContaining('uid=uid-next'));
+});
+
 test('ranks jobs by run count with the last phase as a chip, and lists only active schedules', async () => {
     await renderLoaded();
 

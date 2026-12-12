@@ -13,9 +13,20 @@ import {Loading} from '../shared/components/loading';
 import {PageHero} from '../shared/components/page-hero';
 import {ZeroState} from '../shared/components/zero-state';
 import {Context} from '../shared/context';
+import {formatDuration} from '../shared/duration';
 import * as nsUtils from '../shared/namespaces';
 import {services} from '../shared/services';
-import {ActiveJob, FleetResponse, PoolSnapshot, WorkerState, WorkerStatus} from '../shared/services/runner-fleet-service';
+import {
+    ActiveJob,
+    BLOCKED_REASONS,
+    fleetErrorMessage,
+    FleetResponse,
+    permissionsOf,
+    PoolPermissions,
+    PoolSnapshot,
+    WorkerState,
+    WorkerStatus
+} from '../shared/services/runner-fleet-service';
 import {usePageVisible} from '../shared/use-page-visible';
 import {CredentialPanel} from './credential-panel';
 
@@ -28,6 +39,7 @@ interface WorkerRow {
     namespace: string;
     pool: string;
     worker: WorkerStatus;
+    permissions: PoolPermissions;
 }
 
 interface JobRow {
@@ -35,6 +47,9 @@ interface JobRow {
     pool: string;
     job: ActiveJob;
     hostname?: string;
+    // The broker's clock when the snapshot was taken; a delayed job's remaining
+    // time is measured against it, not against the browser's clock.
+    serverTime: string;
 }
 
 function workerLabel(worker: WorkerStatus): string {
@@ -89,9 +104,49 @@ function isForbiddenError(err: any): boolean {
     return err?.status === 403 || err?.response?.status === 403;
 }
 
+const BLOCKED_REASON_TEXT: Record<string, string> = {
+    [BLOCKED_REASONS.provider]: 'Credential provider unavailable',
+    [BLOCKED_REASONS.key]: 'Credential key unavailable'
+};
+
+export interface JobDelay {
+    // The reason the broker recorded, as a fixed text.
+    reason: string;
+    // When the broker tries the job's credentials again, in words.
+    retry: string;
+    retryAt?: string;
+}
+
+// How a delayed job is shown, or null for one that is not delayed. The broker records one of
+// two fixed reasons, which name no credential, no value and no provider message; only those
+// two are shown, and any other text reads as a general wait rather than being echoed. nowIso
+// is the pool's serverTime, so the time left does not depend on the browser's clock.
+export function describeJobDelay(job: ActiveJob, nowIso?: string): JobDelay | null {
+    if (!job.blockedReason) {
+        return null;
+    }
+    const reason = BLOCKED_REASON_TEXT[job.blockedReason] || 'Waiting for its credentials';
+    const retryAt = job.retryAt && !Number.isNaN(new Date(job.retryAt).getTime()) ? job.retryAt : undefined;
+    if (!retryAt) {
+        return {reason, retry: 'Retry due at the next worker claim'};
+    }
+    // retryAt may already have passed: the broker tries again when a worker next asks for a job.
+    const remainingSec = Math.round((new Date(retryAt).getTime() - new Date(nowIso ?? Date.now()).getTime()) / 1000);
+    return remainingSec > 0 ? {reason, retry: `Next retry in ${formatDuration(remainingSec, 1)}`, retryAt} : {reason, retry: 'Retry due at the next worker claim', retryAt};
+}
+
+// The jobs of one pool that wait for their credentials. They count as queued in the pool's
+// health, so the queued total is split into the two kinds of wait.
+function delayedJobCount(pool: PoolSnapshot): number {
+    return (pool.activeJobs || []).filter(job => !!job.blockedReason).length;
+}
+
 export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) {
     const {popup, notifications} = useContext(Context);
-    const namespace = match?.params?.namespace || nsUtils.getNamespaceWithDefault('');
+    // The namespace every request of this page names. argo-server answers a fleet request with
+    // the pools of that namespace alone, and refuses any other when it manages one namespace, so
+    // the managed namespace comes first here as on the other namespaced pages.
+    const namespace = nsUtils.getNamespace(match?.params?.namespace) || nsUtils.getNamespaceWithDefault('');
 
     const [fleet, setFleet] = useState<FleetResponse | null>(null);
     const [loading, setLoading] = useState(true);
@@ -105,37 +160,62 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
     const [selectedWorkerKey, setSelectedWorkerKey] = useState<string | null>(null);
     const [visibleWorkerCount, setVisibleWorkerCount] = useState(WORKER_PAGE_SIZE);
     const pageVisible = usePageVisible();
-    const inFlightRef = useRef(false);
+    // Each load is numbered. A reply that a newer load or a change of namespace has outraced is
+    // dropped, so a slow answer for one namespace never lands on the page of another.
+    const loadSeq = useRef(0);
+    // Numbered once per namespace and once more when the page goes away. A worker change
+    // remembers the number when it starts and gives up once it has moved on, so a change that
+    // ends after the page has moved to another namespace, or unmounted, shows and loads nothing.
+    const pageSeq = useRef(0);
 
-    const loadFleet = useCallback(
-        async (force = false) => {
-            if (inFlightRef.current && !force) {
+    const loadFleet = useCallback(async () => {
+        const request = ++loadSeq.current;
+        try {
+            const response = await services.runnerFleet.getFleet(namespace || undefined);
+            if (request !== loadSeq.current) {
                 return;
             }
-            inFlightRef.current = true;
-            try {
-                const response = await services.runnerFleet.getFleet(namespace || undefined);
-                setFleet(response);
+            setFleet(response);
+            setError(null);
+            setForbidden(false);
+        } catch (err: any) {
+            if (request !== loadSeq.current) {
+                return;
+            }
+            if (isForbiddenError(err)) {
+                // The server no longer lets the caller see this namespace's pools. What was
+                // shown is dropped with it, and with it the permissions its controls rested on.
+                setFleet(null);
+                setBusyWorker(null);
+                setSelectedWorkerKey(null);
+                setForbidden(true);
                 setError(null);
-                setForbidden(false);
-            } catch (err: any) {
-                if (isForbiddenError(err)) {
-                    setForbidden(true);
-                    setError(null);
-                } else {
-                    setError(err instanceof Error ? err : new Error(String(err)));
-                }
-            } finally {
-                inFlightRef.current = false;
+            } else {
+                setError(err instanceof Error ? err : new Error(String(err)));
+            }
+        } finally {
+            if (request === loadSeq.current) {
                 setLoading(false);
             }
-        },
-        [namespace]
-    );
+        }
+    }, [namespace]);
 
+    // The namespace names the subject of the page. When it changes, everything shown for the
+    // previous one is dropped before the new fleet loads, controls its permissions allowed
+    // included.
     useEffect(() => {
+        pageSeq.current++;
+        setFleet(null);
+        setError(null);
+        setForbidden(false);
         setLoading(true);
-        loadFleet(true);
+        setBusyWorker(null);
+        setSelectedWorkerKey(null);
+        setSelectedPool('all');
+        loadFleet();
+        return () => {
+            pageSeq.current++;
+        };
     }, [loadFleet]);
 
     useEffect(() => {
@@ -154,17 +234,23 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
 
     const pools: PoolSnapshot[] = fleet?.pools || [];
 
+    // A pool chosen in the filter that the fleet no longer lists falls back to all pools.
+    const poolFilter = pools.some(p => `${p.namespace}/${p.pool}` === selectedPool) ? selectedPool : 'all';
+
     const filteredPools = useMemo(() => {
-        if (selectedPool === 'all') {
+        if (poolFilter === 'all') {
             return pools;
         }
-        return pools.filter(p => `${p.namespace}/${p.pool}` === selectedPool);
-    }, [pools, selectedPool]);
+        return pools.filter(p => `${p.namespace}/${p.pool}` === poolFilter);
+    }, [pools, poolFilter]);
 
+    // argo-server decides each request when it arrives; the permissions it returned with each
+    // pool decide which controls are offered, and every grant it did not state is denied.
     const workerRows: WorkerRow[] = useMemo(() => {
         const needle = search.trim().toLowerCase();
         const rows: WorkerRow[] = [];
         for (const p of filteredPools) {
+            const permissions = permissionsOf(p);
             for (const worker of p.workers || []) {
                 if (worker.state === 'revoked' || (stateFilter !== 'all' && worker.state !== stateFilter)) {
                     continue;
@@ -187,7 +273,7 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                         continue;
                     }
                 }
-                rows.push({namespace: p.namespace, pool: p.pool, worker});
+                rows.push({namespace: p.namespace, pool: p.pool, worker, permissions});
             }
         }
         return rows;
@@ -198,56 +284,73 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
         for (const p of filteredPools) {
             const hosts = new Map((p.workers || []).map(worker => [worker.id, worker.hostname]));
             for (const job of p.activeJobs || []) {
-                rows.push({namespace: p.namespace, pool: p.pool, job, hostname: job.workerID && hosts.get(job.workerID)});
+                rows.push({namespace: p.namespace, pool: p.pool, job, hostname: job.workerID && hosts.get(job.workerID), serverTime: p.serverTime});
             }
         }
         return rows;
     }, [filteredPools]);
 
-    async function handleDrainToggle(row: WorkerRow) {
-        const nextDraining = !row.worker.draining;
+    // The workers table has an Actions column only where some pool in scope may be managed.
+    const showWorkerActions = filteredPools.some(p => permissionsOf(p).manageWorkers);
+
+    // Reading and writing credentials are permissions of their own. A pool whose credentials
+    // the caller may neither read nor write gets no panel, and no credential request is made
+    // for it.
+    const credentialPools = filteredPools.filter(p => {
+        const {readCredentials, writeCredentials} = permissionsOf(p);
+        return readCredentials || writeCredentials;
+    });
+
+    // Applies one worker change, reports how it ended, and loads the fleet again: after a
+    // change, so the page shows it, and after a refusal, so the controls follow what the
+    // server answers now rather than the permissions the page showed. The change belongs to the
+    // page it started on: once the namespace has changed or the page has gone away, its ending
+    // is no longer shown and nothing is loaded for that page.
+    async function applyWorkerChange(row: WorkerRow, failure: string, success: string, change: () => Promise<unknown>) {
+        const page = pageSeq.current;
         setBusyWorker(row.worker.id);
         try {
-            await services.runnerFleet.drainWorker(row.namespace, row.pool, row.worker.id, nextDraining);
-            notifications.show({
-                content: nextDraining ? `Draining worker ${workerLabel(row.worker)}` : `Resumed worker ${workerLabel(row.worker)}`,
-                type: NotificationType.Success
-            });
+            await change();
+            if (page !== pageSeq.current) {
+                return;
+            }
+            notifications.show({content: success, type: NotificationType.Success});
             await loadFleet();
         } catch (err: any) {
-            notifications.show({
-                content: `Failed to update worker ${workerLabel(row.worker)}: ${err?.message || err}`,
-                type: NotificationType.Error
-            });
+            if (page !== pageSeq.current) {
+                return;
+            }
+            notifications.show({content: `${failure}: ${fleetErrorMessage(err) || 'Unknown error'}`, type: NotificationType.Error});
+            if (isForbiddenError(err)) {
+                await loadFleet();
+            }
         } finally {
-            setBusyWorker(null);
+            if (page === pageSeq.current) {
+                setBusyWorker(null);
+            }
         }
     }
 
+    function handleDrainToggle(row: WorkerRow) {
+        const draining = !row.worker.draining;
+        const label = workerLabel(row.worker);
+        applyWorkerChange(row, `Failed to update worker ${label}`, draining ? `Draining worker ${label}` : `Resumed worker ${label}`, () =>
+            services.runnerFleet.drainWorker(row.namespace, row.pool, row.worker.id, draining)
+        );
+    }
+
     async function handleRevoke(row: WorkerRow) {
+        const page = pageSeq.current;
         const confirmed = await popup.confirm(
             'Revoke remote runner',
             `Permanently revoke worker ${workerLabel(row.worker)}? It will stop heartbeating and cannot claim new jobs until re-enrolled.`
         );
-        if (!confirmed) {
+        // A confirmation answered on another page, or after this one went away, revokes nothing.
+        if (!confirmed || page !== pageSeq.current) {
             return;
         }
-        setBusyWorker(row.worker.id);
-        try {
-            await services.runnerFleet.revokeWorker(row.namespace, row.pool, row.worker.id);
-            notifications.show({
-                content: `Revoked worker ${workerLabel(row.worker)}`,
-                type: NotificationType.Success
-            });
-            await loadFleet();
-        } catch (err: any) {
-            notifications.show({
-                content: `Failed to revoke worker ${workerLabel(row.worker)}: ${err?.message || err}`,
-                type: NotificationType.Error
-            });
-        } finally {
-            setBusyWorker(null);
-        }
+        const label = workerLabel(row.worker);
+        applyWorkerChange(row, `Failed to revoke worker ${label}`, `Revoked worker ${label}`, () => services.runnerFleet.revokeWorker(row.namespace, row.pool, row.worker.id));
     }
 
     const selectedWorkerRow = useMemo<WorkerRow | null>(() => {
@@ -255,7 +358,7 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
         for (const p of pools) {
             for (const worker of p.workers || []) {
                 if (`${p.namespace}/${p.pool}/${worker.id}` === selectedWorkerKey) {
-                    return {namespace: p.namespace, pool: p.pool, worker};
+                    return {namespace: p.namespace, pool: p.pool, worker, permissions: permissionsOf(p)};
                 }
             }
         }
@@ -263,6 +366,123 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
     }, [pools, selectedWorkerKey]);
 
     const referenceTime = pools[0]?.serverTime;
+
+    const workersSection = (
+        <section className='runner-fleet__section'>
+            <div className='runner-fleet__section-header'>
+                <div>
+                    <p className='ui-eyebrow'>Fleet</p>
+                    <h3 className='ui-section-title'>Enrolled workers</h3>
+                </div>
+                <span className='runner-fleet__section-count'>{workerRows.length} shown</span>
+            </div>
+            <div className='runner-fleet__table-wrap'>
+                {workerRows.length === 0 ? (
+                    <div className='runner-fleet__empty'>No enrolled workers match the current filters.</div>
+                ) : (
+                    <table className='runner-fleet__table' aria-label='Enrolled workers'>
+                        <thead>
+                            <tr>
+                                <th>Worker</th>
+                                <th>Pool</th>
+                                <th>State</th>
+                                <th>Labels</th>
+                                <th>Last heartbeat</th>
+                                <th>Active job</th>
+                                {showWorkerActions && <th>Actions</th>}
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {workerRows.slice(0, visibleWorkerCount).map(row => {
+                                const {worker} = row;
+                                const rowKey = `${row.namespace}/${row.pool}/${worker.id}`;
+                                const isBusy = busyWorker === worker.id;
+                                const isSelected = selectedWorkerKey === rowKey;
+                                return (
+                                    <tr key={rowKey} className={isSelected ? 'runner-fleet__row--selected' : undefined}>
+                                        <th scope='row'>
+                                            <WorkerTrigger row={row} selected={isSelected} onSelect={() => setSelectedWorkerKey(rowKey)} />
+                                            {worker.hostname && <div className='runner-fleet__mono'>{worker.id}</div>}
+                                            <div className='runner-fleet__meta'>{[worker.flavour, worker.version].filter(Boolean).join(' · ')}</div>
+                                        </th>
+                                        <td>
+                                            <span className='runner-fleet__mono'>
+                                                {row.namespace}/{row.pool}
+                                            </span>
+                                        </td>
+                                        <td>
+                                            <span className={`runner-fleet__status runner-fleet__status--${worker.state}`}>{capitalize(worker.state)}</span>
+                                        </td>
+                                        <td>
+                                            {worker.labels && worker.labels.length > 0 ? (
+                                                <div className='runner-fleet__labels'>
+                                                    {worker.labels.map(label => (
+                                                        <span key={label} className='runner-fleet__label-chip'>
+                                                            {label}
+                                                        </span>
+                                                    ))}
+                                                </div>
+                                            ) : (
+                                                <span className='runner-fleet__meta'>—</span>
+                                            )}
+                                        </td>
+                                        <td title={worker.lastHeartbeat || 'Never'}>{formatRelativeTime(worker.lastHeartbeat, referenceTime)}</td>
+                                        <td>
+                                            {worker.activeJob ? (
+                                                <div>
+                                                    <Link className='runner-fleet__link' to={uiUrl(`workflows/${worker.activeJob.namespace}/${worker.activeJob.workflowName}`)}>
+                                                        {worker.activeJob.workflowName}
+                                                    </Link>
+                                                    <div className='runner-fleet__meta'>
+                                                        {worker.activeJob.nodeName} · attempt {worker.activeJob.attempt}
+                                                    </div>
+                                                </div>
+                                            ) : (
+                                                <span className='runner-fleet__meta'>Idle</span>
+                                            )}
+                                        </td>
+                                        {showWorkerActions && (
+                                            <td>
+                                                {!worker.active ? (
+                                                    <span className='runner-fleet__meta'>Revoked</span>
+                                                ) : row.permissions.manageWorkers ? (
+                                                    <div className='runner-fleet__actions'>
+                                                        <button
+                                                            type='button'
+                                                            className='argo-button argo-button--base-o argo-button--sm'
+                                                            disabled={isBusy}
+                                                            onClick={() => handleDrainToggle(row)}>
+                                                            {worker.draining ? 'Resume' : 'Drain'}
+                                                        </button>
+                                                        <button
+                                                            type='button'
+                                                            className='argo-button argo-button--base-o argo-button--sm'
+                                                            disabled={isBusy}
+                                                            onClick={() => handleRevoke(row)}>
+                                                            Revoke
+                                                        </button>
+                                                    </div>
+                                                ) : (
+                                                    <span className='runner-fleet__meta'>—</span>
+                                                )}
+                                            </td>
+                                        )}
+                                    </tr>
+                                );
+                            })}
+                        </tbody>
+                    </table>
+                )}
+                {workerRows.length > visibleWorkerCount && (
+                    <div className='runner-fleet__more'>
+                        <button type='button' className='argo-button argo-button--base-o argo-button--sm' onClick={() => setVisibleWorkerCount(count => count + WORKER_PAGE_SIZE)}>
+                            Show more workers ({workerRows.length - visibleWorkerCount} remaining)
+                        </button>
+                    </div>
+                )}
+            </div>
+        </section>
+    );
 
     return (
         <Page
@@ -292,8 +512,10 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
 
                 {forbidden && (
                     <div className='runner-fleet__notice' role='alert'>
-                        <strong>Operator permissions required.</strong> Viewing and managing remote runner pools requires Kubernetes RBAC to <code>update</code>{' '}
-                        <code>workflowtasksets</code> in the pool namespace using client auth or SSO RBAC.
+                        <strong>Operator permissions required.</strong> Viewing remote runner pools requires Kubernetes RBAC to <code>get</code>{' '}
+                        <code>argoproj.io/runnerpools</code> in the pool’s namespace, using client auth or SSO RBAC. Draining, resuming and revoking workers needs{' '}
+                        <code>update</code> on the same resource, and reading or writing a pool’s credentials needs <code>get</code> or <code>update</code> on{' '}
+                        <code>argoproj.io/runnercredentials</code>. Ask an administrator for the fleet Role that matches your work.
                     </div>
                 )}
 
@@ -327,45 +549,56 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                                 </span>
                             </div>
                             <div className='runner-fleet__pools'>
-                                {filteredPools.map(p => (
-                                    <section key={`${p.namespace}/${p.pool}`} className='runner-fleet__pool-card'>
-                                        <div className='runner-fleet__pool-header'>
-                                            <div>
-                                                <p className='ui-eyebrow'>{p.namespace}</p>
-                                                <h4 className='ui-section-title'>{p.pool}</h4>
-                                            </div>
-                                            <span className={`runner-fleet__status runner-fleet__status--${p.health.status}`}>{capitalize(p.health.status)}</span>
-                                        </div>
-                                        {p.error && <div className='runner-fleet__pool-error'>{p.error}</div>}
-                                        <div className='runner-fleet__metrics'>
-                                            <div className='runner-fleet__metric'>
-                                                <div className='runner-fleet__metric-label'>Workers</div>
-                                                <div className='runner-fleet__metric-value'>
-                                                    {p.health.onlineWorkers} / {p.health.enrolledWorkers}
+                                {filteredPools.map(p => {
+                                    const delayed = delayedJobCount(p);
+                                    return (
+                                        <section key={`${p.namespace}/${p.pool}`} className='runner-fleet__pool-card'>
+                                            <div className='runner-fleet__pool-header'>
+                                                <div>
+                                                    <p className='ui-eyebrow'>{p.namespace}</p>
+                                                    <h4 className='ui-section-title'>{p.pool}</h4>
                                                 </div>
-                                                <div className='runner-fleet__metric-sub'>
-                                                    {p.health.drainingWorkers} draining · {p.health.revokedWorkers} revoked
+                                                <span className={`runner-fleet__status runner-fleet__status--${p.health.status}`}>{capitalize(p.health.status)}</span>
+                                            </div>
+                                            {p.error && <div className='runner-fleet__pool-error'>{p.error}</div>}
+                                            <div className='runner-fleet__metrics'>
+                                                <div className='runner-fleet__metric'>
+                                                    <div className='runner-fleet__metric-label'>Workers</div>
+                                                    <div className='runner-fleet__metric-value'>
+                                                        {p.health.onlineWorkers} / {p.health.enrolledWorkers}
+                                                    </div>
+                                                    <div className='runner-fleet__metric-sub'>
+                                                        {p.health.drainingWorkers} draining · {p.health.revokedWorkers} revoked
+                                                    </div>
+                                                </div>
+                                                <div className='runner-fleet__metric'>
+                                                    <div className='runner-fleet__metric-label'>Active jobs</div>
+                                                    <div className='runner-fleet__metric-value'>
+                                                        {p.health.activeJobs} / {p.health.concurrency || p.concurrency}
+                                                    </div>
+                                                    <div className='runner-fleet__metric-sub'>pool concurrency</div>
+                                                </div>
+                                                <div className='runner-fleet__metric'>
+                                                    <div className='runner-fleet__metric-label'>Queued</div>
+                                                    <div className='runner-fleet__metric-value'>{p.health.queuedJobs}</div>
+                                                    <div className='runner-fleet__metric-sub'>
+                                                        {Math.max(0, p.health.queuedJobs - delayed)} waiting for worker
+                                                        {delayed > 0 && (
+                                                            <>
+                                                                <br />
+                                                                {delayed} waiting for credentials
+                                                            </>
+                                                        )}
+                                                    </div>
                                                 </div>
                                             </div>
-                                            <div className='runner-fleet__metric'>
-                                                <div className='runner-fleet__metric-label'>Active jobs</div>
-                                                <div className='runner-fleet__metric-value'>
-                                                    {p.health.activeJobs} / {p.health.concurrency || p.concurrency}
-                                                </div>
-                                                <div className='runner-fleet__metric-sub'>pool concurrency</div>
-                                            </div>
-                                            <div className='runner-fleet__metric'>
-                                                <div className='runner-fleet__metric-label'>Queued</div>
-                                                <div className='runner-fleet__metric-value'>{p.health.queuedJobs}</div>
-                                                <div className='runner-fleet__metric-sub'>waiting for worker</div>
-                                            </div>
-                                        </div>
-                                    </section>
-                                ))}
+                                        </section>
+                                    );
+                                })}
                             </div>
                         </section>
 
-                        <div className='runner-fleet__controls' aria-label='Runner fleet filters'>
+                        <div className='runner-fleet__controls' role='group' aria-label='Runner fleet filters'>
                             <input
                                 type='search'
                                 className='argo-field runner-fleet__search'
@@ -375,11 +608,7 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                                 onChange={e => setSearch(e.target.value)}
                             />
                             {pools.length > 1 && (
-                                <select
-                                    className='argo-field runner-fleet__select'
-                                    aria-label='Filter by pool'
-                                    value={selectedPool}
-                                    onChange={e => setSelectedPool(e.target.value)}>
+                                <select className='argo-field runner-fleet__select' aria-label='Filter by pool' value={poolFilter} onChange={e => setSelectedPool(e.target.value)}>
                                     <option value='all'>All pools</option>
                                     {pools.map(p => (
                                         <option key={`${p.namespace}/${p.pool}`} value={`${p.namespace}/${p.pool}`}>
@@ -406,129 +635,26 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                             </button>
                         </div>
 
-                        <div className='credential-panel-layout'>
-                            <section className='runner-fleet__section'>
-                                <div className='runner-fleet__section-header'>
-                                    <div>
-                                        <p className='ui-eyebrow'>Fleet</p>
-                                        <h3 className='ui-section-title'>Enrolled workers</h3>
-                                    </div>
-                                    <span className='runner-fleet__section-count'>{workerRows.length} shown</span>
+                        {credentialPools.length > 0 ? (
+                            <div className='credential-panel-layout'>
+                                {workersSection}
+                                <div className='credential-panel-column'>
+                                    {credentialPools.map(p => {
+                                        const {readCredentials, writeCredentials} = permissionsOf(p);
+                                        return (
+                                            <CredentialPanel
+                                                key={`${p.namespace}/${p.pool}`}
+                                                namespace={p.namespace}
+                                                pool={p.pool}
+                                                permissions={{readCredentials, writeCredentials}}
+                                            />
+                                        );
+                                    })}
                                 </div>
-                                <div className='runner-fleet__table-wrap'>
-                                    {workerRows.length === 0 ? (
-                                        <div className='runner-fleet__empty'>No enrolled workers match the current filters.</div>
-                                    ) : (
-                                        <table className='runner-fleet__table' aria-label='Enrolled workers'>
-                                            <thead>
-                                                <tr>
-                                                    <th>Worker</th>
-                                                    <th>Pool</th>
-                                                    <th>State</th>
-                                                    <th>Labels</th>
-                                                    <th>Last heartbeat</th>
-                                                    <th>Active job</th>
-                                                    <th>Actions</th>
-                                                </tr>
-                                            </thead>
-                                            <tbody>
-                                                {workerRows.slice(0, visibleWorkerCount).map(row => {
-                                                    const {worker} = row;
-                                                    const rowKey = `${row.namespace}/${row.pool}/${worker.id}`;
-                                                    const isBusy = busyWorker === worker.id;
-                                                    const isSelected = selectedWorkerKey === rowKey;
-                                                    return (
-                                                        <tr key={rowKey} className={isSelected ? 'runner-fleet__row--selected' : undefined}>
-                                                            <th scope='row'>
-                                                                <WorkerTrigger row={row} selected={isSelected} onSelect={() => setSelectedWorkerKey(rowKey)} />
-                                                                {worker.hostname && <div className='runner-fleet__mono'>{worker.id}</div>}
-                                                                <div className='runner-fleet__meta'>{[worker.flavour, worker.version].filter(Boolean).join(' · ')}</div>
-                                                            </th>
-                                                            <td>
-                                                                <span className='runner-fleet__mono'>
-                                                                    {row.namespace}/{row.pool}
-                                                                </span>
-                                                            </td>
-                                                            <td>
-                                                                <span className={`runner-fleet__status runner-fleet__status--${worker.state}`}>{capitalize(worker.state)}</span>
-                                                            </td>
-                                                            <td>
-                                                                {worker.labels && worker.labels.length > 0 ? (
-                                                                    <div className='runner-fleet__labels'>
-                                                                        {worker.labels.map(label => (
-                                                                            <span key={label} className='runner-fleet__label-chip'>
-                                                                                {label}
-                                                                            </span>
-                                                                        ))}
-                                                                    </div>
-                                                                ) : (
-                                                                    <span className='runner-fleet__meta'>—</span>
-                                                                )}
-                                                            </td>
-                                                            <td title={worker.lastHeartbeat || 'Never'}>{formatRelativeTime(worker.lastHeartbeat, referenceTime)}</td>
-                                                            <td>
-                                                                {worker.activeJob ? (
-                                                                    <div>
-                                                                        <Link
-                                                                            className='runner-fleet__link'
-                                                                            to={uiUrl(`workflows/${worker.activeJob.namespace}/${worker.activeJob.workflowName}`)}>
-                                                                            {worker.activeJob.workflowName}
-                                                                        </Link>
-                                                                        <div className='runner-fleet__meta'>
-                                                                            {worker.activeJob.nodeName} · attempt {worker.activeJob.attempt}
-                                                                        </div>
-                                                                    </div>
-                                                                ) : (
-                                                                    <span className='runner-fleet__meta'>Idle</span>
-                                                                )}
-                                                            </td>
-                                                            <td>
-                                                                {worker.active ? (
-                                                                    <div className='runner-fleet__actions'>
-                                                                        <button
-                                                                            type='button'
-                                                                            className='argo-button argo-button--base-o argo-button--sm'
-                                                                            disabled={isBusy}
-                                                                            onClick={() => handleDrainToggle(row)}>
-                                                                            {worker.draining ? 'Resume' : 'Drain'}
-                                                                        </button>
-                                                                        <button
-                                                                            type='button'
-                                                                            className='argo-button argo-button--base-o argo-button--sm'
-                                                                            disabled={isBusy}
-                                                                            onClick={() => handleRevoke(row)}>
-                                                                            Revoke
-                                                                        </button>
-                                                                    </div>
-                                                                ) : (
-                                                                    <span className='runner-fleet__meta'>Revoked</span>
-                                                                )}
-                                                            </td>
-                                                        </tr>
-                                                    );
-                                                })}
-                                            </tbody>
-                                        </table>
-                                    )}
-                                    {workerRows.length > visibleWorkerCount && (
-                                        <div className='runner-fleet__more'>
-                                            <button
-                                                type='button'
-                                                className='argo-button argo-button--base-o argo-button--sm'
-                                                onClick={() => setVisibleWorkerCount(count => count + WORKER_PAGE_SIZE)}>
-                                                Show more workers ({workerRows.length - visibleWorkerCount} remaining)
-                                            </button>
-                                        </div>
-                                    )}
-                                </div>
-                            </section>
-
-                            <div className='credential-panel-column'>
-                                {filteredPools.map(p => (
-                                    <CredentialPanel key={`${p.namespace}/${p.pool}`} namespace={p.namespace} pool={p.pool} />
-                                ))}
                             </div>
-                        </div>
+                        ) : (
+                            workersSection
+                        )}
 
                         <section className='runner-fleet__section'>
                             <div className='runner-fleet__section-header'>
@@ -554,45 +680,64 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                                             </tr>
                                         </thead>
                                         <tbody>
-                                            {jobRows.map(({namespace: ns, pool, job, hostname}) => (
-                                                <tr key={job.id}>
-                                                    <td>
-                                                        <Link className='runner-fleet__link' to={uiUrl(`workflows/${job.namespace}/${job.workflowName}`)}>
-                                                            {job.workflowName}
-                                                        </Link>
-                                                        <div className='runner-fleet__meta'>{job.nodeName}</div>
-                                                    </td>
-                                                    <td>
-                                                        <span className='runner-fleet__mono'>
-                                                            {ns}/{pool}
-                                                        </span>
-                                                    </td>
-                                                    <td>
-                                                        <span className={`runner-fleet__status runner-fleet__status--${job.state}`}>{capitalize(job.state)}</span>
-                                                    </td>
-                                                    <td>
-                                                        {job.workerID ? (
-                                                            <span title={job.workerID}>{hostname || job.workerID}</span>
-                                                        ) : (
-                                                            <span className='runner-fleet__meta'>Unassigned</span>
-                                                        )}
-                                                    </td>
-                                                    <td>
-                                                        {job.capabilities && job.capabilities.length > 0 ? (
-                                                            <div className='runner-fleet__labels'>
-                                                                {job.capabilities.map(cap => (
-                                                                    <span key={cap} className='runner-fleet__label-chip'>
-                                                                        {cap}
-                                                                    </span>
-                                                                ))}
-                                                            </div>
-                                                        ) : (
-                                                            <span className='runner-fleet__meta'>Any</span>
-                                                        )}
-                                                    </td>
-                                                    <td>{job.attempt}</td>
-                                                </tr>
-                                            ))}
+                                            {jobRows.map(({namespace: ns, pool, job, hostname, serverTime}) => {
+                                                const delay = describeJobDelay(job, serverTime);
+                                                return (
+                                                    <tr key={job.id}>
+                                                        <td>
+                                                            <Link className='runner-fleet__link' to={uiUrl(`workflows/${job.namespace}/${job.workflowName}`)}>
+                                                                {job.workflowName}
+                                                            </Link>
+                                                            <div className='runner-fleet__meta'>{job.nodeName}</div>
+                                                        </td>
+                                                        <td>
+                                                            <span className='runner-fleet__mono'>
+                                                                {ns}/{pool}
+                                                            </span>
+                                                        </td>
+                                                        <td>
+                                                            <span className={`runner-fleet__status runner-fleet__status--${job.state}`}>{capitalize(job.state)}</span>
+                                                            {delay && (
+                                                                <div className='runner-fleet__delay'>
+                                                                    <div>
+                                                                        <i className='fa fa-key' aria-hidden='true' /> {delay.reason}
+                                                                    </div>
+                                                                    <div className='runner-fleet__meta'>
+                                                                        {delay.retryAt ? (
+                                                                            <time dateTime={delay.retryAt} title={delay.retryAt}>
+                                                                                {delay.retry}
+                                                                            </time>
+                                                                        ) : (
+                                                                            delay.retry
+                                                                        )}
+                                                                    </div>
+                                                                </div>
+                                                            )}
+                                                        </td>
+                                                        <td>
+                                                            {job.workerID ? (
+                                                                <span title={job.workerID}>{hostname || job.workerID}</span>
+                                                            ) : (
+                                                                <span className='runner-fleet__meta'>Unassigned</span>
+                                                            )}
+                                                        </td>
+                                                        <td>
+                                                            {job.capabilities && job.capabilities.length > 0 ? (
+                                                                <div className='runner-fleet__labels'>
+                                                                    {job.capabilities.map(cap => (
+                                                                        <span key={cap} className='runner-fleet__label-chip'>
+                                                                            {cap}
+                                                                        </span>
+                                                                    ))}
+                                                                </div>
+                                                            ) : (
+                                                                <span className='runner-fleet__meta'>Any</span>
+                                                            )}
+                                                        </td>
+                                                        <td>{job.attempt}</td>
+                                                    </tr>
+                                                );
+                                            })}
                                         </tbody>
                                     </table>
                                 )}
@@ -621,7 +766,8 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                 }
                 headerActions={
                     selectedWorkerRow &&
-                    selectedWorkerRow.worker.active && (
+                    selectedWorkerRow.worker.active &&
+                    selectedWorkerRow.permissions.manageWorkers && (
                         <>
                             <button
                                 type='button'

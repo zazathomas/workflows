@@ -217,8 +217,7 @@ export function AccessibleSlidingPanel({
             aria-labelledby={title ? titleId : undefined}
             aria-label={title ? undefined : fallbackDialogName}
             // `closedby` (light dismiss) is not in React's attribute types yet.
-            {...({closedby: 'any'} as Record<string, string>)}
-        >
+            {...({closedby: 'any'} as Record<string, string>)}>
             <header className={hasCustomHeader ? 'console-sheet__header' : 'console-sheet__header console-sheet__header--compact'}>
                 {hasCustomHeader ? (
                     <div className='console-sheet__header-main'>

@@ -296,6 +296,8 @@ Pin images by digest and configure TLS, ingress access controls, RBAC, network p
 ### Architecture & development
 - [Architecture](docs/architecture.md)
 - [Local development](docs/running-locally.md)
+- [Workflow and broker performance baseline](docs/phase1-baseline.md)
+- [Workflow list and watch consistency](docs/workflow-watch.md)
 - [Enterprise roadmap](docs/enterprise-roadmap.md)
 
 For workflow syntax, controller behavior, executor behavior, and Kubernetes resource reference, use the [upstream Argo Workflows documentation](https://argo-workflows.readthedocs.io/en/latest/).

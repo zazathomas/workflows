@@ -63,10 +63,16 @@ The runner binary (`argo-runner`, see [runners.md](runners.md)) reads these; fla
 
 ## Test and build scripts
 
-Used by the conformance and UI scripts, not by the server.
+These variables configure tests and builds, not the server.
 
 | Variable | Purpose |
 | --- | --- |
+| `PHASE1_BASELINE_SEED`, `PHASE1_BASELINE_RUN_LIMIT` | [Baseline](phase1-baseline.md) fixture seed (default 20261212) and timeout in seconds (900 smoke, 2400 full). |
+| `PHASE1_BASELINE_CPU_LIMIT`, `PHASE1_BASELINE_MEMORY_BYTES` | Go container CPU count and memory in bytes (4 CPUs, 4 GiB). |
+| `PHASE1_BASELINE_DATABASE_CPU_LIMIT`, `PHASE1_BASELINE_DATABASE_MEMORY_BYTES` | Disposable PostgreSQL limits (2 CPUs, 1 GiB). |
+| `PHASE1_BASELINE_GO_MOD_CACHE`, `PHASE1_BASELINE_GO_BUILD_CACHE`, `PHASE1_BASELINE_KEEP` | Docker cache volume names and whether to keep temporary results (1 to keep). |
+| `PHASE1_BASELINE_PROFILE`, `PHASE1_BASELINE_OUT` | Set by the harness inside Docker to select a profile and output directory. |
+| `PHASE1_BASELINE_REVISION`, `PHASE1_BASELINE_TREE`, `PHASE1_BASELINE_SUBJECT`, `PHASE1_BASELINE_SUBJECT_DIGEST`, `PHASE1_BASELINE_IMAGE`, `PHASE1_BASELINE_DATABASE_IMAGE` | Recorded automatically by the harness for reproducibility. |
 | `ARGO_CONFORMANCE_NAMESPACE` | Namespace for the disposable live conformance scripts; default `argo`. |
 | `ARGO_CONFORMANCE_PORT` | Local port forwarded to the disposable argo-server; a free port by default. |
 | `ARGO_CONFORMANCE_VERSION` | Release name used in conformance output; `conformance-version.sh` sets it. |

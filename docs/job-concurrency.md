@@ -45,10 +45,9 @@ The API server assigns the UID and never changes it, so every server replica pic
 This order resolves ties only: it does not show which request reached the servers first.
 
 The order does not make `replace` one atomic decision.
-A server that lists the runs of the Job before the other run exists stops nothing.
-The server that lists later stops the other run only if its own run comes after the other run in this order.
-If its own run comes before the other run, both runs stay active, because the other server listed too early to stop anything.
-In that case only the Job's lock decides which run holds the mutex.
+A server that lists before the other run exists stops nothing.
+The server that lists later stops the other run only if its own run comes after it in this order.
+If its own run comes before it, both runs stay active and only the Job's lock decides which one holds the mutex.
 
 A retry re-activates a run in place and stops every other active run of the Job, so this order does not apply to a retry.
 `reject` is checked before the run is created, so this order plays no part in it.

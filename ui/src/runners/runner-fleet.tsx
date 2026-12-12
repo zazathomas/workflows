@@ -16,25 +16,18 @@ import {Context} from '../shared/context';
 import {formatDuration} from '../shared/duration';
 import * as nsUtils from '../shared/namespaces';
 import {services} from '../shared/services';
+import {BLOCKED_REASONS, fleetErrorMessage, FleetResponse, permissionsOf, PoolPermissions, PoolSnapshot, WorkerState, WorkerStatus} from '../shared/services/runner-fleet-service';
+import {usePageVisible} from '../shared/use-page-visible';
+import {CredentialPanel} from './credential-panel';
 import {
-    ActiveJob,
-    BLOCKED_REASONS,
     effectiveCapacityOf,
-    fleetErrorMessage,
-    FleetResponse,
-    permissionsOf,
-    PoolPermissions,
-    PoolSnapshot,
     queueAgeSecondsOf,
     SCHEDULING_REASON_TEXT,
     SCHEDULING_REASONS,
+    SchedulingActiveJob,
     schedulingReasonCounts,
-    schedulingReasonText,
-    WorkerState,
-    WorkerStatus
-} from '../shared/services/runner-fleet-service';
-import {usePageVisible} from '../shared/use-page-visible';
-import {CredentialPanel} from './credential-panel';
+    schedulingReasonText
+} from './runner-scheduling';
 
 import './runner-fleet.scss';
 
@@ -51,7 +44,7 @@ interface WorkerRow {
 interface JobRow {
     namespace: string;
     pool: string;
-    job: ActiveJob;
+    job: SchedulingActiveJob;
     hostname?: string;
     // The broker's clock when the snapshot was taken; a delayed job's remaining
     // time is measured against it, not against the browser's clock.
@@ -112,7 +105,7 @@ function isForbiddenError(err: any): boolean {
 
 // How long a job has been queued, measured against the pool's server time so
 // the browser's clock never changes the value.
-function jobQueueAgeSeconds(job: ActiveJob, serverTime?: string): number | undefined {
+function jobQueueAgeSeconds(job: SchedulingActiveJob, serverTime?: string): number | undefined {
     const created = Date.parse(job.createdAt);
     if (Number.isNaN(created)) {
         return undefined;
@@ -139,7 +132,7 @@ export interface JobDelay {
 // two fixed reasons, which name no credential, no value and no provider message; only those
 // two are shown, and any other text reads as a general wait rather than being echoed. nowIso
 // is the pool's serverTime, so the time left does not depend on the browser's clock.
-export function describeJobDelay(job: ActiveJob, nowIso?: string): JobDelay | null {
+export function describeJobDelay(job: SchedulingActiveJob, nowIso?: string): JobDelay | null {
     if (!job.blockedReason) {
         return null;
     }

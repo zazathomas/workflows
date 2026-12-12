@@ -5,8 +5,9 @@ import {MemoryRouter} from 'react-router-dom';
 
 import {Context} from '../shared/context';
 import {services} from '../shared/services';
-import {FleetResponse, PoolPermissions, PoolSnapshot, SCHEDULING_REASON_TEXT, WorkerStatus} from '../shared/services/runner-fleet-service';
+import {FleetResponse, PoolPermissions, PoolSnapshot, WorkerStatus} from '../shared/services/runner-fleet-service';
 import {describeJobDelay, RunnerFleet} from './runner-fleet';
+import {SCHEDULING_REASON_TEXT, SchedulingPoolSnapshot} from './runner-scheduling';
 
 const ONLINE_WORKER_ID = 'r-11111111111111111111111111111111';
 const DRAINING_WORKER_ID = 'r-22222222222222222222222222222222';
@@ -804,7 +805,7 @@ describe('scheduling explanations', () => {
         'credential-unavailable': 5,
         'retry-delayed': 6
     };
-    const scheduledPool: PoolSnapshot = {
+    const scheduledPool: SchedulingPoolSnapshot = {
         ...samplePool,
         health: {...samplePool.health, status: 'degraded', activeJobs: 1, queuedJobs: 6, concurrency: 4, effectiveCapacity: 2, queueAgeSeconds: 45},
         activeJobs: [
@@ -859,18 +860,14 @@ describe('scheduling explanations', () => {
     });
 
     test('falls back to configured capacity and the listed jobs for an older broker', async () => {
-        jest.spyOn(services.runnerFleet, 'getFleet').mockResolvedValue({
-            configured: true,
-            pools: [
-                {
-                    ...samplePool,
-                    health: {...samplePool.health, activeJobs: 0, queuedJobs: 1, concurrency: 4, effectiveCapacity: undefined, queueAgeSeconds: undefined},
-                    activeJobs: [{...queuedJob, schedulingReason: undefined}],
-                    scheduling: undefined,
-                    permissions: VIEWER
-                }
-            ]
-        });
+        const olderPool: SchedulingPoolSnapshot = {
+            ...samplePool,
+            health: {...samplePool.health, activeJobs: 0, queuedJobs: 1, concurrency: 4, effectiveCapacity: undefined, queueAgeSeconds: undefined},
+            activeJobs: [{...queuedJob, schedulingReason: undefined}],
+            scheduling: undefined,
+            permissions: VIEWER
+        };
+        jest.spyOn(services.runnerFleet, 'getFleet').mockResolvedValue({configured: true, pools: [olderPool]});
         renderFleet();
 
         const card = (await screen.findByRole('heading', {name: 'build'})).closest('section') as HTMLElement;

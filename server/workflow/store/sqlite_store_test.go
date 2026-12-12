@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -324,6 +325,132 @@ func TestTitleColumn(t *testing.T) {
 				assert.Equal(t, int64(len(tt.want)), num)
 			})
 		}
+	})
+}
+
+// renderLogEntry flattens a captured entry, message and fields alike, so an absence check covers
+// everything the logger emits for it.
+func renderLogEntry(entry logging.TestEntry) string {
+	var rendered strings.Builder
+	rendered.WriteString(entry.Msg)
+	for key, value := range entry.Fields {
+		fmt.Fprintf(&rendered, " %s=%v", key, value)
+	}
+	return rendered.String()
+}
+
+func TestListWorkflowsRedactsUndecodableWorkflows(t *testing.T) {
+	const (
+		// Payload markers: the decoder's own error quotes parts of its input, so neither the stored
+		// JSON nor the error may reach the log.
+		secretMarker = "TOPSECRET-MARKER-password=hunter2"
+		numberMarker = "9876543210987654321"
+		// The first row is not well-formed JSON; the second is well-formed but does not fit the
+		// Workflow type. Neither carries the identity of the row it is stored under.
+		truncatedJSON  = `{"metadata":{"uid":"` + secretMarker + `","name":"` + secretMarker + `","annotations":{"token":"` + secretMarker
+		mismatchedJSON = `{"metadata":{"uid":"uid-3","name":` + numberMarker + `}}`
+	)
+	hook := logging.NewTestHook()
+	ctx := logging.WithLogger(t.Context(), logging.NewTestLogger(logging.Info, logging.Text, hook))
+	store, err := NewSQLiteStore(instanceid.NewService("my-instanceid"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	now := time.Now().UTC()
+	for _, uid := range []int{0, 2} {
+		require.NoError(t, store.Add(generateWorkflow(now, uid)))
+	}
+	for uid, raw := range map[int]string{1: truncatedJSON, 3: mismatchedJSON} {
+		wf := generateWorkflow(now, uid)
+		require.NoError(t, store.Add(wf))
+		execTestQuery(t, store, `update argo_workflows set workflow = ? where uid = ?`, &sqlitex.ExecOptions{Args: []any{raw, string(wf.UID)}})
+	}
+	hook.Reset()
+
+	wfList, err := store.ListWorkflows(ctx, "argo", "", "", "", metav1.ListOptions{})
+	require.NoError(t, err)
+	// The rows that decode are still returned; the others are only logged.
+	var names []string
+	for _, wf := range wfList.Items {
+		names = append(names, wf.Name)
+	}
+	assert.ElementsMatch(t, []string{"workflow-0", "workflow-2"}, names)
+
+	entries := hook.AllEntries()
+	require.Len(t, entries, 2, "one entry per row that does not decode")
+	// Exactly the row's identity columns, the stored size and the classification: no decoder
+	// error and no stored JSON.
+	wantByUID := map[string]logging.Fields{
+		"uid-1": {"uid": "uid-1", "workflow": "workflow-1", "namespace": "argo", "bytes": len(truncatedJSON), "reason": "invalid_json"},
+		"uid-3": {"uid": "uid-3", "workflow": "workflow-3", "namespace": "argo", "bytes": len(mismatchedJSON), "reason": "schema_mismatch"},
+	}
+	seen := map[string]bool{}
+	for _, entry := range entries {
+		rendered := renderLogEntry(entry)
+		uid, _ := entry.Fields["uid"].(string)
+		seen[uid] = true
+		assert.Equal(t, logging.Error, entry.Level)
+		assert.Equal(t, "unable to unmarshal workflow from database", entry.Msg)
+		assert.Equal(t, wantByUID[uid], entry.Fields)
+		assert.NotContains(t, rendered, secretMarker)
+		assert.NotContains(t, rendered, numberMarker)
+	}
+	assert.Equal(t, map[string]bool{"uid-1": true, "uid-3": true}, seen)
+}
+
+func TestStoreRejectsNonWorkflowObjectsWithoutRepeatingThem(t *testing.T) {
+	const secretMarker = "TOPSECRET-MARKER-password=hunter2"
+	store, err := NewSQLiteStore(instanceid.NewService("my-instanceid"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	now := time.Now().UTC()
+
+	// A Workflow handed over by value instead of pointer is the likely mistake; formatting it would
+	// repeat the whole object, parameters included. Formatting a string repeats it verbatim. A nil
+	// *Workflow has the right type but no fields to read.
+	wf := generateWorkflow(now, 0)
+	wf.Spec.Arguments.Parameters = []wfv1.Parameter{{Name: "token", Value: wfv1.AnyStringPtr(secretMarker)}}
+	for _, tc := range []struct {
+		name    string
+		obj     any
+		wantErr string
+	}{
+		{name: "Workflow by value", obj: *wf, wantErr: "unable to convert object of type v1alpha1.Workflow to Workflow"},
+		{name: "string", obj: secretMarker, wantErr: "unable to convert object of type string to Workflow"},
+		{name: "nil Workflow pointer", obj: (*wfv1.Workflow)(nil), wantErr: "unable to convert nil object to Workflow"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			operations := []struct {
+				name string
+				call func(obj any) error
+			}{
+				{name: "Add", call: store.Add},
+				{name: "Update", call: store.Update},
+				{name: "Delete", call: store.Delete},
+				{name: "Replace", call: func(obj any) error { return store.Replace([]any{obj}, "1") }},
+			}
+			for _, op := range operations {
+				t.Run(op.name, func(t *testing.T) {
+					var err error
+					require.NotPanics(t, func() { err = op.call(tc.obj) })
+					// The error names the object's type and nothing from the object itself.
+					require.EqualError(t, err, tc.wantErr)
+					assert.NotContains(t, err.Error(), secretMarker)
+				})
+			}
+		})
+	}
+
+	// Every object is checked before anything is replaced, so a rejected list leaves the stored
+	// workflows as they were.
+	t.Run("Replace keeps stored workflows", func(t *testing.T) {
+		stored := generateWorkflow(now, 1)
+		require.NoError(t, store.Add(stored))
+		err := store.Replace([]any{stored, (*wfv1.Workflow)(nil)}, "1")
+		require.EqualError(t, err, "unable to convert nil object to Workflow")
+		wfList, err := store.ListWorkflows(logging.TestContext(t.Context()), "argo", "", "", "", metav1.ListOptions{})
+		require.NoError(t, err)
+		require.Len(t, wfList.Items, 1)
+		assert.Equal(t, "workflow-1", wfList.Items[0].Name)
 	})
 }
 

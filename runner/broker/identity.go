@@ -148,8 +148,8 @@ type IdentityConfig struct {
 	Token string
 	// Timeout bounds one exchange; zero selects DefaultIdentityTimeout.
 	Timeout time.Duration
-	// TrustedCA optionally supplements the system roots with a PEM bundle
-	// for a private issuer CA. Empty uses BROKER_CA_FILE/BROKER_CA_PEM.
+	// TrustedCA optionally supplies a PEM bundle for a private issuer CA.
+	// Empty uses BROKER_CA_FILE/BROKER_CA_PEM, then the system roots.
 	TrustedCA string
 }
 
@@ -261,7 +261,13 @@ func NewIdentityVerifier(cfg IdentityConfig) (*IdentityVerifier, error) {
 	transport.Proxy = nil
 	transport.ForceAttemptHTTP2 = true
 	transport.TLSHandshakeTimeout = timeout
-	transport.TLSClientConfig, err = trust.FromPEM(cfg.TrustedCA)
+	if cfg.TrustedCA != "" {
+		transport.TLSClientConfig, err = trust.FromPEM(cfg.TrustedCA)
+	} else {
+		// Use the same documented CA settings as the plugin and runner
+		// clients, so a private issuer CA works without a code-level option.
+		transport.TLSClientConfig, err = trust.Config()
+	}
 	if err != nil {
 		return nil, errors.New("invalid identity issuer CA certificate")
 	}
@@ -358,12 +364,17 @@ func (v *IdentityVerifier) verify(ctx context.Context, sub identitySubmission) (
 		return identityGrant{}, errIdentityRejected
 	}
 
-	parsed, err := jose.ParseSigned(response.Assertion, []jose.SignatureAlgorithm{jose.EdDSA})
+	parsed, err := jose.ParseSignedCompact(response.Assertion, []jose.SignatureAlgorithm{jose.EdDSA})
 	if err != nil || len(parsed.Signatures) != 1 {
 		return identityGrant{}, errIdentityRejected
 	}
-	kid := parsed.Signatures[0].Header.KeyID
-	key, ok := v.keys.Load().PublicKey(kid)
+	// Only the compact serialization is accepted, and both the key ID and the
+	// algorithm must be in the signed protected header, never an unsigned one.
+	protected := parsed.Signatures[0].Protected
+	if protected.KeyID == "" || protected.Algorithm != string(jose.EdDSA) {
+		return identityGrant{}, errIdentityRejected
+	}
+	key, ok := v.keys.Load().PublicKey(protected.KeyID)
 	if !ok {
 		return identityGrant{}, errIdentityRejected
 	}
@@ -393,7 +404,7 @@ func (v *IdentityVerifier) checkClaims(claims identityClaims, sub identitySubmis
 	case claims.IssuedAt <= 0 || claims.ExpiresAt <= 0:
 	case !expires.After(issued) || expires.Sub(issued) > maxIdentityLifetime:
 	case issued.After(now.Add(identityClockSkew)):
-	case expires.Before(now.Add(-identityClockSkew)):
+	case !expires.After(now):
 	case subtle.ConstantTimeCompare([]byte(claims.Challenge), []byte(challenge)) != 1:
 	case !identityNoncePattern.MatchString(claims.Nonce):
 	case claims.Namespace != sub.Namespace:

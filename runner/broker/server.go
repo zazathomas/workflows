@@ -626,6 +626,8 @@ func (s *Server) validate(in submission) error {
 		return validationError{"node must be the workflow name or a child of it"}
 	case !in.validRetry():
 		return validationError{"invalid retry policy or operation key; manual and none require Argo retries disabled"}
+	case s.identity != nil && in.OperationKey == "":
+		return validationError{"operationKey is required when identity verification is enabled"}
 	case in.Retry < 0 || in.Retry > 1000:
 		return validationError{"retry must be between 0 and 1000"}
 	case in.TimeoutSeconds < 1 || in.TimeoutSeconds > 3600:

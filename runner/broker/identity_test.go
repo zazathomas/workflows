@@ -10,6 +10,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -36,6 +38,11 @@ type identityRecord struct {
 	Template       string
 	Creator        string
 	Retry          int
+	// Digest is the approved SHA-256 of the exact broker submission body.
+	// The issuer compares it before signing, so a changed image, command,
+	// argument, credential name or input is refused even under a real
+	// workflow UID and node.
+	Digest string
 }
 
 // testIdentityIssuer is an independent HTTPS issuer for tests. It validates
@@ -56,10 +63,12 @@ type testIdentityIssuer struct {
 	mutate func(*identityClaims)
 	// forgeAssertion changes the compact JWS after signing.
 	forgeAssertion func(string) string
-	nonce          func() string
-	now            func() time.Time
-	status         int
-	delay          time.Duration
+	// jsonSerialize emits the JSON serialization instead of compact JWS.
+	jsonSerialize bool
+	nonce         func() string
+	now           func() time.Time
+	status        int
+	delay         time.Duration
 
 	mu       sync.Mutex
 	issuer   string
@@ -123,9 +132,10 @@ func (i *testIdentityIssuer) handle(w http.ResponseWriter, r *http.Request) {
 	record, ok := i.records[req.Workflow.UID]
 	if !ok || req.Namespace != record.Namespace || req.Workflow.Namespace != record.Namespace ||
 		req.Workflow.Name != record.Name || req.Pool != record.Pool || req.Node != record.Node ||
-		req.Retry != record.Retry || req.Operation != record.Operation {
-		// The issuer denies the workflow or task it does not know. It signs
-		// nothing, so a client cannot obtain an assertion for a forged request.
+		req.Retry != record.Retry || req.Operation != record.Operation || req.Digest != record.Digest {
+		// The issuer denies the workflow, task or submission body it did not
+		// approve. It signs nothing, so a client cannot obtain an assertion
+		// for a forged request or a modified task.
 		http.Error(w, "not authorized", http.StatusForbidden)
 		return
 	}
@@ -143,7 +153,7 @@ func (i *testIdentityIssuer) handle(w http.ResponseWriter, r *http.Request) {
 		Node:           record.Node,
 		Retry:          record.Retry,
 		Operation:      record.Operation,
-		Digest:         req.Digest,
+		Digest:         record.Digest,
 		ServiceAccount: record.ServiceAccount,
 		Template:       record.Template,
 		Creator:        record.Creator,
@@ -170,6 +180,9 @@ func (i *testIdentityIssuer) handle(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		http.Error(w, "issuer failure", http.StatusInternalServerError)
 		return
+	}
+	if i.jsonSerialize {
+		assertion = signed.FullSerialize()
 	}
 	if i.forgeAssertion != nil {
 		assertion = i.forgeAssertion(assertion)
@@ -252,6 +265,7 @@ func testIdentityRecords(node string) map[string]identityRecord {
 		"wf-uid": {
 			Namespace: "builds", Name: "workflow", Pool: "build", Node: node,
 			Operation: "operation-1", ServiceAccount: "build-bot", Template: "deploy", Creator: "alice",
+			Digest: api.BodyHash([]byte("submission")),
 		},
 	}
 }
@@ -375,7 +389,13 @@ func TestIdentityVerifierRejectsInvalidAssertions(t *testing.T) {
 		"tampered assertion": func(i *testIdentityIssuer) {
 			i.forgeAssertion = func(assertion string) string { return assertion + "x" }
 		},
-		"not a jws":         func(i *testIdentityIssuer) { i.forgeAssertion = func(string) string { return "not-a-jws" } },
+		"not a jws":          func(i *testIdentityIssuer) { i.forgeAssertion = func(string) string { return "not-a-jws" } },
+		"json serialization": func(i *testIdentityIssuer) { i.jsonSerialize = true },
+		"unapproved digest": func(i *testIdentityIssuer) {
+			record := i.records["wf-uid"]
+			record.Digest = strings.Repeat("0", 64)
+			i.records["wf-uid"] = record
+		},
 		"issuer refusal":    func(i *testIdentityIssuer) { i.status = http.StatusForbidden },
 		"missing workflow":  func(i *testIdentityIssuer) { i.records = map[string]identityRecord{} },
 		"wrong record node": func(i *testIdentityIssuer) { i.records = testIdentityRecords("workflow.other") },
@@ -422,6 +442,54 @@ func TestIdentityVerifierKeyRotation(t *testing.T) {
 	require.Error(t, v.ReloadKeys(nil))
 	issuer.kid, issuer.key = "k2", second
 	_, err = v.verify(t.Context(), sub)
+	require.NoError(t, err)
+}
+
+func TestIdentityVerifierExpiryIsStrict(t *testing.T) {
+	_, key, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	fixed := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	for name, tc := range map[string]struct {
+		issuedAt, expiresAt time.Duration
+		want                error
+	}{
+		"valid":           {issuedAt: 0, expiresAt: time.Minute},
+		"exact expiry":    {issuedAt: -time.Minute, expiresAt: 0, want: errIdentityRejected},
+		"one second past": {issuedAt: -time.Minute - time.Second, expiresAt: -time.Second, want: errIdentityRejected},
+	} {
+		t.Run(name, func(t *testing.T) {
+			issuer := newTestIdentityIssuer(t, "k1", key, testIdentityRecords("workflow.remote"))
+			issuer.now = func() time.Time { return fixed.Add(tc.issuedAt) }
+			issuer.duration = tc.expiresAt - tc.issuedAt
+			srv := issuer.start()
+			defer srv.Close()
+			v := testIdentityVerifier(t, srv, testIdentityKeys(t, "k1", key), 0)
+			v.now = func() time.Time { return fixed }
+			_, err := v.verify(t.Context(), testIdentitySubmission())
+			if tc.want == nil {
+				require.NoError(t, err)
+				return
+			}
+			assert.ErrorIs(t, err, tc.want)
+		})
+	}
+}
+
+func TestIdentityVerifierUsesBrokerCAEnvironment(t *testing.T) {
+	_, key, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	issuer := newTestIdentityIssuer(t, "k1", key, testIdentityRecords("workflow.remote"))
+	srv := issuer.start()
+	defer srv.Close()
+	caFile := filepath.Join(t.TempDir(), "issuer-ca.pem")
+	require.NoError(t, os.WriteFile(caFile, []byte(testIdentityCA(t, srv)), 0o600))
+	t.Setenv("BROKER_CA_FILE", caFile)
+	t.Setenv("BROKER_CA_PEM", "")
+	// No TrustedCA field: the documented environment configuration must work
+	// for the verifier exactly as it does for the plugin and runner clients.
+	v, err := NewIdentityVerifier(IdentityConfig{Issuer: srv.URL, Audience: "runner-broker", Keys: testIdentityKeys(t, "k1", key)})
+	require.NoError(t, err)
+	_, err = v.verify(t.Context(), testIdentitySubmission())
 	require.NoError(t, err)
 }
 

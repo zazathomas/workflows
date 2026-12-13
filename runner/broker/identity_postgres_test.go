@@ -54,10 +54,11 @@ func identityJobCount(t *testing.T, ctx context.Context, db *sql.DB, s *Server, 
 	return count
 }
 
-func identityRecordFor(s *Server, in submission) identityRecord {
+func identityRecordFor(s *Server, in submission, body []byte) identityRecord {
 	return identityRecord{
 		Namespace: s.namespace, Name: in.Workflow.Name, Pool: s.pool, Node: in.Node,
 		Operation: in.OperationKey, ServiceAccount: in.ServiceAccount, Template: in.Template, Creator: in.Creator,
+		Digest: api.BodyHash(body),
 	}
 }
 
@@ -80,8 +81,8 @@ func TestPostgresIdentitySubmissionPollsAndWorkerIsolation(t *testing.T) {
 	in.ServiceAccount, in.Template, in.Creator = "build-bot", "deploy", "alice"
 	in.OperationKey = "operation-1"
 	in.Task.Env = []api.EnvVar{{Name: "TOKEN", Value: "top-secret-payload"}}
-	issuer.records = map[string]identityRecord{in.Workflow.UID: identityRecordFor(s, in)}
 	body := mustJSON(t, in)
+	issuer.records = map[string]identityRecord{in.Workflow.UID: identityRecordFor(s, in, body)}
 
 	first := postSubmission(t, s, body)
 	require.Equal(t, http.StatusOK, first.Code, first.Body.String())
@@ -157,7 +158,8 @@ func TestPostgresIdentityRejectsWithoutQueueChanges(t *testing.T) {
 	base.ServiceAccount, base.Template, base.Creator = "build-bot", "deploy", "alice"
 	base.OperationKey = "operation-1"
 	base.Node = "workflow.denied"
-	record := identityRecordFor(s, base)
+	approved := mustJSON(t, base)
+	record := identityRecordFor(s, base, approved)
 	reset := func() {
 		issuer.mutate, issuer.forgeAssertion, issuer.status = nil, nil, 0
 		issuer.kid, issuer.key, issuer.records = "k1", key, map[string]identityRecord{base.Workflow.UID: record}
@@ -169,6 +171,18 @@ func TestPostgresIdentityRejectsWithoutQueueChanges(t *testing.T) {
 	}{
 		"spoofed service account": {
 			submit: func(in *submission) { in.ServiceAccount = "attacker" },
+			status: http.StatusForbidden,
+		},
+		"modified image": {
+			submit: func(in *submission) { in.Task.Image = "docker.io/library/busybox@sha256:" + strings.Repeat("0", 64) },
+			status: http.StatusForbidden,
+		},
+		"modified command": {
+			submit: func(in *submission) { in.Task.Args = []string{"tampered"} },
+			status: http.StatusForbidden,
+		},
+		"modified credential request": {
+			submit: func(in *submission) { in.Credentials = []string{"registry"} },
 			status: http.StatusForbidden,
 		},
 		"assertion echoes a forged identity": {
@@ -237,6 +251,18 @@ func TestPostgresIdentityRejectsWithoutQueueChanges(t *testing.T) {
 	var after time.Time
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT interest FROM runner_broker_jobs WHERE scope=$1 AND request->>'node'=$2`, s.scope, base.Node).Scan(&after))
 	assert.WithinDuration(t, before, after, 0)
+
+	// A required pool rejects a submission with no operationKey before it
+	// contacts the issuer, so the signed operation cannot be empty.
+	noOperation := base
+	noOperation.Node = "workflow.no-operation"
+	noOperation.OperationKey = ""
+	requests := len(mustIssuerRequests(t, issuer))
+	rec = postSubmission(t, s, mustJSON(t, noOperation))
+	assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), "operationKey is required")
+	assert.Len(t, mustIssuerRequests(t, issuer), requests)
+	assert.Zero(t, identityJobCount(t, ctx, db, s, noOperation.Node))
 }
 
 // TestPostgresIdentityRotationAndLegacyRollback rotates keys with overlap,
@@ -260,8 +286,9 @@ func TestPostgresIdentityRotationAndLegacyRollback(t *testing.T) {
 		in.ServiceAccount, in.Template, in.Creator = "build-bot", "deploy", "alice"
 		in.OperationKey = "operation-1"
 		in.Node = node
-		issuer.records = map[string]identityRecord{in.Workflow.UID: identityRecordFor(s, in)}
-		return postSubmission(t, s, mustJSON(t, in))
+		body := mustJSON(t, in)
+		issuer.records = map[string]identityRecord{in.Workflow.UID: identityRecordFor(s, in, body)}
+		return postSubmission(t, s, body)
 	}
 	require.Equal(t, http.StatusOK, submitNode("workflow.rotate1").Code)
 
@@ -312,8 +339,8 @@ func TestPostgresIdentityReplayAcrossReplicas(t *testing.T) {
 	in.Workflow.Namespace = namespace
 	in.ServiceAccount, in.Template, in.Creator = "build-bot", "deploy", "alice"
 	in.OperationKey = "operation-1"
-	issuer.records = map[string]identityRecord{in.Workflow.UID: identityRecordFor(first, in)}
 	body := mustJSON(t, in)
+	issuer.records = map[string]identityRecord{in.Workflow.UID: identityRecordFor(first, in, body)}
 	// Fix the challenge and the issuer's nonce so both replicas see exactly
 	// the assertion an attacker would replay.
 	challenge := strings.Repeat("c", 64)

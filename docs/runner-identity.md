@@ -3,7 +3,7 @@
 This guide adds opt-in, independently verified workload identity to a dedicated broker pool.
 The broker asks an external HTTPS issuer about each plugin submission before it changes queue state.
 The issuer holds the authoritative workflow and task records; the broker holds only the pinned public keys that verify the issuer's short-lived assertion.
-The feature needs Argo Workflows v4.1.6 or later of this fork, PostgreSQL 17, and an issuer you run.
+This guide describes the current fork revision and assumes PostgreSQL 17 and an issuer you run.
 
 ## What it proves and what it does not
 
@@ -74,35 +74,43 @@ The body carries no input bytes, environment values, credentials, plugin token, 
 
 The issuer must reject a workflow UID, node, retry, operation, namespace, or pool it does not find in its own authoritative records.
 It must derive `serviceAccount`, `template`, and `creator` from those records, not from the request, because those three fields are what a credential allowlist is matched against.
-It must return `200` with a compact JWS:
+The agent forwards only what the workflow payload carries.
+If `spec.serviceAccountName` is empty, or the workflow has no template or creator label, the plugin forwards an empty value, and a required pool rejects the submission because the issuer's authoritative value is not empty.
+The `digest` is the SHA-256 of the exact submission body the broker validated.
+The issuer must compare it with an approved digest it holds independently, such as one recorded when it authorized the workflow and task, or computed from the same canonical template and resolved parameters.
+It must not sign the digest it receives without that comparison: a changed image, command, argument, credential name, or input changes the digest and must be refused even when the workflow UID and node are real.
+The issuer must return `200` with a compact JWS:
 
 ```json
 {"assertion": "eyJhbGciOiJFZERTQSIsImtpZCI6Imlzc3Vlci0yMDI2LTEyIn0..."}
 ```
 
-The JWS header must use `alg: EdDSA` and a `kid` that names one of the broker's pinned keys.
+The broker accepts only the compact JWS serialization, and `alg: EdDSA` and `kid` must be in the signed protected header; `kid` must name one of the broker's pinned keys.
 The payload must contain exactly these claims:
 
 | Claim | Required value |
 | --- | --- |
 | `iss` | The exact configured `BROKER_IDENTITY_ISSUER`. |
 | `aud` | The exact configured `BROKER_IDENTITY_AUDIENCE`. |
-| `iat`, `exp` | Unix seconds. `exp` must be after `iat`, the lifetime at most 2 minutes, `iat` at most 30 seconds in the future, and `exp` at most 30 seconds in the past. |
+| `iat`, `exp` | Unix seconds. `exp` must be strictly after the broker's current time and after `iat`, the lifetime at most 2 minutes, and `iat` at most 30 seconds in the future. |
 | `challenge` | The exact `challenge` from the request. |
 | `nonce` | A single-use value of 16 to 128 characters from `[A-Za-z0-9_-]`. Generate a new one for every assertion. |
 | `namespace`, `pool` | The exact request values. |
 | `workflow` | The exact `uid`, `name`, and `namespace` from the request. |
-| `node`, `retry`, `operation`, `digest` | The exact request values. |
+| `node`, `retry`, `operation`, `digest` | The exact request values. `operation` must be nonempty. |
 | `serviceAccount`, `template`, `creator` | The authoritative values from the issuer's records, which must equal the values the broker submitted or the request is rejected. |
 
-The issuer must answer `200` only after it has verified the workflow and authorized task against its records.
+The issuer must answer `200` only after it has verified the workflow, authorized task, and approved digest against its records.
+A required pool also rejects a submission with an empty `operationKey` before it contacts the issuer, so the signed operation is never empty.
 Return `429` or any `5xx` for a temporary failure; the broker classifies it as an outage, answers the plugin `503`, and queues nothing.
 Return `400`, `401`, `403`, `404`, or `422` for a refusal or bad broker configuration; the broker classifies it as a rejection and queues nothing.
 Any other status is a rejection.
 Do not return the assertion in an error body, and do not log request bodies or assertions.
 
-The issuer should authenticate the broker independently, with a short-lived provider credential where the platform supports one (for example workload identity or OIDC federation) instead of a long-lived shared bearer token.
-When a static token is unavoidable, use `BROKER_IDENTITY_TOKEN_FILE` mounted from a Secret and rotate it with the issuer.
+The issuer should authenticate the broker independently, and a short-lived provider credential is preferable where the platform supports one, for example workload identity or OIDC federation.
+This fork supports one static bearer token from `BROKER_IDENTITY_TOKEN_FILE`, read at startup; it does not acquire, refresh, or rotate provider credentials itself.
+If the issuer requires short-lived credentials, terminate that exchange at the issuer or refresh the mounted file and restart the broker; do not describe the built-in static token as automatic rotation.
+When a static token is unavoidable, mount it from a Secret, keep it out of logs, and rotate it with the issuer.
 The issuer must not rely on worker self-reports such as worker labels, local policy limits, or claimed host capabilities; those are advisory and can be set by the worker operator.
 Use them to explain a refusal, never to grant authorization.
 
@@ -127,6 +135,14 @@ The issuer's signing key and the broker's pinned public keys rotate independentl
 A caller who holds the plugin token can still ask the broker to submit an arbitrary workflow and task.
 The issuer must therefore authorize the workflow UID and node against its records on every exchange; it must not merely sign what the client says.
 Keep the plugin token, the plugin ConfigMap, and the agent pod out of reach of workflow authors as described in the [remote runner threat model](runner-threat-model.md).
+
+## Migrate a dedicated pool
+
+Enable verification on a new empty pool, or drain the dedicated pool and finish or cancel every legacy job before the switch.
+A legacy submission has no assertion, so a required replica will not accept it when the controller polls it, and a mixed rollout leaves the legacy replicas accepting unverified submissions into the shared queue.
+Roll out `BROKER_IDENTITY_MODE=required` to every replica of the pool together, then submit a test workflow and confirm that the issuer receives its digest.
+To roll back, set `BROKER_IDENTITY_MODE=off` on every replica together and keep the pool empty until no replica reports required mode.
+Never enable verification in a pool that still has legacy jobs, and never run required and legacy replicas of the same namespace and pool at the same time.
 
 ## Rotate issuer keys
 
@@ -172,11 +188,17 @@ Do not use legacy mode as a response to an issuer outage: an outage fails closed
      plugin:
        runner:
          node: "{{node.name}}"
+         operationKey: remote-step
          pool: pilot
-         image: ghcr.io/org/tool@sha256:<digest>
+         image: docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+         command: [sh, -c]
+         args: [echo ok]
+         timeout: 5m
    ```
 
-6. Watch the node message. A healthy issuer queues the step; an outage leaves it Running and retries, while a refusal fails it with `identity assertion rejected` and no queue row.
+   `node`, `operationKey`, and `retry` are the plugin fields the broker validates with the rest of the stock runner template, and `operationKey` must be nonempty in a required pool.
+
+6. Watch the node message. A healthy issuer queues the step; an outage leaves it Running and retries, while a refusal fails it with the plugin's generic `broker rejected the remote step` message and no queue row.
 
 The independent test issuer in [`runner/broker/identity_test.go`](../runner/broker/identity_test.go) is a runnable reference implementation of the contract, including authoritative records, TLS, signed assertions, stale and replayed assertions, and key rotation.
 Run it with:

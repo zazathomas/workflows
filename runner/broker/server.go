@@ -55,7 +55,10 @@ type Config struct {
 	// CredentialKMS switches writes to envelope encryption under this wrapper,
 	// which must also be set to read the rows it sealed.
 	CredentialKMS KeyWrapper
-	Concurrency   int
+	// Identity enables opt-in verification of every plugin submission against
+	// an external issuer. Nil keeps the legacy behaviour (no external check).
+	Identity    *IdentityConfig
+	Concurrency int
 	// InterestSeconds is how long after Argo's last poll a remote step may
 	// run before the broker fails it. Zero or less selects
 	// DefaultInterestSeconds.
@@ -84,6 +87,7 @@ type Server struct {
 	notifyChannel                       string
 	admin                               *AdminAuthorizer
 	cipher                              atomic.Pointer[credentialCipher]
+	identity                            *IdentityVerifier
 	scheduling                          schedulingCounters
 	concurrency                         int
 	interestSeconds                     int
@@ -153,6 +157,13 @@ func NewServer(db *sql.DB, cfg Config) (*Server, error) {
 	}
 	if err := s.installCipher(cfg.CredentialKeys, cfg.CredentialKMS); err != nil {
 		return nil, err
+	}
+	if cfg.Identity != nil {
+		verifier, err := NewIdentityVerifier(*cfg.Identity)
+		if err != nil {
+			return nil, err
+		}
+		s.identity = verifier
 	}
 	return s, nil
 }
@@ -451,13 +462,23 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var in submission
-		if !decode(w, r, &in) {
+		// The raw body is kept so the identity assertion binds the exact bytes
+		// validation accepted before any queue state changes.
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequest))
+		if err != nil || !decodeBody(body, &in) {
 			http.Error(w, "invalid or unsupported remote step", 400)
 			return
 		}
 		// A validation failure names the rule broken (never a submitted value)
 		// so the template author can fix it from the node message alone.
 		if err := s.validate(in); err != nil {
+			writeError(w, err)
+			return
+		}
+		// Verification happens after the bearer and shape checks and before
+		// any insert, refresh or expiry: a rejected assertion leaves the queue
+		// untouched and never falls back to unverified operation.
+		if err := s.verifyIdentity(ctx, body, in); err != nil {
 			writeError(w, err)
 			return
 		}
@@ -605,6 +626,8 @@ func (s *Server) validate(in submission) error {
 		return validationError{"node must be the workflow name or a child of it"}
 	case !in.validRetry():
 		return validationError{"invalid retry policy or operation key; manual and none require Argo retries disabled"}
+	case s.identity != nil && in.OperationKey == "":
+		return validationError{"operationKey is required when identity verification is enabled"}
 	case in.Retry < 0 || in.Retry > 1000:
 		return validationError{"retry must be between 0 and 1000"}
 	case in.TimeoutSeconds < 1 || in.TimeoutSeconds > 3600:
@@ -908,6 +931,14 @@ func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	d.DisallowUnknownFields()
 	return d.Decode(v) == nil && d.Decode(new(any)) == io.EOF
 }
+
+// decodeBody is decode for a request body that was already read and bounded,
+// so its exact bytes remain available for the identity digest.
+func decodeBody(raw []byte, v any) bool {
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	return d.Decode(v) == nil && d.Decode(new(any)) == io.EOF
+}
 func reply(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
@@ -922,6 +953,10 @@ func writeError(w http.ResponseWriter, err error) {
 		http.Error(w, "job state conflict", 409)
 	case errors.Is(err, errProof):
 		http.Error(w, "unauthorized runner", 401)
+	case errors.Is(err, errIdentityRejected):
+		http.Error(w, errIdentityRejected.Error(), http.StatusForbidden)
+	case errors.Is(err, errIdentityUnavailable):
+		http.Error(w, errIdentityUnavailable.Error(), http.StatusServiceUnavailable)
 	case errors.As(err, &invalid):
 		http.Error(w, invalid.Error(), http.StatusBadRequest)
 	case errors.Is(err, ErrInvalidCredential):
@@ -941,6 +976,16 @@ func writeError(w http.ResponseWriter, err error) {
 func (s *Server) Maintain(ctx context.Context) error {
 	for range 10 {
 		r, err := s.db.ExecContext(ctx, `DELETE FROM runner_broker_proofs WHERE ctid IN (SELECT ctid FROM runner_broker_proofs WHERE expires<=clock_timestamp() LIMIT 10000)`)
+		if err != nil {
+			return err
+		}
+		n, _ := r.RowsAffected()
+		if n < 10000 {
+			break
+		}
+	}
+	for range 10 {
+		r, err := s.db.ExecContext(ctx, `DELETE FROM runner_broker_identity_nonces WHERE ctid IN (SELECT ctid FROM runner_broker_identity_nonces WHERE expires<=clock_timestamp() LIMIT 10000)`)
 		if err != nil {
 			return err
 		}

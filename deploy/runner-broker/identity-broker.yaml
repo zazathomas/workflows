@@ -1,0 +1,112 @@
+# Opt-in verified pilot pool.
+# Apply in the cluster running this fork, with namespace builds-pilot for the
+# pool and runner-system for the broker. Create the referenced Secrets first:
+# runner-broker-pilot-database, runner-broker-pilot-tls, runner-broker-pilot-plugin,
+# runner-broker-pilot-admin, runner-broker-pilot-credential-key, and
+# runner-broker-pilot-identity (keys, token, and ca.crt). See
+# docs/runner-identity.md for the issuer contract, key rotation, permissions,
+# and rollback. The broker needs no Kubernetes service account.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: runner-broker-pilot
+  namespace: runner-system
+  labels: {app: runner-broker-pilot, lab: provisional}
+spec:
+  # Provisional lab topology only, not production HA: two replicas prove that
+  # the shared PostgreSQL nonce table rejects a replay through another broker.
+  replicas: 2
+  selector:
+    matchLabels: {app: runner-broker-pilot}
+  template:
+    metadata:
+      labels: {app: runner-broker-pilot, lab: provisional}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: broker
+          image: registry.example.com/workflows-runner-broker:replace-me
+          args: [serve]
+          ports:
+            - name: https
+              containerPort: 8443
+          readinessProbe:
+            tcpSocket: {port: https}
+          env:
+            - name: BROKER_NAMESPACE
+              value: builds-pilot
+            - name: BROKER_POOL
+              value: pilot
+            - name: BROKER_CONCURRENCY
+              value: "8"
+            - name: BROKER_DATABASE_URL
+              valueFrom:
+                secretKeyRef: {name: runner-broker-pilot-database, key: url}
+            - name: BROKER_PLUGIN_TOKEN_FILE
+              value: /etc/broker-token/token
+            - name: BROKER_TLS_CERT
+              value: /etc/broker-tls/tls.crt
+            - name: BROKER_TLS_KEY
+              value: /etc/broker-tls/tls.key
+            - name: BROKER_ADMIN_TOKENS_FILE
+              value: /etc/broker-admin/tokens.json
+            - name: BROKER_CREDENTIAL_KEY_FILE
+              value: /etc/broker-credential-key/key
+            # Required: every plugin submission is verified before it queues.
+            - name: BROKER_IDENTITY_MODE
+              value: required
+            # The exact endpoint and the exact `iss` claim. Replace the URL.
+            - name: BROKER_IDENTITY_ISSUER
+              value: https://issuer.runner-system.svc:8443/v1/assert
+            - name: BROKER_IDENTITY_AUDIENCE
+              value: argo-runner-broker-pilot
+            - name: BROKER_IDENTITY_KEY_FILE
+              value: /etc/broker-identity/keys
+            # Re-read on every exchange; replace the Secret value to rotate the
+            # issuer credential without a broker restart.
+            - name: BROKER_IDENTITY_TOKEN_FILE
+              value: /etc/broker-identity/token
+            - name: BROKER_IDENTITY_TIMEOUT
+              value: 2s
+            # Private issuer CA. Omit when the issuer uses a public CA.
+            - name: BROKER_CA_FILE
+              value: /etc/broker-identity/ca.crt
+          securityContext:
+            runAsUser: 65532
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+            seccompProfile:
+              type: RuntimeDefault
+          resources:
+            requests: {cpu: 100m, memory: 64Mi}
+            limits: {cpu: "1", memory: 384Mi}
+          volumeMounts:
+            - {name: broker-tls, mountPath: /etc/broker-tls, readOnly: true}
+            - {name: broker-admin, mountPath: /etc/broker-admin, readOnly: true}
+            - {name: broker-token, mountPath: /etc/broker-token, readOnly: true}
+            - {name: broker-credential-key, mountPath: /etc/broker-credential-key, readOnly: true}
+            - {name: broker-identity, mountPath: /etc/broker-identity, readOnly: true}
+      volumes:
+        - name: broker-tls
+          secret: {secretName: runner-broker-pilot-tls}
+        - name: broker-admin
+          secret: {secretName: runner-broker-pilot-admin}
+        - name: broker-token
+          secret: {secretName: runner-broker-pilot-plugin}
+        - name: broker-credential-key
+          secret: {secretName: runner-broker-pilot-credential-key}
+        - name: broker-identity
+          secret: {secretName: runner-broker-pilot-identity}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: runner-broker-pilot
+  namespace: runner-system
+spec:
+  selector: {app: runner-broker-pilot}
+  ports:
+    - {name: https, port: 8443, targetPort: https}

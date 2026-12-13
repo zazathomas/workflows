@@ -1,4 +1,8 @@
+# test-hack runs in the digest-pinned Alpine image, which has no bash; every
+# other target keeps the bash shell its recipes assume.
+ifneq ($(MAKECMDGOALS),test-hack)
 SHELL := bash
+endif
 YARN ?= $(shell if command -v yarn >/dev/null 2>&1; then echo yarn; else echo 'corepack yarn'; fi)
 # The ignored local vendor directory can be stale; the release build uses modules.
 export GOFLAGS := $(GOFLAGS) -mod=mod -tags=kubernetes_protomessage_one_more_release

@@ -7,10 +7,24 @@ const {mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync, readFileSync, 
 const {spawnSync} = require('node:child_process');
 const {tmpdir} = require('node:os');
 const path = require('node:path');
-const test = require('node:test');
+const nodeTest = require('node:test');
 
 const hack = path.resolve(__dirname, '..');
 const root = path.resolve(hack, '..');
+// The simulations spawn `bash` and call `jq` from the stubbed tool scripts.
+// Only the minimal local Alpine container may skip them: a CI or developer
+// run that lacks a prerequisite fails instead of hiding the simulations.
+const missingSimulationTools = ['bash', 'jq']
+  .filter(tool => spawnSync('sh', ['-c', `command -v ${tool}`]).status !== 0);
+const minimalAlpine = !process.env.CI && existsSync('/etc/alpine-release');
+const test = missingSimulationTools.length === 0 || !minimalAlpine
+  ? nodeTest
+  : (name, _fn) => nodeTest(name, {skip: `requires ${missingSimulationTools.join(' and ')}`}, () => {});
+if (missingSimulationTools.length > 0 && !minimalAlpine) {
+  nodeTest('release simulations have their shell and JSON prerequisites', () => {
+    assert.fail(`missing ${missingSimulationTools.join(' and ')}; the release simulations must run instead of skipping`);
+  });
+}
 const image = 'ghcr.io/example/workflows';
 const identity = 'https://github.com/example/workflows/.github/workflows/release.yaml@refs/tags/4.1.6';
 const issuer = 'https://token.actions.githubusercontent.com';

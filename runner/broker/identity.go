@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"sort"
 	"strings"
@@ -143,9 +144,14 @@ type IdentityConfig struct {
 	// Keys are the pinned Ed25519 public keys, selected by the assertion's
 	// `kid` header. Keep the previous key beside the new one while rotating.
 	Keys *IdentityKeys
-	// Token is an optional bearer credential the broker presents to the
+	// Token is an optional inline bearer credential the broker presents to the
 	// issuer. It is never sent to workers or stored with a submission.
 	Token string
+	// TokenFile is an optional path to a bearer credential read again on every
+	// exchange, so an external rotation takes effect without a restart. An
+	// unreadable, empty or oversized replacement fails the exchange closed; the
+	// last good value is never reused.
+	TokenFile string
 	// Timeout bounds one exchange; zero selects DefaultIdentityTimeout.
 	Timeout time.Duration
 	// TrustedCA optionally supplies a PEM bundle for a private issuer CA.
@@ -157,13 +163,14 @@ type IdentityConfig struct {
 // issuer and verifies the returned, pinned assertion. It holds no submission
 // payloads and no Kubernetes credentials.
 type IdentityVerifier struct {
-	endpoint string
-	issuer   string
-	audience string
-	token    string
-	timeout  time.Duration
-	client   *http.Client
-	keys     atomic.Pointer[IdentityKeys]
+	endpoint  string
+	issuer    string
+	audience  string
+	token     string
+	tokenFile string
+	timeout   time.Duration
+	client    *http.Client
+	keys      atomic.Pointer[IdentityKeys]
 
 	// newChallenge and now are test seams; production uses fresh random
 	// challenges and the wall clock.
@@ -250,6 +257,9 @@ func NewIdentityVerifier(cfg IdentityConfig) (*IdentityVerifier, error) {
 	if len(cfg.Token) > maxIdentityTokenBytes || strings.ContainsFunc(cfg.Token, isControl) {
 		return nil, errors.New("BROKER_IDENTITY_TOKEN_FILE must hold at most 4096 bytes without control characters")
 	}
+	if len(cfg.TokenFile) > maxIdentityTokenBytes || strings.ContainsFunc(cfg.TokenFile, isControl) {
+		return nil, errors.New("BROKER_IDENTITY_TOKEN_FILE path is invalid")
+	}
 	timeout := cfg.Timeout
 	if timeout == 0 {
 		timeout = DefaultIdentityTimeout
@@ -277,6 +287,7 @@ func NewIdentityVerifier(cfg IdentityConfig) (*IdentityVerifier, error) {
 		issuer:       cfg.Issuer,
 		audience:     cfg.Audience,
 		token:        cfg.Token,
+		tokenFile:    cfg.TokenFile,
 		timeout:      timeout,
 		client:       &http.Client{Transport: transport, Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		newChallenge: func() string { return api.RandomHex(32) },
@@ -297,6 +308,30 @@ func (v *IdentityVerifier) ReloadKeys(keys *IdentityKeys) error {
 	}
 	v.keys.Store(keys)
 	return nil
+}
+
+// bearer returns the credential for one exchange. A configured token file is
+// read again every time, so external rotation needs no broker restart. An
+// unreadable, empty, oversized or control-character replacement fails closed
+// instead of retrying with a stale value or without authentication.
+func (v *IdentityVerifier) bearer() (string, error) {
+	if v.tokenFile == "" {
+		return v.token, nil
+	}
+	f, err := os.Open(v.tokenFile)
+	if err != nil {
+		return "", errIdentityUnavailable
+	}
+	defer func() { _ = f.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(f, maxIdentityTokenBytes+1))
+	if err != nil || len(raw) > maxIdentityTokenBytes {
+		return "", errIdentityUnavailable
+	}
+	token := strings.TrimSpace(string(raw))
+	if token == "" || len(token) > maxIdentityTokenBytes || strings.ContainsFunc(token, isControl) {
+		return "", errIdentityUnavailable
+	}
+	return token, nil
 }
 
 // verify exchanges metadata with the issuer, verifies the assertion against
@@ -324,6 +359,10 @@ func (v *IdentityVerifier) verify(ctx context.Context, sub identitySubmission) (
 	if err != nil {
 		return identityGrant{}, errIdentityRejected
 	}
+	bearer, err := v.bearer()
+	if err != nil {
+		return identityGrant{}, err
+	}
 	exchange, cancel := context.WithTimeout(ctx, v.timeout)
 	defer cancel()
 	httpReq, err := http.NewRequestWithContext(exchange, http.MethodPost, v.endpoint, bytes.NewReader(body))
@@ -332,8 +371,8 @@ func (v *IdentityVerifier) verify(ctx context.Context, sub identitySubmission) (
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "application/json")
-	if v.token != "" {
-		httpReq.Header.Set("Authorization", "Bearer "+v.token)
+	if bearer != "" {
+		httpReq.Header.Set("Authorization", "Bearer "+bearer)
 	}
 	res, err := v.client.Do(httpReq)
 	if err != nil {

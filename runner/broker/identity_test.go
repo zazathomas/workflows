@@ -493,6 +493,58 @@ func TestIdentityVerifierUsesBrokerCAEnvironment(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestIdentityVerifierTokenFileRotation(t *testing.T) {
+	_, key, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	issuer := newTestIdentityIssuer(t, "k1", key, testIdentityRecords("workflow.remote"))
+	srv := issuer.start()
+	defer srv.Close()
+	tokenFile := filepath.Join(t.TempDir(), "issuer-token")
+	write := func(content string) {
+		t.Helper()
+		require.NoError(t, os.WriteFile(tokenFile, []byte(content), 0o600))
+	}
+	write("first-token\n")
+	v, err := NewIdentityVerifier(IdentityConfig{
+		Issuer:    srv.URL,
+		Audience:  "runner-broker",
+		Keys:      testIdentityKeys(t, "k1", key),
+		TokenFile: tokenFile,
+		TrustedCA: testIdentityCA(t, srv),
+	})
+	require.NoError(t, err)
+	sub := testIdentitySubmission()
+	_, err = v.verify(t.Context(), sub)
+	require.NoError(t, err)
+	assert.Equal(t, "Bearer first-token", issuer.authorization())
+
+	// An external rotation takes effect on the next exchange.
+	write("second-token\n")
+	_, err = v.verify(t.Context(), sub)
+	require.NoError(t, err)
+	assert.Equal(t, "Bearer second-token", issuer.authorization())
+
+	// An unreadable or empty replacement fails closed without a stale token
+	// and without an unauthenticated request.
+	requests, _ := issuer.snapshot()
+	require.NoError(t, os.Remove(tokenFile))
+	_, err = v.verify(t.Context(), sub)
+	assert.ErrorIs(t, err, errIdentityUnavailable)
+	assert.Len(t, mustIssuerRequests(t, issuer), len(requests))
+
+	write("\n")
+	_, err = v.verify(t.Context(), sub)
+	assert.ErrorIs(t, err, errIdentityUnavailable)
+	assert.Len(t, mustIssuerRequests(t, issuer), len(requests))
+	assert.Equal(t, "Bearer second-token", issuer.authorization())
+
+	// Recovery uses the new credential, not the previous one.
+	write("third-token\n")
+	_, err = v.verify(t.Context(), sub)
+	require.NoError(t, err)
+	assert.Equal(t, "Bearer third-token", issuer.authorization())
+}
+
 func TestIdentityVerifierFailsClosed(t *testing.T) {
 	_, key, err := ed25519.GenerateKey(nil)
 	require.NoError(t, err)

@@ -70,7 +70,7 @@ func TestIdentityConfigFromEnv(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if file != keyFile || cfg.Issuer != "https://issuer.example/assert" || cfg.Audience != "runner-broker" || cfg.Token != "issuer-token" || cfg.Timeout != 1500*time.Millisecond {
+		if file != keyFile || cfg.Issuer != "https://issuer.example/assert" || cfg.Audience != "runner-broker" || cfg.TokenFile != tokenFile || cfg.Timeout != 1500*time.Millisecond {
 			t.Fatalf("config = %+v, file = %q", cfg, file)
 		}
 		if ids := cfg.Keys.IDs(); len(ids) != 1 || ids[0] != "k1" {
@@ -119,6 +119,16 @@ func TestIdentityConfigFromEnv(t *testing.T) {
 				t.Setenv(identityTokenFileEnv, filepath.Join(t.TempDir(), "absent"))
 			},
 			want: identityTokenFileEnv,
+		},
+		"empty token file": {
+			setup: func(t *testing.T) {
+				t.Setenv(identityModeEnv, "required")
+				t.Setenv(identityIssuerEnv, "https://issuer.example/assert")
+				t.Setenv(identityAudienceEnv, "runner-broker")
+				t.Setenv(identityKeyFileEnv, keyFile)
+				t.Setenv(identityTokenFileEnv, writeTestFile(t, "empty-token", "\n"))
+			},
+			want: "empty",
 		},
 		"bad timeout": {
 			setup: func(t *testing.T) {

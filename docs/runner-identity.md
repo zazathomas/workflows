@@ -24,7 +24,7 @@ The example manifest is [`deploy/runner-broker/identity-broker.yaml`](../deploy/
 | `BROKER_IDENTITY_ISSUER` | Exact HTTPS endpoint the broker posts to and the exact `iss` claim every assertion must carry, such as `https://issuer.runner-system.svc:8443/v1/assert`. User info, a query, and a fragment are refused; redirects are never followed. |
 | `BROKER_IDENTITY_AUDIENCE` | Exact `aud` claim assertions must carry, such as `argo-runner-broker`. Use a different audience for each broker deployment. |
 | `BROKER_IDENTITY_KEY_FILE` | File of pinned Ed25519 public keys, one `keyID:base64` pair per line. Blank lines and `#` comments are allowed, up to 16 keys are accepted, and the broker re-reads the file on `SIGHUP`. |
-| `BROKER_IDENTITY_TOKEN_FILE` | Optional bearer credential the broker presents to the issuer. The file is read at startup; its value is never sent to workers, stored with a submission, or logged. |
+| `BROKER_IDENTITY_TOKEN_FILE` | Optional file with a bearer credential the broker presents to the issuer. The broker re-reads it on every exchange, so an external rotation takes effect without a restart; an unreadable, empty, oversized, or invalid replacement fails the exchange closed. Its value is never sent to workers, stored with a submission, or logged. |
 | `BROKER_IDENTITY_TIMEOUT` | One exchange with the issuer, from `100ms` to `5s`; default `2s`. |
 | `BROKER_CA_FILE` or `BROKER_CA_PEM` | Private CA bundle for the issuer's certificate, supplementing system roots. Never disable TLS verification. |
 
@@ -73,9 +73,9 @@ The body carries no input bytes, environment values, credentials, plugin token, 
 ```
 
 The issuer must reject a workflow UID, node, retry, operation, namespace, or pool it does not find in its own authoritative records.
-It must derive `serviceAccount`, `template`, and `creator` from those records, not from the request, because those three fields are what a credential allowlist is matched against.
-The agent forwards only what the workflow payload carries.
-If `spec.serviceAccountName` is empty, or the workflow has no template or creator label, the plugin forwards an empty value, and a required pool rejects the submission because the issuer's authoritative value is not empty.
+It must derive `serviceAccount`, `template`, and `creator` from those records, not from the request; the broker compares all three, and only `serviceAccount` and `template` participate in credential allowlists.
+The agent forwards only what the workflow payload carries: `serviceAccount` from `spec.serviceAccountName`, `template` from the WorkflowTemplate or CronWorkflow label, and `creator` from the creator label.
+A stock agent can forward an empty value when the workflow omits a field, and the submission is rejected only when that empty value differs from the issuer's authoritative value; it is not rejected merely because it is empty.
 The `digest` is the SHA-256 of the exact submission body the broker validated.
 The issuer must compare it with an approved digest it holds independently, such as one recorded when it authorized the workflow and task, or computed from the same canonical template and resolved parameters.
 It must not sign the digest it receives without that comparison: a changed image, command, argument, credential name, or input changes the digest and must be refused even when the workflow UID and node are real.
@@ -108,9 +108,12 @@ Any other status is a rejection.
 Do not return the assertion in an error body, and do not log request bodies or assertions.
 
 The issuer should authenticate the broker independently, and a short-lived provider credential is preferable where the platform supports one, for example workload identity or OIDC federation.
-This fork supports one static bearer token from `BROKER_IDENTITY_TOKEN_FILE`, read at startup; it does not acquire, refresh, or rotate provider credentials itself.
-If the issuer requires short-lived credentials, terminate that exchange at the issuer or refresh the mounted file and restart the broker; do not describe the built-in static token as automatic rotation.
-When a static token is unavoidable, mount it from a Secret, keep it out of logs, and rotate it with the issuer.
+This fork supports an optional static bearer token from `BROKER_IDENTITY_TOKEN_FILE`.
+The broker re-reads that file on every exchange, so an operator or an external credential helper can rotate it without a restart.
+An unreadable, empty, oversized, or invalid replacement fails the exchange closed with `503`; the broker never retries with the previous token and never sends the request unauthenticated.
+The broker does not acquire, refresh, or rotate provider credentials itself, so short-lived provider credentials belong to the issuer's own trust domain or to an external helper that rewrites this file.
+With no token file configured, the broker sends no `Authorization` header, which is appropriate only when the issuer authenticates the broker by another means such as mTLS.
+Mount a static token from a Secret, keep it out of logs, and rotate it with the issuer.
 The issuer must not rely on worker self-reports such as worker labels, local policy limits, or claimed host capabilities; those are advisory and can be set by the worker operator.
 Use them to explain a refusal, never to grant authorization.
 
@@ -138,11 +141,11 @@ Keep the plugin token, the plugin ConfigMap, and the agent pod out of reach of w
 
 ## Migrate a dedicated pool
 
-Enable verification on a new empty pool, or drain the dedicated pool and finish or cancel every legacy job before the switch.
-A legacy submission has no assertion, so a required replica will not accept it when the controller polls it, and a mixed rollout leaves the legacy replicas accepting unverified submissions into the shared queue.
-Roll out `BROKER_IDENTITY_MODE=required` to every replica of the pool together, then submit a test workflow and confirm that the issuer receives its digest.
-To roll back, set `BROKER_IDENTITY_MODE=off` on every replica together and keep the pool empty until no replica reports required mode.
-Never enable verification in a pool that still has legacy jobs, and never run required and legacy replicas of the same namespace and pool at the same time.
+Start with a new empty pool: no queued, claimed, or recently finished legacy jobs, and no submissions in flight.
+Do not convert a pool that still has legacy jobs, because a required replica will not accept them when the controller polls and they cannot be verified retroactively.
+Roll out `BROKER_IDENTITY_MODE=required` to every replica together while the pool receives no submissions.
+Never run required and legacy replicas of the same namespace and pool at the same time: a legacy replica accepts unverified submissions into the shared queue.
+Submit a test workflow only after every replica reports required mode, and confirm that the issuer receives its digest.
 
 ## Rotate issuer keys
 
@@ -158,10 +161,11 @@ A removed key is rejected immediately after the reload, even when its signature 
 
 ## Rollback to legacy operation
 
-Set `BROKER_IDENTITY_MODE=off` (or remove the variable) and restart the broker.
+Drain the pool and wait until it has no queued or claimed jobs, then set `BROKER_IDENTITY_MODE=off` (or remove the variable) on every replica together and restart them.
 The other identity variables are ignored, and the pool returns to the legacy behaviour of accepting any validated submission that presents the plugin token.
-Pending jobs stay queued because assertions were never stored with them, and no database migration is needed to roll back.
-Roll back one dedicated pilot pool at a time, keep the issuer running until every replica reports legacy mode, and then remove the identity Secret when it is no longer needed.
+Never roll back only some replicas: the legacy replicas accept unverified submissions into the shared queue, so a mixed pool has no usable verification boundary.
+Keep the pool empty until every replica reports legacy mode, then remove the identity Secret when it is no longer needed.
+Assertions are never stored with jobs, so no database migration is needed to roll back.
 Do not use legacy mode as a response to an issuer outage: an outage fails closed and the workflow node retries or fails by its deadline.
 
 ## Runnable example

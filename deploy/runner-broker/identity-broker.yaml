@@ -1,5 +1,5 @@
-# Opt-in verified pilot pool for Argo Workflows v4.1.6 of this fork.
-# Apply in the cluster running the fork, with namespace builds-pilot for the
+# Opt-in verified pilot pool.
+# Apply in the cluster running this fork, with namespace builds-pilot for the
 # pool and runner-system for the broker. Create the referenced Secrets first:
 # runner-broker-pilot-database, runner-broker-pilot-tls, runner-broker-pilot-plugin,
 # runner-broker-pilot-admin, runner-broker-pilot-credential-key, and
@@ -11,15 +11,16 @@ kind: Deployment
 metadata:
   name: runner-broker-pilot
   namespace: runner-system
+  labels: {app: runner-broker-pilot, lab: provisional}
 spec:
-  # Two replicas prove that the shared PostgreSQL nonce table rejects a replay
-  # through another broker.
+  # Provisional lab topology only, not production HA: two replicas prove that
+  # the shared PostgreSQL nonce table rejects a replay through another broker.
   replicas: 2
   selector:
     matchLabels: {app: runner-broker-pilot}
   template:
     metadata:
-      labels: {app: runner-broker-pilot}
+      labels: {app: runner-broker-pilot, lab: provisional}
     spec:
       automountServiceAccountToken: false
       containers:
@@ -61,6 +62,8 @@ spec:
               value: argo-runner-broker-pilot
             - name: BROKER_IDENTITY_KEY_FILE
               value: /etc/broker-identity/keys
+            # Re-read on every exchange; replace the Secret value to rotate the
+            # issuer credential without a broker restart.
             - name: BROKER_IDENTITY_TOKEN_FILE
               value: /etc/broker-identity/token
             - name: BROKER_IDENTITY_TIMEOUT

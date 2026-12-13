@@ -6,6 +6,8 @@ import (
 	"database/sql"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -360,6 +362,70 @@ func TestPostgresIdentityReplayAcrossReplicas(t *testing.T) {
 	issuer.nonce = func() string { return api.RandomHex(16) }
 	require.Equal(t, http.StatusOK, postSubmission(t, second, body).Code)
 	assert.Equal(t, 1, identityJobCount(t, ctx, db, first, in.Node))
+}
+
+// TestPostgresIdentityTokenFileRotation rotates the issuer credential through
+// the real plugin submit path and recovers after the file is briefly unusable.
+func TestPostgresIdentityTokenFileRotation(t *testing.T) {
+	db, ctx := postgresDB(t)
+	_, key, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	issuer := newTestIdentityIssuer(t, "k1", key, map[string]identityRecord{})
+	issuerSrv := issuer.start()
+	defer issuerSrv.Close()
+	keys := testIdentityKeys(t, "k1", key)
+	tokenFile := filepath.Join(t.TempDir(), "issuer-token")
+	write := func(content string) {
+		t.Helper()
+		require.NoError(t, os.WriteFile(tokenFile, []byte(content), 0o600))
+	}
+	write("first-token\n")
+	s, err := NewServer(db, Config{
+		Namespace:   "identity-" + api.RandomHex(6),
+		Pool:        "build",
+		PluginToken: api.RandomHex(32),
+		Concurrency: 2,
+		Identity: &IdentityConfig{
+			Issuer:    issuerSrv.URL,
+			Audience:  "runner-broker",
+			Keys:      keys,
+			TokenFile: tokenFile,
+			TrustedCA: testIdentityCA(t, issuerSrv),
+		},
+	})
+	require.NoError(t, err)
+	in := validSubmission()
+	in.Workflow.Namespace = s.namespace
+	in.ServiceAccount, in.Template, in.Creator = "build-bot", "deploy", "alice"
+	in.OperationKey = "operation-1"
+	body := mustJSON(t, in)
+	issuer.records = map[string]identityRecord{in.Workflow.UID: identityRecordFor(s, in, body)}
+
+	require.Equal(t, http.StatusOK, postSubmission(t, s, body).Code)
+	assert.Equal(t, "Bearer first-token", issuer.authorization())
+	assert.Equal(t, 1, identityJobCount(t, ctx, db, s, in.Node))
+
+	write("second-token\n")
+	require.Equal(t, http.StatusOK, postSubmission(t, s, body).Code)
+	assert.Equal(t, "Bearer second-token", issuer.authorization())
+	assert.Equal(t, 1, identityJobCount(t, ctx, db, s, in.Node))
+
+	requests := len(mustIssuerRequests(t, issuer))
+	require.NoError(t, os.Remove(tokenFile))
+	rec := postSubmission(t, s, body)
+	assert.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
+	assert.Len(t, mustIssuerRequests(t, issuer), requests)
+	assert.Equal(t, 1, identityJobCount(t, ctx, db, s, in.Node))
+
+	write("\n")
+	rec = postSubmission(t, s, body)
+	assert.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
+	assert.Len(t, mustIssuerRequests(t, issuer), requests)
+
+	write("third-token\n")
+	require.Equal(t, http.StatusOK, postSubmission(t, s, body).Code)
+	assert.Equal(t, "Bearer third-token", issuer.authorization())
+	assert.Equal(t, 1, identityJobCount(t, ctx, db, s, in.Node))
 }
 
 // TestPostgresIdentityMaintenancePrunesNonces keeps the shared replay table

@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"time"
@@ -17,6 +18,8 @@ const (
 	identityKeyFileEnv   = "BROKER_IDENTITY_KEY_FILE"
 	identityTokenFileEnv = "BROKER_IDENTITY_TOKEN_FILE"
 	identityTimeoutEnv   = "BROKER_IDENTITY_TIMEOUT"
+	// maxIdentityTokenFileBytes bounds one read of the issuer bearer file.
+	maxIdentityTokenFileBytes = 4096
 )
 
 // identityConfigFromEnv builds the opt-in external verifier configuration.
@@ -44,15 +47,12 @@ func identityConfigFromEnv() (*broker.IdentityConfig, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	token := ""
-	if path := strings.TrimSpace(os.Getenv(identityTokenFileEnv)); path != "" {
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			return nil, "", errors.New("could not read " + identityTokenFileEnv)
-		}
-		token = strings.TrimSpace(string(raw))
-		if token == "" {
-			return nil, "", errors.New(identityTokenFileEnv + " is empty")
+	tokenFile := strings.TrimSpace(os.Getenv(identityTokenFileEnv))
+	if tokenFile != "" {
+		// Validate the credential at startup, then re-read it on every issuer
+		// exchange so an external rotation needs no broker restart.
+		if _, err := readIdentityToken(tokenFile); err != nil {
+			return nil, "", err
 		}
 	}
 	timeout := time.Duration(0)
@@ -62,7 +62,27 @@ func identityConfigFromEnv() (*broker.IdentityConfig, string, error) {
 			return nil, "", errors.New("invalid " + identityTimeoutEnv + ": must be a duration such as 2s")
 		}
 	}
-	return &broker.IdentityConfig{Issuer: issuer, Audience: audience, Keys: keys, Token: token, Timeout: timeout}, keyFile, nil
+	return &broker.IdentityConfig{Issuer: issuer, Audience: audience, Keys: keys, TokenFile: tokenFile, Timeout: timeout}, keyFile, nil
+}
+
+// readIdentityToken reads one bounded bearer credential. It is called at
+// startup and by the verifier on every exchange, so a replaced file takes
+// effect without a restart. Errors never echo the value.
+func readIdentityToken(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", errors.New("could not read " + identityTokenFileEnv)
+	}
+	defer func() { _ = f.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(f, maxIdentityTokenFileBytes+1))
+	if err != nil || len(raw) > maxIdentityTokenFileBytes {
+		return "", errors.New(identityTokenFileEnv + " is unreadable or larger than 4096 bytes")
+	}
+	token := strings.TrimSpace(string(raw))
+	if token == "" || strings.ContainsFunc(token, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+		return "", errors.New(identityTokenFileEnv + " is empty or contains control characters")
+	}
+	return token, nil
 }
 
 // readIdentityKeys reads one pinned-key file. Errors name the file, line or

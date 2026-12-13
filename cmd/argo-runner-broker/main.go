@@ -106,12 +106,17 @@ func run() error {
 	}
 	var keys *broker.Keyring
 	var kms broker.KeyWrapper
+	var identity *broker.IdentityConfig
+	var identityKeyFile string
 	if mode == "serve" {
 		var err error
 		if keys, err = loadKeyring(); err != nil {
 			return err
 		}
 		if kms, err = broker.NewKeyWrapper(ctx, os.Getenv("BROKER_CREDENTIAL_KMS")); err != nil {
+			return err
+		}
+		if identity, identityKeyFile, err = identityConfigFromEnv(); err != nil {
 			return err
 		}
 	}
@@ -217,6 +222,7 @@ func run() error {
 		AuditRetentionDays: auditRetentionDays,
 		CredentialKeys:     keys,
 		CredentialKMS:      kms,
+		Identity:           identity,
 	})
 	if err != nil {
 		return err
@@ -235,7 +241,7 @@ func run() error {
 	hup := make(chan os.Signal, 1)
 	signal.Notify(hup, syscall.SIGHUP)
 	defer signal.Stop(hup)
-	refresh := reloader{broker: b, admin: admin, keyFile: os.Getenv("BROKER_CREDENTIAL_KEY_FILE")}
+	refresh := reloader{broker: b, admin: admin, keyFile: os.Getenv("BROKER_CREDENTIAL_KEY_FILE"), identityKeyFile: identityKeyFile}
 	go func() {
 		for {
 			select {
@@ -272,12 +278,18 @@ type reloader struct {
 	broker  *broker.Server
 	admin   *broker.AdminAuthorizer
 	keyFile string
+	// identityKeyFile is set only when this broker verifies submissions; its
+	// keys rotate under the same signal, keeping the old key until the issuer
+	// has switched.
+	identityKeyFile string
 }
 
-// reload re-reads the admin tokens file and the keyring file. Each keeps its
-// last good content when the new one is invalid, and the errors say why
-// without a token or a key. A keyring reload is also recorded as an audit
-// event, which names the keyring's current key and never key material.
+// reload re-reads the admin tokens file, the credential keyring file and,
+// when verification is enabled, the pinned issuer keys. Each keeps its last
+// good content when the new one is invalid, and the errors say why without a
+// token, a credential key or an assertion key. A credential keyring reload is
+// also recorded as an audit event, which names the keyring's current key and
+// never key material.
 func (r reloader) reload(ctx context.Context) error {
 	var errs []error
 	if r.admin != nil {
@@ -298,6 +310,13 @@ func (r reloader) reload(ctx context.Context) error {
 			errs = append(errs, r.auditKeyReload(ctx, "", reloadErr))
 		} else {
 			errs = append(errs, r.auditKeyReload(ctx, keys.CurrentID(), nil))
+		}
+	}
+	if r.identityKeyFile != "" {
+		if keys, err := readIdentityKeys(r.identityKeyFile); err != nil {
+			errs = append(errs, fmt.Errorf("identity keys unchanged: %w", err))
+		} else if err := r.broker.ReloadIdentityKeys(keys); err != nil {
+			errs = append(errs, fmt.Errorf("identity keys unchanged: %w", err))
 		}
 	}
 	return errors.Join(errs...)

@@ -63,6 +63,11 @@ CREATE TABLE IF NOT EXISTS runner_broker_proofs (
   nonce text NOT NULL, expires timestamptz NOT NULL, PRIMARY KEY(worker, nonce)
 );
 CREATE INDEX IF NOT EXISTS runner_broker_proofs_expiry ON runner_broker_proofs(expires);
+CREATE TABLE IF NOT EXISTS runner_broker_identity_nonces (
+  scope text NOT NULL, nonce text NOT NULL, expires timestamptz NOT NULL,
+  PRIMARY KEY(scope, nonce)
+);
+CREATE INDEX IF NOT EXISTS runner_broker_identity_nonces_expiry ON runner_broker_identity_nonces(expires);
 CREATE TABLE IF NOT EXISTS runner_broker_jobs (
   id text PRIMARY KEY, scope text NOT NULL, request jsonb NOT NULL,
   fingerprint text NOT NULL, capabilities text[] NOT NULL,

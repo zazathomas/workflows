@@ -8,11 +8,12 @@ It is evidence for item 4.3's current/previous peer tests, not a general support
 
 | Role | Revision | How it is built |
 | --- | --- | --- |
-| Current peer | The worktree commit printed by the script (`f6a8350` at the time of writing) | Compiled from the mounted current source |
+| Current peer | The worktree commit the script prints (`git rev-parse HEAD`) | Compiled from the mounted current source |
 | Previous peer | `3dc589d07bc87e93a0f83e7275ebd7e64cadf82d` (fork 4.1.7) | `git archive` of the pinned fork commit, with the same harness source copied in |
 
 The previous peer is the fork revision, not upstream `v4.1.7`.
 The script refuses to run when the pinned commit is missing from the local git history or when the previous revision equals the current one.
+It resolves `PHASE4_PREVIOUS_REV` to the full commit and rejects `HEAD` or any alias that resolves to the current revision.
 Each binary links the revision it was built from, and every peer refuses to start when the caller names a different revision.
 
 ## What the lane exercises
@@ -78,7 +79,7 @@ These differences are intentional and the lane pins the first one.
   The current server uses the virtual `runnerpools` and `runnercredentials` resources.
   The lane simulates an all-allowed authorizer, so it does not prove that a Role written for one revision works on the other.
 - The previous broker's fleet snapshot has no `scheduling` object.
-  The current server fills in effective capacity and queue age when the object is absent; the `c` server with the `p` broker row verifies this read path.
+  This lane decodes only `namespace`, `pool`, `concurrency`, worker entries and the active-job identity and state; it does not verify scheduling, effective capacity or queue-age fallback.
 - The current broker adds tables and columns to its PostgreSQL schema.
   Each scenario migrates its own empty schema, so this lane does not test a migration over data written by the other revision.
   Do not infer that a broker rollback is safe from this lane.
@@ -87,7 +88,7 @@ These differences are intentional and the lane pins the first one.
 
 Both intermediate states were verified for the operations above: a previous server reads a current broker, and a current server reads a previous broker.
 The runner likewise enrolls, claims and completes against either broker revision.
-Use this order so the newest admin fields become available before the server starts asking for them:
+Use this order so every intermediate state is one of the tested rows:
 
 1. Back up the broker database and record the current image digests.
 2. Upgrade the broker first.
@@ -103,14 +104,19 @@ Do not describe either order as universally supported: the rows cover only the o
 
 ## Rollback order
 
-Roll back in reverse, and treat the broker database as the constraint.
+Roll back in reverse, and treat the broker database and the protected pool's token scopes as constraints.
 
 1. Drain runners before returning to a previous runner image; the lane does not test an in-flight lease during rollback.
-2. Roll the server back and remove `mode` from every broker entry.
-   Recreate the previous server's `workflowtasksets` and `secrets` permissions if you rely on fleet writes.
-3. Roll the broker back only when you have a verified backup or a migration check for the schema the current broker created.
+2. Roll the server back and remove `mode` from every broker entry, because the previous parser rejects the field.
+3. Do not grant `update` on `workflowtasksets` or `secrets` merely to make the fleet page work again.
+   Use only legacy grants that were preapproved before the upgrade; otherwise disable the Runner Fleet page on the rolled-back server.
+4. In a protected pool, do not return to legacy identity.
+   The previous server cannot express `mode`, so either keep the current server there, disable fleet access, or give the previous server a broker token scoped to reads only (`fleet:read`, `logs:read`, `credentials:read`).
+   When `writeToken` is omitted, the previous server sends that read token for changes too, and the broker's scopes reject the write.
+   If the pool needs writes, configure a separate scoped `writeToken`; never widen the read token or reuse the legacy identity for that pool.
+5. Roll the broker back only when you have a verified backup or a migration check for the schema the current broker created.
    This lane does not exercise that direction.
-4. Keep the controller and executor on a release that the restored server supports, as [the release guide](release.md) describes.
+6. Keep the controller and executor on a release that the restored server supports, as [the release guide](release.md) describes.
 
 ## Not covered
 

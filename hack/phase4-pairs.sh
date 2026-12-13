@@ -44,17 +44,26 @@ if [ "${1:-}" = '--inside' ]; then
 	apk add --no-cache git >/dev/null
 	git config --global --add safe.directory '*'
 
-	if ! current_rev=$(git -C /src rev-parse --verify HEAD 2>/dev/null); then
+	if ! current_rev=$(git -C /src rev-parse --verify 'HEAD^{commit}' 2>/dev/null); then
 		echo 'the current checkout has no readable git HEAD; run this from a git checkout' >&2
 		exit 1
 	fi
-	previous_rev=$PHASE4_PREVIOUS_REV
-	if ! git -C /src cat-file -e "${previous_rev}^{commit}" 2>/dev/null; then
-		echo "the previous fork revision $previous_rev is not present; fetch the fork history first" >&2
+	requested_previous=$PHASE4_PREVIOUS_REV
+	case "$requested_previous" in
+		HEAD | HEAD[*~^:]* | @ | @[*~^:]*)
+			echo "PHASE4_PREVIOUS_REV must name a commit other than HEAD; got $requested_previous" >&2
+			exit 1
+			;;
+	esac
+	# Resolve the configured value to the full commit before comparing,
+	# archiving or linking it, so a branch or tag alias cannot stand in for a
+	# different revision than the one recorded in the evidence.
+	if ! previous_rev=$(git -C /src rev-parse --verify "${requested_previous}^{commit}" 2>/dev/null); then
+		echo "the previous fork revision $requested_previous is not present; fetch the fork history first" >&2
 		exit 1
 	fi
 	if [ "$previous_rev" = "$current_rev" ]; then
-		echo "the previous revision equals the current revision ($current_rev); there is no skew to test" >&2
+		echo "the previous revision resolves to the current revision ($current_rev); there is no skew to test" >&2
 		exit 1
 	fi
 
@@ -129,7 +138,12 @@ if [ "${1:-}" = '--inside' ]; then
 	if "$bin_dir/previous" configcheck -config "$mode_config" -revision "$previous_rev" >"$work/mode-config.log" 2>&1; then
 		fail 'the previous revision unexpectedly accepted the current broker configuration'
 	fi
-	echo 'PASS config contract: current accepts mode; previous rejects it (deliberate)'
+	if ! grep -F 'unknown field "mode"' "$work/mode-config.log" >/dev/null 2>&1; then
+		echo 'the previous revision rejected the broker configuration for a reason other than the unsupported mode field:' >&2
+		cat "$work/mode-config.log" >&2 2>/dev/null || :
+		exit 1
+	fi
+	echo 'PASS config contract: current accepts mode; previous rejects only the unsupported mode field'
 
 	rev_of() {
 		case $1 in
@@ -327,7 +341,7 @@ if [ "${1:-}" = '--inside' ]; then
 	echo "  previous revision: $previous_rev"
 	echo '  server->broker: c/c, c/p, p/c, p/p (fleet read, active job decode, auth control)'
 	echo '  broker->runner: c/c, c/p, p/c, p/p (enroll, signed claim/heartbeat/result, persisted completion)'
-	echo '  config contract: current accepts mode; previous rejects it (deliberate)'
+	echo '  config contract: current accepts mode; previous rejects only the unsupported mode field'
 	echo '  coverage is limited to these operations; see docs/runner-version-skew.md'
 	exit 0
 fi

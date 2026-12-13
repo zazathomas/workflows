@@ -1,0 +1,191 @@
+{
+  "surface": "broker-admin",
+  "version": 1,
+  "summary": "Broker admin API: bearer-token auth, scope-gated routes, and JSON snapshots that never carry credential values or tokens.",
+  "excludedSensitive": ["\"authorization\""],
+  "cases": [
+    {
+      "name": "disabled",
+      "setup": "disabled",
+      "auth": "none",
+      "method": "GET",
+      "target": "/v1/admin/fleet",
+      "status": 404,
+      "contains": "404 page not found"
+    },
+    {
+      "name": "unauthenticated",
+      "setup": "legacy",
+      "auth": "none",
+      "method": "GET",
+      "target": "/v1/admin/fleet",
+      "status": 401,
+      "headers": {"WWW-Authenticate": "Bearer"},
+      "contains": "unauthorized"
+    },
+    {
+      "name": "wrong-token",
+      "setup": "legacy",
+      "auth": "wrong",
+      "method": "GET",
+      "target": "/v1/admin/fleet",
+      "status": 401,
+      "headers": {"WWW-Authenticate": "Bearer"},
+      "contains": "unauthorized"
+    },
+    {
+      "name": "reader-put-credentials-forbidden",
+      "setup": "scoped",
+      "auth": "reader",
+      "method": "PUT",
+      "target": "/v1/admin/credentials/registry",
+      "body": "{\"entries\":[{\"name\":\"TOKEN\",\"value\":\"v\"}]}",
+      "status": 403,
+      "absentHeaders": ["WWW-Authenticate"],
+      "contains": "lacks the scope credentials:write"
+    },
+    {
+      "name": "reader-logs-requires-query",
+      "setup": "scoped",
+      "auth": "reader",
+      "method": "GET",
+      "target": "/v1/admin/logs",
+      "status": 400,
+      "contains": "workflowUID and node are required"
+    },
+    {
+      "name": "reader-unknown-route",
+      "setup": "scoped",
+      "auth": "reader",
+      "method": "GET",
+      "target": "/v1/admin/nothing",
+      "status": 404,
+      "contains": "404 page not found"
+    },
+    {
+      "name": "reader-worker-drain-method",
+      "setup": "scoped",
+      "auth": "reader",
+      "method": "GET",
+      "target": "/v1/admin/workers/r-11111111111111111111111111111111/drain",
+      "status": 405,
+      "contains": "method not allowed"
+    },
+    {
+      "name": "writer-get-credentials-forbidden",
+      "setup": "scoped",
+      "auth": "writer",
+      "method": "GET",
+      "target": "/v1/admin/credentials",
+      "status": 403,
+      "absentHeaders": ["WWW-Authenticate"],
+      "contains": "lacks the scope credentials:read"
+    },
+    {
+      "name": "writer-invalid-worker",
+      "setup": "scoped",
+      "auth": "writer",
+      "method": "POST",
+      "target": "/v1/admin/workers/bad-id/drain",
+      "status": 404,
+      "contains": "404 page not found"
+    },
+    {
+      "name": "writer-malformed-credential",
+      "setup": "scoped",
+      "auth": "writer",
+      "method": "PUT",
+      "target": "/v1/admin/credentials/registry",
+      "body": "{\"entries\":[{\"name\":\"TOKEN\",\"value\":\"v\",\"extra\":1}]}",
+      "status": 400,
+      "contains": "invalid credential request"
+    },
+    {
+      "name": "writer-bad-credential-name",
+      "setup": "scoped",
+      "auth": "writer",
+      "method": "PUT",
+      "target": "/v1/admin/credentials/Bad_Name",
+      "body": "{\"entries\":[{\"name\":\"TOKEN\",\"value\":\"v\"}]}",
+      "status": 400,
+      "contains": "not a DNS label"
+    },
+    {
+      "name": "writer-post-credentials-method",
+      "setup": "scoped",
+      "auth": "writer",
+      "method": "POST",
+      "target": "/v1/admin/credentials",
+      "status": 405,
+      "contains": "method not allowed"
+    },
+    {
+      "name": "credentials-without-key",
+      "setup": "legacy",
+      "auth": "legacy",
+      "method": "GET",
+      "target": "/v1/admin/credentials",
+      "status": 503,
+      "contains": "runner credentials are not configured on this broker"
+    },
+    {
+      "name": "legacy-method-not-allowed",
+      "setup": "legacy",
+      "auth": "legacy",
+      "method": "POST",
+      "target": "/v1/admin/fleet",
+      "status": 405,
+      "contains": "method not allowed"
+    }
+  ],
+  "requests": [
+    {
+      "name": "drain-request-empty",
+      "json": "{}"
+    },
+    {
+      "name": "drain-request-resume",
+      "json": "{\"draining\":false}"
+    }
+  ],
+  "responses": [
+    {
+      "name": "fleet-snapshot",
+      "json": "{\"namespace\":\"builds\",\"pool\":\"build\",\"concurrency\":4,\"health\":{\"status\":\"healthy\",\"enrolledWorkers\":1,\"onlineWorkers\":1,\"drainingWorkers\":0,\"revokedWorkers\":0,\"activeJobs\":0,\"queuedJobs\":0,\"concurrency\":4,\"effectiveCapacity\":4,\"queueAgeSeconds\":0},\"workers\":[],\"activeJobs\":[],\"serverTime\":\"2026-04-01T12:00:00Z\"}",
+      "fields": [
+        {"path": "namespace", "type": "string"},
+        {"path": "pool", "type": "string"},
+        {"path": "concurrency", "type": "integer"},
+        {"path": "health.enrolledWorkers", "type": "integer"},
+        {"path": "workers", "type": "array"},
+        {"path": "activeJobs", "type": "array"},
+        {"path": "serverTime", "type": "string"}
+      ],
+      "excludedSensitive": ["\"token\"", "\"authorization\""]
+    },
+    {
+      "name": "log-chunk",
+      "json": "{\"data\":\"中\\n\",\"raw\":\"5LitCg==\",\"offset\":0,\"nextOffset\":4,\"finished\":false,\"workerID\":\"r-11111111111111111111111111111111\"}",
+      "fields": [
+        {"path": "data", "type": "string"},
+        {"path": "raw", "type": "string"},
+        {"path": "offset", "type": "integer"},
+        {"path": "nextOffset", "type": "integer"},
+        {"path": "finished", "type": "boolean"}
+      ],
+      "excludedSensitive": ["\"token\""]
+    },
+    {
+      "name": "credential-list",
+      "json": "{\"credentials\":[]}",
+      "fields": [
+        {"path": "credentials", "type": "array"}
+      ],
+      "excludedSensitive": ["\"value\"", "\"entries\""]
+    },
+    {
+      "name": "drain-request",
+      "json": "{\"draining\":true}"
+    }
+  ]
+}

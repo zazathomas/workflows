@@ -417,6 +417,10 @@ func (as *argoServer) Run(ctx context.Context, port int, browserOpenFunc func(st
 		log.WithError(err).Error(ctx, "Invalid remote log stream limit")
 		os.Exit(1)
 	}
+	webhook, dsn := os.Getenv("ARGO_SERVER_JOB_WEBHOOK"), os.Getenv("ARGO_SERVER_JOB_ALERT_DATABASE_URL")
+	if webhook != "" || dsn != "" {
+		go workflow.RunNotifications(ctx, as.managedNamespace, webhook, dsn, as.clients.Workflow.ArgoprojV1alpha1().Workflows(as.managedNamespace), instanceIDService, wfHydrator, runnerBrokers)
+	}
 	runView := workflow.NewRunView(wfStore)
 	runnerFleetHandler := runnerfleet.NewHandler(runnerBrokers, as.managedNamespace, wfHydrator, runnerfleet.WithMaxLogStreams(maxLogStreams))
 	// Component diagnostics are optional reporting: the checker runs only from
@@ -426,7 +430,7 @@ func (as *argoServer) Run(ctx context.Context, port int, browserOpenFunc func(st
 	componentHealth.Register("workflow-cache", workflow.CacheSyncProbe(wfStore))
 	componentHealth.Register("workflow-archive", workflow.ArchiveProbe(wfArchive))
 	go componentHealth.Run(ctx, componentHealthRefreshInterval)
-	httpServer := as.newHTTPServer(ctx, port, artifactServer, allowedHosts, actionHosts, runView, runnerFleetHandler, componentHealth)
+	httpServer := as.newHTTPServer(ctx, port, artifactServer, allowedHosts, actionHosts, runView, runnerFleetHandler, componentHealth, workflow.NewJobAPI(instanceIDService, wfHydrator, wfStore, wfArchive))
 
 	// Start listener
 	var conn net.Listener
@@ -536,7 +540,7 @@ func (as *argoServer) newGRPCServer(ctx context.Context, instanceIDService insta
 
 // newHTTPServer returns the HTTP handler to serve HTTP/HTTPS requests. This is implemented
 // using grpc-gateway as a proxy to the gRPC server.
-func (as *argoServer) newHTTPServer(ctx context.Context, port int, artifactServer *artifacts.ArtifactServer, parameterSourceAllowHosts, runActionAllowHosts []string, runView, runnerFleetHandler, componentHealth http.Handler) http.Handler {
+func (as *argoServer) newHTTPServer(ctx context.Context, port int, artifactServer *artifacts.ArtifactServer, parameterSourceAllowHosts, runActionAllowHosts []string, runView, runnerFleetHandler, componentHealth, jobs http.Handler) http.Handler {
 	log := logging.RequireLoggerFromContext(ctx)
 	endpoint := fmt.Sprintf("localhost:%d", port)
 	ipKeyFunc := httplimit.IPKeyFunc()
@@ -602,6 +606,7 @@ func (as *argoServer) newHTTPServer(ctx context.Context, port int, artifactServe
 	})
 	mux.Handle("/api/v1/extensions/parameter-options", as.authenticatedHandler(parameterOptionsHandler))
 	mux.Handle("/api/v1/extensions/run-view", as.authenticatedHandler(runView))
+	mux.Handle("/api/v1/extensions/jobs/", as.authenticatedHandler(jobs))
 	if componentHealth != nil {
 		mux.Handle(workflow.ComponentHealthPath, as.authenticatedHandler(componentHealth))
 	}

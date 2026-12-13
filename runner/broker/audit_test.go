@@ -153,7 +153,7 @@ func TestPostgresAuditHistory(t *testing.T) {
 	// Enroll, so a worker can claim and its lifecycle can be audited.
 	join, err := s.Mint(ctx, time.Minute)
 	require.NoError(t, err)
-	pub, _, err := ed25519.GenerateKey(nil)
+	pub, workerKey, err := ed25519.GenerateKey(nil)
 	require.NoError(t, err)
 	unsigned, err := runner.NewClientWithTLS(h.URL, nil, "", h.Client().Transport.(*http.Transport).TLSClientConfig)
 	require.NoError(t, err)
@@ -255,6 +255,14 @@ END $$ LANGUAGE plpgsql`)
 		_, _ = db.ExecContext(context.Background(), `DROP FUNCTION IF EXISTS `+fn+`()`)
 	}
 	defer drop()
+	client, err := runner.NewClientWithTLS(h.URL, workerKey, workerID, h.Client().Transport.(*http.Transport).TLSClientConfig)
+	require.NoError(t, err)
+	_, nextKey, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	require.Error(t, client.Rotate(ctx, nextKey))
+	var currentKey []byte
+	require.NoError(t, db.QueryRowContext(ctx, "SELECT key FROM runner_broker_workers WHERE id=$1", workerID).Scan(&currentKey))
+	require.Equal(t, []byte(pub), currentKey, "audit failure must roll back key rotation")
 	rec = adminCall(writeToken, http.MethodPost, "workers/"+workerID+"/drain", `{"draining":true}`, "carol", "corr-rollback")
 	assert.NotEqual(t, http.StatusOK, rec.Code)
 	var draining bool
@@ -377,7 +385,7 @@ END $$ LANGUAGE plpgsql`)
 	_, err = db.ExecContext(ctx, `INSERT INTO runner_broker_events(scope,created,operation,outcome,identity) VALUES($1,clock_timestamp()-interval '40 days',$2,$3,$4)`, s.scope, "test.old", outcomeSuccess, identityBrokerAdmin)
 	require.NoError(t, err)
 	oldJob := "old-" + api.RandomHex(6)
-	_, err = db.ExecContext(ctx, `INSERT INTO runner_broker_attempts(job,scope,attempt,worker,started,ended,outcome) VALUES($1,$2,1,'r-old',clock_timestamp()-interval '40 days',clock_timestamp()-interval '40 days',$3)`, oldJob, s.scope, api.PhaseSucceeded)
+	_, err = db.ExecContext(ctx, `INSERT INTO runner_broker_attempts(job,scope,execution_id,attempt,worker,started,ended,outcome) VALUES($1,$2,gen_random_uuid(),1,'r-old',clock_timestamp()-interval '40 days',clock_timestamp()-interval '40 days',$3)`, oldJob, s.scope, api.PhaseSucceeded)
 	require.NoError(t, err)
 	retentioner, err := NewServer(db, Config{
 		Namespace: namespace, Pool: pool, PluginToken: cfg.PluginToken, Admin: admin,

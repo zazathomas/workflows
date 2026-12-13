@@ -205,10 +205,17 @@ func (p *Plugin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if out.Result == nil {
+		if out.Evidence != "" {
+			pluginWait(w, out.Evidence)
+			return
+		}
 		pluginWait(w, "waiting for the remote runner")
 		return
 	}
 	node := wfv1.NodeResult{Phase: wfv1.NodePhase(out.Result.Phase), Message: out.Result.Message}
+	if out.Evidence != "" {
+		node.Message = out.Evidence + "; " + node.Message
+	}
 	if node.Phase == wfv1.NodeSucceeded {
 		outputs := &wfv1.Outputs{}
 		for _, item := range out.Result.OutputParameters {
@@ -257,8 +264,10 @@ type workflowIdentity struct {
 func (p *Plugin) submission(args argo.ExecuteTemplateArgs, body, raw []byte) (submission, error) {
 	var cfg struct {
 		api.RunnerTemplate
-		Node  string `json:"node"`
-		Retry string `json:"retry,omitempty"`
+		Node         string `json:"node"`
+		Retry        string `json:"retry,omitempty"`
+		RetryPolicy  string `json:"retryPolicy,omitempty"`
+		OperationKey string `json:"operationKey,omitempty"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -295,6 +304,10 @@ func (p *Plugin) submission(args argo.ExecuteTemplateArgs, body, raw []byte) (su
 		return submission{}, errors.New("runner timeout must be between 1 second and 1 hour")
 	}
 	in := submission{Workflow: api.WorkflowRef{UID: args.Workflow.ObjectMeta.UID, Name: args.Workflow.ObjectMeta.Name, Namespace: args.Workflow.ObjectMeta.Namespace}, Node: cfg.Node, Retry: retry, TimeoutSeconds: int((timeout + time.Second - 1) / time.Second), Capabilities: cfg.RunsOn, Inputs: map[string][]byte{}, Task: api.JobTemplate{Image: cfg.Image, Command: cfg.Command, Args: cfg.Args, Env: cfg.Env, Resources: cfg.Resources, Inputs: api.ExtractInputs(args.Template), Outputs: api.ExtractOutputs(args.Template)}, Credentials: cfg.Credentials}
+	in.RetryPolicy, in.OperationKey = cfg.RetryPolicy, cfg.OperationKey
+	if !in.validRetry() || (in.restrictedRetry() && args.Template.RetryStrategy != nil) {
+		return submission{}, errors.New("invalid retry policy or operation key; manual and none require Argo retries disabled")
+	}
 	in.ServiceAccount, in.Template, in.Creator = workflowIdentityOf(body)
 	for _, a := range args.Template.Inputs.Artifacts {
 		if a.Raw == nil {

@@ -135,11 +135,12 @@ Do not publish an HA claim from a single successful rolling update.
 1. Back up the database and the credential-key Secret, and test the restore path.
 2. Verify the new broker and runner digests with `cosign verify` and keep the previous signed digests available.
 3. Raise `BROKER_INTEREST_SECONDS` if controller maintenance will stop agent polling for longer than 15 minutes.
-4. Run `argo-runner-broker migrate` with the new image and the production DSN before replacing the broker Pod.
+4. Drain the pool, stop every broker replica, take a final backup and run `argo-runner-broker migrate` with the new image and the production DSN.
 5. Apply the broker manifest for your profile, roll out the single replica and check readiness, the fleet page and a claim/result cycle.
 6. Apply the runner policy ConfigMap, drain workers if the policy becomes stricter, restart the runner and enroll or verify a worker.
 
-Keep database changes additive until the previous binary is no longer a rollback target.
+The [execution ID migration](runner-audit.md#migration-and-upgrade) changes the attempt primary key.
+Do not run a broker that writes the old attempt format on the upgraded database.
 Canary one namespace or pool before changing the others, and compare queue age, error rate and database load with your baseline.
 The broker guide describes the [admin token](runner-broker.md#scoped-admin-tokens), [credential key](runner-broker.md#manage-credentials) and [mode migration](runner-broker.md#broker-modes-on-argo-server) details.
 
@@ -155,6 +156,11 @@ Never broaden authorization or disable TLS to recover service.
 Record the tested commit, profile, image digests and validation results with the change.
 
 ## Validation
+
+When `hack/conformance-runner-version.sh` creates a disposable Kind cluster, it also runs `hack/conformance-broker-profiles.sh` after the mixed workflow test.
+The script deploys each broker profile against a disposable migrated PostgreSQL database and checks rollout, scoped TLS health, database and credential-provider state, and the expected policy and quota objects.
+It does not prove CNI enforcement, runner sandbox isolation or a full claim cycle for each policy.
+The script skips clusters supplied by the operator.
 
 `hack/phase2-check.sh` runs every check in the repository's pinned containers and leaves the host untouched.
 
@@ -184,7 +190,7 @@ docker run --rm -v "$PWD":/src -w /src \
 
 ## Limitations
 
-The profile manifests are validated structurally, not applied to a cluster by these checks.
+The local Phase 2 checks validate profile manifests structurally; only the separate Kind runner conformance lane deploys them.
 The network policy namespaces, image references and Secret names are examples you must replace.
 The shipped policies do not pin a job signer or a cosign key, and the standard and restricted profiles leave the workspace driver and sandbox runtime installation to you.
 Multi-replica support and recovery results are provisional; the [Phase 2 assessment](../argo-assessment.md) records the remaining Phase 4 evidence.

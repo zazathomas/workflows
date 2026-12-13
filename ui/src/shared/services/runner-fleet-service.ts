@@ -26,6 +26,9 @@ export interface ActiveJob {
     nodeName: string;
     retry: number;
     attempt: number;
+    retryPolicy?: 'automatic' | 'manual' | 'none';
+    retryState?: 'manual-retry' | 'retry-authorized' | 'attempts-exhausted' | 'retry-disabled';
+    executionID?: string;
     workerID?: string;
     capabilities?: string[];
     createdAt: string;

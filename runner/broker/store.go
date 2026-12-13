@@ -76,6 +76,9 @@ CREATE TABLE IF NOT EXISTS runner_broker_jobs (
 ALTER TABLE runner_broker_jobs ADD COLUMN IF NOT EXISTS log_bytes bigint NOT NULL DEFAULT 0;
 ALTER TABLE runner_broker_jobs ADD COLUMN IF NOT EXISTS blocked_reason text NOT NULL DEFAULT '';
 ALTER TABLE runner_broker_jobs ADD COLUMN IF NOT EXISTS retry_at timestamptz;
+ALTER TABLE runner_broker_jobs ADD COLUMN IF NOT EXISTS retry_grant int NOT NULL DEFAULT 0;
+ALTER TABLE runner_broker_jobs ADD COLUMN IF NOT EXISTS worker_reported boolean;
+ALTER TABLE runner_broker_jobs ADD COLUMN IF NOT EXISTS execution_id uuid NOT NULL DEFAULT gen_random_uuid();
 CREATE INDEX IF NOT EXISTS runner_broker_queue ON runner_broker_jobs(scope, created) WHERE result IS NULL;
 CREATE INDEX IF NOT EXISTS runner_broker_finished ON runner_broker_jobs(scope, finished) WHERE finished IS NOT NULL;
 CREATE INDEX IF NOT EXISTS runner_broker_jobs_active_worker ON runner_broker_jobs(scope, worker) WHERE result IS NULL AND lease IS NOT NULL;
@@ -118,8 +121,34 @@ CREATE TABLE IF NOT EXISTS runner_broker_attempts (
   attempt int NOT NULL, worker text NOT NULL DEFAULT '',
   started timestamptz NOT NULL DEFAULT clock_timestamp(), ended timestamptz,
   outcome text NOT NULL DEFAULT '',
-  PRIMARY KEY(job, attempt)
+  execution_id uuid NOT NULL,
+  PRIMARY KEY(scope, execution_id, attempt)
 );
+-- Old installations keyed history by logical job only. Link retained rows to
+-- the current job only when the attempt started during its lifetime. Group
+-- older, orphaned rows separately; already overwritten history is unrecoverable.
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid='runner_broker_attempts'::regclass
+                 AND attname='execution_id' AND NOT attisdropped) THEN
+    ALTER TABLE runner_broker_attempts ADD COLUMN execution_id uuid;
+    UPDATE runner_broker_attempts a SET execution_id=j.execution_id FROM runner_broker_jobs j
+      WHERE j.scope=a.scope AND j.id=a.job AND j.created<=a.started;
+    WITH legacy AS (SELECT scope,job,gen_random_uuid() AS execution_id
+                    FROM runner_broker_attempts WHERE execution_id IS NULL GROUP BY scope,job)
+    UPDATE runner_broker_attempts a SET execution_id=l.execution_id FROM legacy l
+      WHERE a.execution_id IS NULL AND a.scope=l.scope AND a.job=l.job;
+    ALTER TABLE runner_broker_attempts DROP CONSTRAINT runner_broker_attempts_pkey,
+      ADD PRIMARY KEY(scope, execution_id, attempt);
+  END IF;
+END $$;
+ALTER TABLE runner_broker_attempts ADD COLUMN IF NOT EXISTS workflow_uid text;
+ALTER TABLE runner_broker_attempts ADD COLUMN IF NOT EXISTS node_name text;
+ALTER TABLE runner_broker_attempts ADD COLUMN IF NOT EXISTS authorized_at timestamptz;
+UPDATE runner_broker_attempts a SET workflow_uid=j.request->'workflow'->>'uid',node_name=j.request->>'node'
+ FROM runner_broker_jobs j WHERE a.scope=j.scope AND a.execution_id=j.execution_id AND a.workflow_uid IS NULL;
+CREATE INDEX IF NOT EXISTS runner_broker_attempts_node ON runner_broker_attempts(scope,workflow_uid,node_name,seq DESC);
+CREATE INDEX IF NOT EXISTS runner_broker_attempts_scope_job ON runner_broker_attempts(scope, job, seq DESC);
 CREATE INDEX IF NOT EXISTS runner_broker_attempts_scope_seq ON runner_broker_attempts(scope, seq DESC);
 CREATE INDEX IF NOT EXISTS runner_broker_attempts_scope_started ON runner_broker_attempts(scope, started);`
 
@@ -140,6 +169,8 @@ func Migrate(ctx context.Context, db *sql.DB) error {
 }
 
 type submission struct {
+	RetryPolicy    string            `json:"retryPolicy,omitempty"`
+	OperationKey   string            `json:"operationKey,omitempty"`
 	Workflow       api.WorkflowRef   `json:"workflow"`
 	Node           string            `json:"node"`
 	Retry          int               `json:"retry"`
@@ -161,6 +192,7 @@ type submission struct {
 }
 
 type outcome struct {
+	Evidence  string            `json:"evidence,omitempty"`
 	Result    *api.Result       `json:"result,omitempty"`
 	Artifacts map[string][]byte `json:"artifacts,omitempty"`
 }
@@ -178,9 +210,9 @@ func (s *Server) lock(ctx context.Context, tx *sql.Tx) error {
 func (s *Server) expire(ctx context.Context, tx *sql.Tx) (int64, error) {
 	r, err := tx.ExecContext(ctx, `UPDATE runner_broker_jobs SET
 		result=jsonb_build_object('phase','Error','message',CASE WHEN deadline<=clock_timestamp() THEN 'remote deadline expired'
-		WHEN interest<=clock_timestamp() THEN 'Argo stopped polling the remote step' ELSE 'runner attempts exhausted' END),
-		finished=clock_timestamp()
-		WHERE scope=$1 AND result IS NULL AND (deadline<=clock_timestamp() OR interest<=clock_timestamp() OR (attempt >= $2 AND lease<=clock_timestamp()))`, s.scope, api.MaxAttempts)
+		WHEN interest<=clock_timestamp() THEN 'Argo stopped polling the remote step' WHEN request->>'retryPolicy'='none' THEN 'worker lease lost; outcome uncertain; retry disabled' ELSE 'runner attempts exhausted' END),
+		finished=clock_timestamp(),worker_reported=false
+		WHERE scope=$1 AND result IS NULL AND (deadline<=clock_timestamp() OR interest<=clock_timestamp() OR ((attempt >= $2 OR request->>'retryPolicy'='none') AND lease<=clock_timestamp()))`, s.scope, api.MaxAttempts)
 	if err != nil {
 		return 0, err
 	}
@@ -189,7 +221,7 @@ func (s *Server) expire(ctx context.Context, tx *sql.Tx) (int64, error) {
 	// expired, so its history never reads as still running.
 	if _, err := tx.ExecContext(ctx, `UPDATE runner_broker_attempts a SET ended=clock_timestamp(), outcome=$2
 		FROM runner_broker_jobs j
-		WHERE a.scope=$1 AND a.job=j.id AND a.ended IS NULL AND j.result IS NOT NULL`, s.scope, attemptExpired); err != nil {
+		WHERE a.scope=$1 AND a.scope=j.scope AND a.execution_id=j.execution_id AND a.ended IS NULL AND j.result IS NOT NULL`, s.scope, attemptExpired); err != nil {
 		return 0, err
 	}
 	return n, nil
@@ -254,28 +286,31 @@ func (s *Server) submit(ctx context.Context, in submission) (outcome, error) {
 
 	// Fast lock-free path for existing jobs (the common 5-second plugin poll).
 	var (
-		fingerprint  string
-		result       []byte
-		attempt      int
-		needsRefresh bool
+		fingerprint                            string
+		result                                 []byte
+		attempt, grant                         int
+		needsRefresh, lost, uncertain, expired bool
 	)
 	threshold := interestRefreshThreshold(s.interestSeconds)
-	err = s.db.QueryRowContext(ctx, `SELECT fingerprint, result, attempt, (interest <= clock_timestamp() + make_interval(secs=>$3))
+	err = s.db.QueryRowContext(ctx, `SELECT fingerprint, result, attempt, (interest <= clock_timestamp() + make_interval(secs=>$3)),coalesce(lease<=clock_timestamp(),false),worker_reported IS FALSE,
+		retry_grant,deadline<=clock_timestamp() OR interest<=clock_timestamp()
 		FROM runner_broker_jobs WHERE id=$1 AND scope=$2`, id, s.scope, threshold).
-		Scan(&fingerprint, &result, &attempt, &needsRefresh)
+		Scan(&fingerprint, &result, &attempt, &needsRefresh, &lost, &uncertain, &grant, &expired)
 	if err == nil {
 		if fingerprint != hash {
 			return outcome{}, errConflict
 		}
 		if len(result) > 0 {
-			return s.loadOutcome(ctx, s.db, id, attempt, result)
+			out, err := s.loadOutcome(ctx, s.db, id, attempt, result)
+			out.Evidence = in.evidence(s.scope, id, attempt, uncertain, true, "")
+			return out, err
 		}
 		if needsRefresh {
 			if _, err = s.db.ExecContext(ctx, `UPDATE runner_broker_jobs SET interest=clock_timestamp()+make_interval(secs=>$3) WHERE id=$1 AND scope=$2 AND result IS NULL`, id, s.scope, s.interestSeconds); err != nil {
 				return outcome{}, err
 			}
 		}
-		return outcome{}, nil
+		return outcome{Evidence: in.evidence(s.scope, id, attempt, lost, false, lostRetryState(in.RetryPolicy, attempt, grant, expired))}, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return outcome{}, err
@@ -350,6 +385,7 @@ func (s *Server) touchWorker(ctx context.Context, worker string) error {
 // labels. $3 is api.MaxAttempts. One predicate for both reads is what lets
 // a claim lock and recheck the exact job it examined.
 const claimable = `j.scope=$1 AND j.result IS NULL AND j.attempt<$3 AND j.deadline>clock_timestamp() AND j.interest>clock_timestamp()
+AND (j.attempt=0 OR COALESCE(j.request->>'retryPolicy','automatic')='automatic' OR (j.request->>'retryPolicy'='manual' AND j.retry_grant=j.attempt))
 AND (j.lease IS NULL OR j.lease<=clock_timestamp()) AND (j.retry_at IS NULL OR j.retry_at<=clock_timestamp())
 AND j.capabilities <@ w.labels AND w.id=$2 AND w.scope=$1 AND w.active AND NOT w.draining`
 
@@ -470,10 +506,11 @@ func (s *Server) claimPass(ctx context.Context, worker string) (job *api.JobSpec
 	// A claim ends any credential delay the job accumulated. The deadline and
 	// the interest window are checked once more in the same statement, as
 	// time passes while the credentials are resolved.
+	var executionID string
 	err = tx.QueryRowContext(ctx, `UPDATE runner_broker_jobs SET attempt=attempt+1, worker=$2, token=$3, lease=LEAST(deadline,clock_timestamp()+make_interval(secs=>$4)),logs=''::bytea,log_bytes=0,
 	blocked_reason='', retry_at=NULL
 	WHERE scope=$1 AND id=$5 AND result IS NULL AND deadline>clock_timestamp() AND interest>clock_timestamp()
-	RETURNING id,attempt,deadline`, s.scope, worker, api.HashToken(job.Token), leaseSeconds, cand.id).Scan(&job.ID, &job.Attempt, &job.Deadline)
+	RETURNING id,attempt,deadline,execution_id`, s.scope, worker, api.HashToken(job.Token), leaseSeconds, cand.id).Scan(&job.ID, &job.Attempt, &job.Deadline, &executionID)
 	if errors.Is(err, sql.ErrNoRows) {
 		// The job expired while its credentials were resolved: it is left for
 		// maintenance to end, like any other queued job past its time.
@@ -482,15 +519,24 @@ func (s *Server) claimPass(ctx context.Context, worker string) (job *api.JobSpec
 	if err != nil {
 		return nil, false, err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM runner_broker_outputs WHERE job=$1 AND attempt<$2`, job.ID, job.Attempt); err != nil {
-		return nil, false, err
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM runner_broker_log_chunks WHERE job_id=$1 AND attempt<$2`, job.ID, job.Attempt); err != nil {
-		return nil, false, err
+	job.OperationID = in.operationID(s.scope)
+	job.AttemptID = fmt.Sprintf("%s:%d", executionID, job.Attempt)
+	// No previous artifacts or attempts exist on a first claim, even when
+	// this logical job was pruned and submitted again.
+	if job.Attempt > 1 {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM runner_broker_outputs WHERE job=$1 AND attempt<$2`, job.ID, job.Attempt); err != nil {
+			return nil, false, err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM runner_broker_log_chunks WHERE job_id=$1 AND attempt<$2`, job.ID, job.Attempt); err != nil {
+			return nil, false, err
+		}
+		if err := closeOpenAttempts(ctx, tx, s.scope, job.ID, attemptAbandoned); err != nil {
+			return nil, false, err
+		}
 	}
 	// The claim is one attempt in the job's history, recorded in the same
 	// transaction, so a rolled-back claim leaves no attempt behind.
-	if err := startAttempt(ctx, tx, s.scope, job.ID, job.Attempt, worker); err != nil {
+	if err := startAttempt(ctx, tx, s.scope, job.ID, executionID, job.Attempt, worker, in.Workflow.UID, in.Node); err != nil {
 		return nil, false, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -544,7 +590,7 @@ func (s *Server) failQueued(ctx context.Context, tx *sql.Tx, jobID, message stri
 	if err != nil {
 		return err
 	}
-	r, err := tx.ExecContext(ctx, `UPDATE runner_broker_jobs SET result=$3, finished=clock_timestamp(), blocked_reason='', retry_at=NULL
+	r, err := tx.ExecContext(ctx, `UPDATE runner_broker_jobs SET result=$3, finished=clock_timestamp(), worker_reported=false, blocked_reason='', retry_at=NULL
 	WHERE scope=$1 AND id=$2 AND result IS NULL`, s.scope, jobID, string(result))
 	if err != nil {
 		return err
@@ -556,7 +602,7 @@ func (s *Server) failQueued(ctx context.Context, tx *sql.Tx, jobID, message stri
 	}
 	// Nothing ran for the job, so it adds no attempt; an attempt that was
 	// already open when its lease ran out is closed rather than left running.
-	if err := closeOpenAttempts(ctx, tx, jobID, 0, attemptAbandoned); err != nil {
+	if err := closeOpenAttempts(ctx, tx, s.scope, jobID, attemptAbandoned); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -753,7 +799,7 @@ func (s *Server) complete(ctx context.Context, worker string, in api.ResultReque
 			return errConflict
 		}
 	}
-	r, err := tx.ExecContext(ctx, `UPDATE runner_broker_jobs SET result=$5,finished=clock_timestamp() WHERE `+live, append(args, string(result))...)
+	r, err := tx.ExecContext(ctx, `UPDATE runner_broker_jobs SET result=$5,finished=clock_timestamp(),worker_reported=true WHERE `+live, append(args, string(result))...)
 	if err != nil {
 		return err
 	}
@@ -764,7 +810,7 @@ func (s *Server) complete(ctx context.Context, worker string, in api.ResultReque
 	if n != 1 {
 		return errConflict
 	}
-	if err := finishAttempt(ctx, tx, in.JobID, attempt, in.Result.Phase); err != nil {
+	if err := finishAttempt(ctx, tx, s.scope, in.JobID, attempt, in.Result.Phase); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {

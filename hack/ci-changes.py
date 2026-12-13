@@ -37,6 +37,7 @@ CONTRACT_FILES = {
 
 RUNNER_HACK_FILES = {
     "hack/conformance-runner-version.sh",
+    "hack/conformance-broker-profiles.sh",
     "hack/test-runner-dind.sh",
 }
 

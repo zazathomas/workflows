@@ -13,9 +13,9 @@ The first run downloads the images and dependencies.
 ```bash
 bash hack/phase1-baseline/run.sh smoke dist/phase1-smoke
 bash hack/phase1-baseline/check.sh
-bash hack/phase1-baseline/run.sh compare hack/phase1-baseline/results/smoke dist/phase1-smoke
+bash hack/phase1-baseline/run.sh compare hack/phase2-baseline/results/smoke dist/phase1-smoke
 bash hack/phase1-baseline/run.sh full dist/phase1-full
-bash hack/phase1-baseline/run.sh compare hack/phase1-baseline/results/full dist/phase1-full
+bash hack/phase1-baseline/run.sh compare hack/phase2-baseline/results/full dist/phase1-full
 ```
 
 Use a separate output directory under `dist/` for each revision so `compare` can see both through the read-only repository mount.
@@ -27,6 +27,9 @@ See [environment variables](environment-variables.md#test-and-build-scripts) for
 The [CI workflow](../.github/workflows/phase1-baseline.yaml) runs the 100-item smoke profile on relevant pull requests.
 The Monday schedule and manual dispatch run the full profile with 100, 1,000 and 10,000 retained workflows or broker jobs.
 Download `phase1-<profile>-<run-id>` for the three reports and comparison log.
+
+CI compares against the [Phase 2 reference](phase2-verification.md#remediation-reference), which adds compact, exact-total and cursor workloads.
+Keep the original Phase 1 files for comparisons of shared workloads; they lack the newer workloads and cannot pass `--require-comparable` against current runs.
 
 ## Reference run
 
@@ -78,4 +81,4 @@ Matching architectures alone do not guarantee identical hardware.
 For a controlled comparison, repeat both measurements with the same profile, seed, fixtures, images, resource limits and concurrency on an otherwise idle machine.
 Append `--strict` to `compare` to fail on flags, unmatched workloads or incompatible environments.
 Do not claim a speedup from a single run or compare smoke against full.
-To update the reference, review both new report sets, copy the six JSON files into their corresponding `results/` directories, update this table and run `check.sh` again.
+To update the reference, review both new report sets, copy the six JSON files into the corresponding `hack/phase2-baseline/results/` directories, update the Phase 2 evidence and run `check.sh` again.

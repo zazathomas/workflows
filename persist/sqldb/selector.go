@@ -116,6 +116,15 @@ func BuildArchivedWorkflowSelector(selector db.Selector, tableName, labelTableNa
 		Offset(options.Offset), nil
 }
 
+// SQLiteTime keeps stored timestamps, cursors and filter bounds lexically comparable.
+// RFC3339Nano omits trailing zeros and cannot be sorted as text.
+func SQLiteTime(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format("2006-01-02T15:04:05.000000000Z")
+}
+
 // BuildWorkflowSelector extends an SQLite query with the list options. The SQLite store always has a
 // title column, so useTitleColumn is only false for callers that query a table without one.
 func BuildWorkflowSelector(in string, inArgs []any, tableName, labelTableName string, t sqldb.DBType, options utils.ListOptions, count, useTitleColumn bool) (out string, outArgs []any, err error) {
@@ -146,19 +155,19 @@ func BuildWorkflowSelector(in string, inArgs []any, tableName, labelTableName st
 		}
 	}
 	if !options.CreatedAfter.IsZero() {
-		clauses = append(clauses, db.Raw("json_extract(workflow, '$.metadata.creationTimestamp') >= ?", options.CreatedAfter.Format(time.RFC3339)))
+		clauses = append(clauses, db.Raw("creationtimestamp >= ?", SQLiteTime(options.CreatedAfter)))
 	}
 	if !options.FinishedBefore.IsZero() {
-		clauses = append(clauses, db.Raw("finishedat <= ?", options.FinishedBefore))
+		clauses = append(clauses, db.Raw("finishedat != '' and finishedat <= ?", SQLiteTime(options.FinishedBefore)))
 	}
 	if options.NamePrefix != "" {
 		clauses = append(clauses, db.Raw("name like ?", options.NamePrefix+"%"))
 	}
 	if !options.MinStartedAt.IsZero() {
-		clauses = append(clauses, db.Raw("startedat >= ?", options.MinStartedAt))
+		clauses = append(clauses, db.Raw("startedat >= ?", SQLiteTime(options.MinStartedAt)))
 	}
 	if !options.MaxStartedAt.IsZero() {
-		clauses = append(clauses, db.Raw("startedat <= ?", options.MaxStartedAt))
+		clauses = append(clauses, db.Raw("startedat != '' and startedat <= ?", SQLiteTime(options.MaxStartedAt)))
 	}
 	for _, r := range options.LabelRequirements {
 		q, err := requirementToCondition(t, r, tableName, labelTableName, false)

@@ -10,16 +10,16 @@ Configure the broker with [scoped admin tokens](runner-broker.md#scoped-admin-to
 
 ## What the broker records
 
-An **event** is one decision: a worker enrollment, a worker lifecycle change, a join-token mint or revocation, a credential write, deletion or rekey, a credential-key reload, or a refused admin request.
+An **event** is one decision: a worker enrollment, a worker key rotation, a worker lifecycle change, a join-token mint or revocation, a credential write, deletion or rekey, a credential-key reload, or a refused admin request.
 Each event stores the timestamp, an operation, an outcome, the identity the broker authenticated, the actor it was told about, the scoped target, a correlation identifier, and a bounded reason or detail.
 
 | Field | Meaning |
 | --- | --- |
 | `sequence` | Order within the pool; also the paging cursor. |
 | `time` | When the broker committed the event. |
-| `operation` | One fixed name: `worker.enrol`, `worker.drain`, `worker.resume`, `worker.revoke`, `worker.delete`, `token.mint`, `token.revoke`, `token.list`, `credential.put`, `credential.read`, `credential.delete`, `credential.rekey`, `credential.key.reload`, `fleet.read`, `logs.read`, or `audit.read`. |
+| `operation` | One fixed name: `worker.enrol`, `worker.rotate`, `worker.drain`, `worker.resume`, `worker.revoke`, `worker.delete`, `token.mint`, `token.revoke`, `token.list`, `credential.put`, `credential.read`, `credential.delete`, `credential.rekey`, `credential.key.reload`, `fleet.read`, `logs.read`, or `audit.read`. |
 | `outcome` | `success`, `denied` or `failed`. |
-| `identity` | Who the broker itself authenticated: `broker-admin` for a scoped admin token, `join-token` for enrollment, or `broker` for a process action such as a keyring reload. |
+| `identity` | Who the broker itself authenticated: `broker-admin` for a scoped admin token, `join-token` for enrollment, `worker` for a signed rotation, or `broker` for a process action such as a keyring reload. |
 | `actor` | The operator name argo-server or the CLI forwarded in `X-Argo-Actor`, sanitized and capped at 128 bytes. It is attribution, not authentication: the broker never treats it as an identity. |
 | `target` | The scoped object: a runner ID, a credential name, or a join-token identifier (a digest, never the token). |
 | `correlation` | The bounded identifier forwarded in `X-Argo-Correlation-ID`, or one argo-server or the CLI generated, so a request can be followed across both processes. |
@@ -27,7 +27,7 @@ Each event stores the timestamp, an operation, an outcome, the identity the brok
 | `detail` | Bounded success context, such as the credential version and sealing key, or how many credentials a rekey moved. |
 
 An **attempt** is one claim of one job.
-It stores the job ID, the attempt number, the worker ID, the start and end times, and the outcome: `running` while it has no end, `Succeeded`, `Failed` or `Error` from the reported result, `abandoned` when the job was retried before that attempt reported, or `expired` when the job ended without a result.
+It stores the logical job ID, execution UUID, attempt number, the worker ID, the start and end times, and the outcome: `running` while it has no end, `Succeeded`, `Failed` or `Error` from the reported result, `abandoned` when the job was retried before that attempt reported, or `expired` when the job ended without a result.
 No log output, artifact, request body, submission, parameter, credential name or credential value is stored with an attempt.
 Logs remain in their own access-controlled table and are deleted with the job; attempt metadata is independent of both.
 
@@ -54,7 +54,13 @@ A mutation that fails validation or finds no such target records no success.
 The claim transaction inserts the attempt row, and the result transaction closes it.
 When a worker loses its lease and the job is claimed again, the open attempt is closed as `abandoned` before the next attempt starts, so a retry is visible as two rows rather than one overwritten count.
 An expired job closes its attempt as `expired`.
-The job ID stays the key, so a job ID that is pruned and later submitted again keeps one readable history for its current incarnation.
+Group attempts by `executionId` within a pool, not just by logical job ID.
+Retries share this UUID, but a new submission after job pruning gets a new one even if its job ID is identical.
+The [remote retry](job-operations.md#remote-retries) migration stores the workflow UID, node name and grant timestamp for the restricted node history projection.
+It backfills the lookup fields only when the matching execution still exists.
+Keep `audit:read` and `retry:write` off the server's fleet reader.
+The API and CLI keep both histories in sequence order until audit retention expires.
+Worker signing-key rotation and its `worker.rotate` event commit together; the event contains a broker-generated correlation ID and the worker ID, never key material or proofs.
 
 ## Configuration and retention
 
@@ -115,8 +121,13 @@ Both responses name the `namespace` and `pool` they belong to.
 
 ## Migration and upgrade
 
-Run `argo-runner-broker migrate` with `BROKER_DATABASE_URL` set before you start the new image, as for any upgrade.
-The migration is additive and idempotent: it creates two tables and their indexes under the same advisory lock as the rest of the schema.
+The migration is idempotent but changes the attempt primary key.
+Use PostgreSQL 13 or later with `gen_random_uuid()` and set `BROKER_DATABASE_URL` to the broker database.
+Drain work, stop all broker replicas and take a database backup before running `argo-runner-broker migrate`.
+Do not mix broker versions that use different attempt keys.
+The broker assigns an execution UUID to each retained job and links attempts that started during its lifetime.
+It groups older orphaned attempts by scope and job; it cannot reconstruct previously overwritten attempts or distinguish pruned historical executions that shared a job ID.
+The resulting audit tables are:
 
 ```sql
 CREATE TABLE IF NOT EXISTS runner_broker_events (
@@ -132,25 +143,21 @@ CREATE TABLE IF NOT EXISTS runner_broker_attempts (
   attempt int NOT NULL, worker text NOT NULL DEFAULT '',
   started timestamptz NOT NULL DEFAULT clock_timestamp(), ended timestamptz,
   outcome text NOT NULL DEFAULT '',
-  PRIMARY KEY(job, attempt)
+  execution_id uuid NOT NULL,
+  PRIMARY KEY(scope, execution_id, attempt)
 );
 ```
 
-PostgreSQL takes a short table lock for each new table, and the statements add nothing to an existing job table, so schedule the migration like any other schema change.
-Existing jobs read as they did, and attempts begin with the next claim.
-A previous image ignores both tables, so you can run replicas of the new and previous images side by side during a rollout.
+Allow a maintenance window for the job table rewrite, attempt backfill and index build.
+Verify the schema and retained history on a restored copy before upgrading production.
 Upgrade the broker before the operator CLI: an older CLI simply has no `audit` command.
 
 ## Rollback
 
-1. Stop the new broker replicas and start the previous image against the same database.
-   No schema change is needed: the previous image ignores both tables, and every statement it runs names its columns explicitly.
-2. Accept that decisions made while the new image ran are not added to by the previous image.
-   The events and attempts already committed stay readable by the new image if you roll forward again.
-3. Leave the tables in place.
-   Dropping them is not needed for rollback and loses the record of the decisions; a later upgrade would create them empty.
-   If your database policy requires the schema to match the running image exactly, drop both only after every replica runs the previous image: `DROP TABLE runner_broker_attempts, runner_broker_events;`
-4. Roll back to a verified image only, and never broaden database or broker token access to recover service.
+1. Stop admissions, drain the pool and stop every broker replica.
+2. Preserve a copy of the upgraded database and export the new audit records before restoring the pre-upgrade backup with its matching credential key set.
+3. Reconcile any work or credential changes since the backup before restarting workers. Do not replay uncertain external operations automatically.
+4. Start only a verified image compatible with the restored schema. A broker that upserts on `(job, attempt)` cannot write to the new schema.
 
 ## Limitations
 

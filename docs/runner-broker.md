@@ -15,6 +15,7 @@ Each broker deployment serves one namespace and pool; use separate credentials a
    Verify the pushed image and replace the references in both manifests with its registry digest.
 2. Create `runner-system` and `builds`, and provision a dedicated PostgreSQL database with TLS verification for the broker's database connection.
    Run `argo-runner-broker migrate` with `BROKER_DATABASE_URL` before starting the broker.
+   When upgrading an existing audit database, [stop all writers and back up first](runner-audit.md#rollback); the attempt key changes.
 3. In `runner-system`, create Secrets `runner-broker-database` (key `url`), `runner-broker-tls` (`tls.crt` and `tls.key`), and `runner-broker-plugin` (`token`).
    Generate the key that encrypts stored credentials and keep it in the Secret `runner-broker-credential-key` (key `key`); [Manage credentials](#manage-credentials) describes how the broker uses it.
    Store this Secret in a different backup set from the database, because a database backup plus the key reveals every credential.
@@ -102,7 +103,8 @@ Older operator binaries still have direct database access if they retain those c
 | `credentials:read` | List credentials with `GET /v1/admin/credentials` and read one with `GET /v1/admin/credentials/{name}`; neither returns a value. |
 | `credentials:write` | Store, replace, or delete a credential with `PUT` and `DELETE /v1/admin/credentials/{name}`. |
 | `tokens:write` | Mint or invalidate join tokens (`POST /v1/admin/tokens`, `DELETE /v1/admin/tokens/{id}`). Listing outstanding IDs requires `fleet:read`. |
-| `logs:read` | Read remote step logs with `GET /v1/admin/logs`, which the live log stream polls. |
+| `logs:read` | Read remote step logs with `GET /v1/admin/logs` and scoped execution history with `GET /v1/admin/attempts`, which the live log stream polls. |
+| `retry:write` | Authorize one reassignment after worker loss with `POST /v1/admin/retry` ([manual retry](job-operations.md#remote-retries)). Reserve for operators, never argo-server. |
 | `audit:read` | Export this pool's administrative events and attempt history with `GET /v1/admin/audit` and `GET /v1/admin/audit/attempts`; see the [audit guide](runner-audit.md). Give it to an operator token, never to argo-server. |
 
 Set `BROKER_ADMIN_TOKENS_FILE` to a JSON file that lists each token with its scopes, for example one mounted from a Secret:
@@ -159,7 +161,7 @@ Use them only when you do not need scopes; `BROKER_ADMIN_TOKENS_FILE` takes prec
 ## Audit events and attempt history
 
 The broker records each administrative decision and each job attempt in PostgreSQL.
-Worker enrollment, drain, resume, revoke, delete, join-token changes, credential changes, credential rekeys and keyring reloads become events with an authenticated identity, forwarded actor, correlation identifier, scoped target and outcome.
+Worker enrollment, signing-key rotation, drain, resume, revoke, delete, join-token changes, credential changes, credential rekeys and keyring reloads become events with an authenticated identity, forwarded actor, correlation identifier, scoped target and outcome.
 Refused admin requests are recorded separately as denials, and a successful mutation commits with its event in one transaction, so a rolled-back change never appears as a success.
 Attempt metadata records the worker, start and end of every claim, including retries that abandon an earlier attempt.
 Neither record holds a credential value, a request body, a header or log output.

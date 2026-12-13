@@ -84,6 +84,22 @@ async function mockApi(
     return submissions;
 }
 
+test('Runs can switch explicitly to live data when the archive fails', async ({page}) => {
+    await mockApi(page);
+    await page.route('**/api/v1/workflows/argo?*', route => {
+        const labels = new URL(route.request().url()).searchParams.get('listOptions.labelSelector');
+        return labels?.includes('workflow-archiving-status notin (Archived,Persisted)')
+            ? route.fulfill({json: {metadata: {resourceVersion: '2'}, items: [workflow]}})
+            : route.fulfill({status: 503, json: {message: 'Archive unavailable'}});
+    });
+    await page.goto('/workflows/argo');
+    const retry = page.getByRole('button', {name: 'Show live runs without archive'});
+    await retry.click();
+    await expect(page).toHaveURL(/archive=live/);
+    await expect(page.getByText('sample-run', {exact: true}).first()).toBeVisible();
+    await expect(retry).toBeHidden();
+});
+
 test('Run logs default to hiding internals and remember the verbose toggle', async ({page}) => {
     await mockApi(page);
     let opened = 0;
@@ -835,6 +851,65 @@ test('overview displays a non-empty workflow status message', async ({page}) => 
     const panel = page.getByRole('tabpanel', {name: 'Overview'});
     await expect(panel.getByText('Message', {exact: true})).toBeVisible();
     await expect(panel.getByText('Example status message')).toBeVisible();
+});
+
+test('job preview is advisory and does not send form values', async ({page}) => {
+    const submissions = await mockApi(page);
+    const queries: string[] = [];
+    await page.route('**/api/v1/extensions/jobs/preview?*', route => {
+        queries.push(route.request().url());
+        return route.fulfill({json: {policy: 'replace', requested: 3, capacity: 1, active: 2}});
+    });
+    await page.goto('/workflows/argo?sidePanel=submit-new-workflow&template=sample-job');
+    await expect(page.getByText(/Configured capacity differs/)).toBeVisible();
+    await expect(page.getByText(/Submission rechecks the policy/)).toBeVisible();
+    await page.getByRole('textbox', {name: 'message', exact: true}).fill('private-marker');
+    await page.getByRole('button', {name: 'Refresh preview'}).click();
+    await expect.poll(() => queries.length).toBeGreaterThan(1);
+    expect(queries.join(' ')).not.toContain('private-marker');
+    expect(submissions).toHaveLength(0);
+});
+
+test('job inbox sends version and decision but never an actor', async ({page}) => {
+    await mockApi(page);
+    const pending = {name: 'sample-run', uid: 'run-1', version: '42', node: 'gate', decision: 'pending', expires: '2031-01-01T00:00:00Z'};
+    let recorded = false;
+    await page.route('**/api/v1/extensions/jobs/approvals?*', route => {
+        if (route.request().method() === 'POST') {
+            expect(route.request().postDataJSON()).toEqual({name: 'sample-run', uid: 'run-1', version: '42', node: 'gate', decision: 'approve'});
+            recorded = true;
+        }
+        return route.fulfill({json: {canDecide: true, items: [recorded ? {...pending, decision: 'approve', actor: 'reviewer', at: '2030-12-31T12:00:00Z'} : pending]}});
+    });
+    await page.goto('/workflows/argo');
+    await page.getByText('Approval inbox · argo').click();
+    await page.getByRole('button', {name: 'approve', exact: true}).click();
+    expect(recorded).toBe(false);
+    await page.getByRole('button', {name: 'Confirm approve', exact: true}).click();
+    await expect(page.getByText(/reviewer/)).toBeVisible();
+    await page.reload();
+    await page.getByText('Approval inbox · argo').click();
+    await expect(page.getByText(/reviewer/)).toBeVisible();
+});
+
+test('retained report and chart sample do not refetch on theme change', async ({page}) => {
+    await mockApi(page);
+    const requests: string[] = [];
+    page.on('request', req => {
+        if (/\/api\/v1\/(extensions\/jobs\/report|workflows\/argo)\?/.test(req.url())) requests.push(req.url());
+    });
+    await page.route('**/api/v1/extensions/jobs/report?*', route =>
+        route.fulfill({json: {archive: 'disabled', from: '2030-01-01', until: '2030-01-31', completed: 200, succeeded: 150, durations: 199, p50: 10, p95: 60, p99: 90}})
+    );
+    await page.goto('/reports/argo');
+    await expect(page.getByText(/Success rate: 75.0%/)).toBeVisible();
+    await expect(page.getByRole('img', {name: 'Workflow duration chart for 2 workflows'})).toBeVisible();
+    const initial = requests.length;
+    expect(initial).toBe(2);
+    await page.getByRole('button', {name: 'Switch to dark mode'}).click();
+    await expect(page.locator('body')).toHaveClass(/modern-theme-dark/);
+    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    expect(requests).toHaveLength(initial);
 });
 
 test('reports load completed runs on entry and template filters match the request', async ({page}) => {

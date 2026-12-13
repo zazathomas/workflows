@@ -172,10 +172,10 @@ func runViewCompare(aStart metav1.Time, aUID k8stypes.UID, bStart metav1.Time, b
 		return -1
 	}
 	if !aMissing {
-		if aStart.Time.After(bStart.Time) {
+		if aStart.After(bStart.Time) {
 			return -1
 		}
-		if bStart.Time.After(aStart.Time) {
+		if bStart.After(aStart.Time) {
 			return 1
 		}
 	}

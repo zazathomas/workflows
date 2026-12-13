@@ -163,3 +163,6 @@ for _ in $(seq 1 90); do
 done
 k -n builds get workflow "$bad" -o json | jq -e 'any(.status.nodes[]?; .type == "Plugin" and .phase == "Error" and ((.message // "") | contains("BROKER_URL")))'
 printf 'PASS %s: stock Argo pod → remote Docker job → stock Argo pod (%s)\n' "$tag" "$wf"
+if $created_cluster; then
+  bash "$root/hack/conformance-broker-profiles.sh" "$cluster" "$broker_image" "$pg_image"
+fi

@@ -1109,6 +1109,16 @@ func TestPostgresRotate(t *testing.T) {
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT key FROM runner_broker_workers WHERE id=$1`, runnerID).Scan(&stored))
 	assert.True(t, newPub.Equal(ed25519.PublicKey(stored)))
 	assert.Equal(t, http.StatusBadRequest, signedHeartbeat(newKey), "the new key authenticates")
+	events, err := s.AuditEvents(ctx, AuditQuery{Operation: opWorkerRotate})
+	require.NoError(t, err)
+	require.Len(t, events.Events, 1, "invalid rotations must not record success")
+	event := events.Events[0]
+	assert.Equal(t, identityWorker, event.Identity)
+	assert.Equal(t, runnerID, event.Target)
+	assert.Equal(t, outcomeSuccess, event.Outcome)
+	assert.NotEmpty(t, event.Correlation)
+	assert.Empty(t, event.Detail)
+	assert.NotContains(t, string(mustJSON(t, event)), api.EncodePublicKey(newPub))
 }
 
 // appendStatus is the HTTP status of one log append through the runner client.

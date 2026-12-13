@@ -31,6 +31,7 @@ import (
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned"
 	"github.com/argoproj/argo-workflows/v4/server/auth"
+	"github.com/argoproj/argo-workflows/v4/server/parameter"
 	servertypes "github.com/argoproj/argo-workflows/v4/server/types"
 	sutils "github.com/argoproj/argo-workflows/v4/server/utils"
 	"github.com/argoproj/argo-workflows/v4/server/workflow/store"
@@ -128,6 +129,9 @@ func (s *workflowServer) CreateWorkflow(ctx context.Context, req *workflowpkg.Wo
 	// Per-Job concurrency (docs/job-concurrency.md): the author sets the Job
 	// control annotations on the manifest; validate them and inject the
 	// equivalent synchronization lock.
+	if err := parameter.ValidateContract(req.Workflow.Annotations, nil, req.Workflow.Spec.Arguments.Parameters); err != nil {
+		return nil, sutils.ToStatusError(err, codes.InvalidArgument)
+	}
 	if err := prepareJobRun(req.Workflow, nil); err != nil {
 		return nil, sutils.ToStatusError(err, codes.InvalidArgument)
 	}
@@ -241,13 +245,25 @@ func (s *workflowServer) ListWorkflows(ctx context.Context, req *workflowpkg.Wor
 	// first fetch live workflows
 	wfs = append(wfs, liveWfList.Items...)
 
+	// The Runs page's explicit Live selector excludes every archive status.
+	// Skip all archive operations, including totals and continuation probes. A
+	// combined request must still report an archive error, never a partial total.
+	archive := s.wfArchive
+	for _, req := range options.LabelRequirements {
+		if req.Key() == common.LabelKeyWorkflowArchivingStatus &&
+			!req.Matches(labels.Set{req.Key(): "Archived"}) && !req.Matches(labels.Set{req.Key(): "Persisted"}) {
+			archive = sqldb.NullWorkflowArchive
+			break
+		}
+	}
+
 	// A count of the archive is only needed for a requested total. Continuation is learned from the
 	// pages themselves, one row at a time.
 	var archivedCount int64
 	if options.ShowRemainingItemCount {
 		// The total must be exact: the archive's optimized deep-offset count is an estimate, so the
 		// page's limit and offset are left out of the request.
-		archivedCount, err = s.wfArchive.CountWorkflows(ctx, options.WithOffset(0).WithLimit(0))
+		archivedCount, err = archive.CountWorkflows(ctx, options.WithOffset(0).WithLimit(0))
 		if err != nil {
 			return nil, sutils.ToStatusError(err, codes.Internal)
 		}
@@ -285,13 +301,13 @@ func (s *workflowServer) ListWorkflows(ctx context.Context, req *workflowpkg.Wor
 			// Read one row beyond the page, as for the live rows: an exact total is not requested, so
 			// the continuation is all this read has to learn. A zero or negative limit reads the whole
 			// archive, after which nothing can follow.
-			archivedWfList, err = s.wfArchive.ListWorkflows(ctx, archiveOptions.WithLimit(archivedLimit+1))
+			archivedWfList, err = archive.ListWorkflows(ctx, archiveOptions.WithLimit(archivedLimit+1))
 			if err != nil {
 				return nil, sutils.ToStatusError(err, codes.Internal)
 			}
 			archivedWfList, archivedHasMore = pageItems(archivedWfList, int64(archivedLimit))
 		} else {
-			archivedWfList, err = s.wfArchive.ListWorkflows(ctx, archiveOptions)
+			archivedWfList, err = archive.ListWorkflows(ctx, archiveOptions)
 			if err != nil {
 				return nil, sutils.ToStatusError(err, codes.Internal)
 			}
@@ -313,7 +329,7 @@ func (s *workflowServer) ListWorkflows(ctx context.Context, req *workflowpkg.Wor
 			// The live rows filled the page and ended at its last one, so the archive was not read:
 			// whether another page follows is the only thing a continuation still needs. Probe the
 			// archive for its first row instead of counting either source.
-			archivedHasMore, err = s.wfArchive.HasMoreWorkflows(ctx, options.WithOffset(0).WithLimit(0))
+			archivedHasMore, err = archive.HasMoreWorkflows(ctx, options.WithOffset(0).WithLimit(0))
 			if err != nil {
 				return nil, sutils.ToStatusError(err, codes.Internal)
 			}
@@ -1186,6 +1202,7 @@ func (s *workflowServer) SubmitWorkflow(ctx context.Context, req *workflowpkg.Wo
 	// jobAnnotations are the annotations of the submitted resource (the
 	// Job), copied onto the workflow below.
 	var jobAnnotations map[string]string
+	var defaults []wfv1.Parameter
 	switch req.ResourceKind {
 	case workflow.CronWorkflowKind, workflow.CronWorkflowSingular, workflow.CronWorkflowPlural, workflow.CronWorkflowShortName:
 		cronWf, err := wfClient.ArgoprojV1alpha1().CronWorkflows(req.Namespace).Get(ctx, req.ResourceName, metav1.GetOptions{})
@@ -1194,6 +1211,7 @@ func (s *workflowServer) SubmitWorkflow(ctx context.Context, req *workflowpkg.Wo
 		}
 		wf = common.ConvertCronWorkflowToWorkflow(cronWf)
 		jobAnnotations = cronWf.Annotations
+		defaults = cronWf.Spec.WorkflowSpec.Arguments.Parameters
 	case workflow.WorkflowTemplateKind, workflow.WorkflowTemplateSingular, workflow.WorkflowTemplatePlural, workflow.WorkflowTemplateShortName:
 		wftmpl, err := wfClient.ArgoprojV1alpha1().WorkflowTemplates(req.Namespace).Get(ctx, req.ResourceName, metav1.GetOptions{})
 		if err != nil {
@@ -1201,6 +1219,7 @@ func (s *workflowServer) SubmitWorkflow(ctx context.Context, req *workflowpkg.Wo
 		}
 		wf = common.NewWorkflowFromWorkflowTemplate(req.ResourceName, false)
 		jobAnnotations = wftmpl.Annotations
+		defaults = wftmpl.Spec.Arguments.Parameters
 	case workflow.ClusterWorkflowTemplateKind, workflow.ClusterWorkflowTemplateSingular, workflow.ClusterWorkflowTemplatePlural, workflow.ClusterWorkflowTemplateShortName:
 		cwftmpl, err := wfClient.ArgoprojV1alpha1().ClusterWorkflowTemplates().Get(ctx, req.ResourceName, metav1.GetOptions{})
 		if err != nil {
@@ -1208,6 +1227,7 @@ func (s *workflowServer) SubmitWorkflow(ctx context.Context, req *workflowpkg.Wo
 		}
 		wf = common.NewWorkflowFromWorkflowTemplate(req.ResourceName, true)
 		jobAnnotations = cwftmpl.Annotations
+		defaults = cwftmpl.Spec.Arguments.Parameters
 	default:
 		err := errors.Errorf(errors.CodeBadRequest, "Resource kind '%s' is not supported for submitting", req.ResourceKind)
 		err = sutils.ToStatusError(err, codes.InvalidArgument)
@@ -1258,6 +1278,9 @@ func (s *workflowServer) SubmitWorkflow(ctx context.Context, req *workflowpkg.Wo
 		if isJobControlAnnotation(key) {
 			delete(wf.Annotations, key)
 		}
+	}
+	if err := parameter.ValidateContract(jobAnnotations, defaults, wf.Spec.Arguments.Parameters); err != nil {
+		return nil, sutils.ToStatusError(err, codes.InvalidArgument)
 	}
 	if err := prepareJobRun(wf, jobAnnotations); err != nil {
 		return nil, sutils.ToStatusError(err, codes.InvalidArgument)

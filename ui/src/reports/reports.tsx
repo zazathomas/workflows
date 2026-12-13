@@ -1,6 +1,9 @@
 import {Page} from 'argo-ui/src/components/page/page';
 import {ChartOptions} from 'chart.js';
 
+import {Workflow} from '../shared/models';
+import {RetainedReport} from './retained-report';
+
 import 'chartjs-plugin-annotation';
 
 import * as React from 'react';
@@ -89,11 +92,12 @@ export function Reports({match, location, history}: RouteComponentProps<any>) {
     const [namespace, setNamespace] = useState<string>(nsUtils.getNamespace(match.params.namespace) || '');
     const [labels, setLabels] = useState((queryParams.get('labels') || '').split(',').filter(v => v !== ''));
     // internal state
-    const [charts, setCharts] = useState<Chart[]>();
+    const [sample, setSample] = useState<Workflow[]>();
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<Error>();
     const [darkMode, setDarkMode] = useState(() => document.body.classList.contains('modern-theme-dark'));
 
+    const charts: Chart[] = React.useMemo(() => sample && workflowsToChartData(sample, limit, darkMode), [sample, darkMode]);
     // save history
     useEffect(() => {
         if (isFirstRender.current) {
@@ -117,14 +121,14 @@ export function Reports({match, location, history}: RouteComponentProps<any>) {
 
     useEffect(() => {
         if (!namespace) {
-            setCharts(null);
+            setSample(null);
             setError(null);
             setLoading(false);
             return;
         }
 
         let cancelled = false;
-        setCharts(undefined);
+        setSample(undefined);
         setError(null);
         setLoading(true);
         (async () => {
@@ -137,9 +141,8 @@ export function Reports({match, location, history}: RouteComponentProps<any>) {
                     'items.status.finishedAt',
                     'items.status.resourcesDuration'
                 ]);
-                const newCharts = workflowsToChartData(list.items || [], limit, darkMode);
                 if (!cancelled) {
-                    setCharts(newCharts);
+                    setSample(list.items || []);
                     setError(null);
                 }
             } catch (newError) {
@@ -153,7 +156,7 @@ export function Reports({match, location, history}: RouteComponentProps<any>) {
         return () => {
             cancelled = true;
         };
-    }, [namespace, labels.toString(), darkMode]); // referential equality, so use values, not refs
+    }, [namespace, labels.toString()]); // referential equality, so use values, not refs
 
     useCollectEvent('openedReports');
 
@@ -173,11 +176,14 @@ export function Reports({match, location, history}: RouteComponentProps<any>) {
                     {title: 'Reports', path: uiUrl('reports')},
                     {title: namespace, path: uiUrl('reports/' + namespace)}
                 ]
-            }}>
+            }}
+        >
             <PageHero title='Reports' subtitle='Compare runtimes and resource consumption across your most recently completed runs.' pills={heroPills} />
             <div>
                 <ReportFilters namespace={namespace} labels={labels} onChange={onChange} />
                 <div className='filter-bar__results'>
+                    {namespace && <RetainedReport key={namespace + ':' + labels.join(',')} namespace={namespace} labels={labels} />}
+                    {namespace && <h2>Chart sample: completions among the latest {limit} retrieved runs</h2>}
                     <ErrorNotice error={error} />
                     {loading ? (
                         <p role='status'>Loading workflow report…</p>
@@ -220,7 +226,8 @@ export function Reports({match, location, history}: RouteComponentProps<any>) {
                                             ) : (
                                                 <div
                                                     role='img'
-                                                    aria-label={`${isResourcesChart ? 'Resource consumption' : 'Workflow duration'} chart for ${chart.data.labels.length} workflows`}>
+                                                    aria-label={`${isResourcesChart ? 'Resource consumption' : 'Workflow duration'} chart for ${chart.data.labels.length} workflows`}
+                                                >
                                                     <Bar
                                                         data={chart.data}
                                                         options={chart.options}

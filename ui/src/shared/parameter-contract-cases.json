@@ -1,0 +1,21 @@
+[
+    {"name": "integer \"9223372036854775807\"", "rules": {"x": {"type": "integer"}}, "answers": ["x=9223372036854775807"], "valid": true},
+    {"name": "integer \"-9223372036854775808\"", "rules": {"x": {"type": "integer"}}, "answers": ["x=-9223372036854775808"], "valid": true},
+    {"name": "integer \"+0007\"", "rules": {"x": {"type": "integer"}}, "answers": ["x=+0007"], "valid": true},
+    {"name": "integer \"0\"", "rules": {"x": {"type": "integer"}}, "answers": ["x=0"], "valid": true},
+    {"name": "integer \"\"", "rules": {"x": {"type": "integer"}}, "answers": ["x="], "valid": true},
+    {"name": "integer \"9223372036854775808\"", "rules": {"x": {"type": "integer"}}, "answers": ["x=9223372036854775808"], "valid": false},
+    {"name": "integer \"-9223372036854775809\"", "rules": {"x": {"type": "integer"}}, "answers": ["x=-9223372036854775809"], "valid": false},
+    {"name": "integer \"1.0\"", "rules": {"x": {"type": "integer"}}, "answers": ["x=1.0"], "valid": false},
+    {"name": "integer \"1e3\"", "rules": {"x": {"type": "integer"}}, "answers": ["x=1e3"], "valid": false},
+    {"name": "integer \" 1\"", "rules": {"x": {"type": "integer"}}, "answers": ["x= 1"], "valid": false},
+    {"name": "integer \"1 \"", "rules": {"x": {"type": "integer"}}, "answers": ["x=1 "], "valid": false},
+    {"name": "unknown type", "rules": {"x": {"type": "bogus"}}, "valid": false, "answers": ["x="]},
+    {"name": "missing references", "rules": {"x": {"type": "reference"}}, "valid": false, "answers": ["x="]},
+    {"name": "optional reference", "rules": {"x": {"type": "reference", "enum": ["build"]}}, "valid": true, "answers": ["x="]},
+    {"name": "unknown field", "rules": {"x": {"some": "field"}}, "valid": false, "answers": ["x="]},
+    {"name": "required", "rules": {"x": {"required": true}}, "valid": false, "answers": ["x="]},
+    {"name": "optional", "rules": {"x": {"enum": ["a"]}}, "valid": true, "answers": ["x="]},
+    {"name": "dependent", "rules": {"x": {"dependsOn": "parent", "choices": {"us": ["a"]}}}, "valid": true, "answers": ["parent=us", "x=a"]},
+    {"name": "stale", "rules": {"x": {"dependsOn": "parent", "choices": {"us": ["a"]}}}, "valid": false, "answers": ["parent=eu", "x=a"]}
+]

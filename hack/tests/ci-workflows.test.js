@@ -177,10 +177,18 @@ test('UI unit/lint and Playwright browser tests run in parallel with matching co
 test('baseline CI matches both reference architectures and rejects incompatible comparisons', () => {
     const job = workflow('phase1-baseline.yaml').jobs.baseline;
     for (const profile of ['smoke', 'full']) {
-        const ref = JSON.parse(fs.readFileSync(path.join(root, 'hack/phase1-baseline/results', profile, 'server-workflow.json'), 'utf8'));
+        const ref = JSON.parse(fs.readFileSync(path.join(root, 'hack/phase2-baseline/results', profile, 'server-workflow.json'), 'utf8'));
         assert.equal(ref.environment.platform, 'linux/arm64');
+        const compact = ref.workloads.filter(w => w.dimensions.fields?.startsWith('compact'));
+        assert.ok(compact.length >= 3);
+        for (const page of compact) {
+            for (const [name, expected] of Object.entries({projection_reads: 1, full_row_reads: 0, offload_rows_decoded: 0})) {
+                assert.equal(page.metrics.find(metric => metric.name === name).all.mean, expected);
+            }
+        }
     }
     assert.equal(job['runs-on'], 'ubuntu-24.04-arm');
+    assert.ok(commands(job).includes('hack/phase2-baseline/results/'));
     assert.match(commands(job), /--require-comparable/);
 });
 

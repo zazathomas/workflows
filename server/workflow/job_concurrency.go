@@ -299,7 +299,7 @@ func setReplaceWarning(wf *wfv1.Workflow, message string) {
 	if wf.Annotations == nil {
 		wf.Annotations = map[string]string{}
 	}
-	wf.Annotations[ReplaceWarningAnnotation] = message
+	wf.Annotations[ReplaceWarningAnnotation] = boundMessage(message)
 }
 
 // summarizeRunNames lists the names it was given and says how many runs the
@@ -328,11 +328,12 @@ func boundMessage(message string) string {
 	if len(message) <= jobConflictMessageLimit {
 		return message
 	}
-	cut := jobConflictMessageLimit
+	const suffix = " (truncated)"
+	cut := jobConflictMessageLimit - len(suffix)
 	for cut > 0 && !utf8.RuneStart(message[cut]) {
 		cut--
 	}
-	return message[:cut] + " (truncated)"
+	return message[:cut] + suffix
 }
 
 // withLogger makes sure the context carries a logger.

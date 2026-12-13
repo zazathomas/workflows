@@ -4,7 +4,36 @@ This page records what was verified for [Phase 2 of the assessment](../argo-asse
 It links the automated checks that substantiate each checked item.
 It does not repeat the operator guidance; follow the linked guide for configuration and rollback.
 
-## Tested revision and environment
+## Remediation reference
+
+The [new reports](../hack/phase2-baseline/results/) measure the working tree based on `fbff4a6`, not the unmodified commit.
+Both record `tree: dirty` and production source digest `sha256:1100c9176199ef772063b99bd2f496849a93cb12a8277d1e1363bfc4e3c21014`.
+The original Phase 1 reference remains unchanged.
+CI now compares like-for-like against the expanded Phase 2 profiles and validates both generations.
+Re-run on the release commit before treating timings as production evidence.
+
+| Profile | Workloads | Correctness checks |
+| --- | ---: | ---: |
+| Smoke | 39 | 88 |
+| Full | 120 | 270 |
+
+At 10,000 workflows the cluster-wide 100-row compact page took 4.54 ms p95 on the first page and 13.50 ms deep in the list.
+The exact-total variant took 16.54 ms p95.
+Each compact request used one projection, zero full-row reads and zero offload decodes.
+The older summary mask selects all metadata and deliberately exercises the full-row fallback; it is not a compact projection benchmark.
+The store also measures first and deep run-view keyset reads separately.
+
+First claims skip previous-attempt cleanup, returning the single-worker claim and completion workload to 16 SQL statements instead of 19.
+The shared workloads exceeded ten Phase 1 thresholds, all for per-namespace offload calls.
+On the cluster-wide 64-node workload the first and deep pages used seven calls each but decoded only 19 and 17 rows respectively instead of 2,000.
+The in-memory fixture does not measure SQL network latency.
+
+The remediation also exercised the shared page persistence check against disposable PostgreSQL 17.4 and MySQL 8.4 databases, including migration, multiple chunks, missing pairs, namespace isolation, unlabeled workflow archival, exact count and continuation.
+The PostgreSQL broker suite covers migration, key rotation rollback and preserving independent executions across job retention.
+The mock browser suite covers an explicit switch to live runs during an archive failure.
+The Kind profile deployment check is separate and still requires a cluster run.
+
+## Original tested revision and environment
 
 | Field | Value |
 | --- | --- |
@@ -168,7 +197,7 @@ Advisory flags to re-measure before drawing a conclusion:
 
 - Run `bash hack/phase2-check.sh compatibility` at the release revision, covering the repository-wide Go suite, `make test-hack`, `./persist/sqldb/...` and the disposable-database broker suite.
 - Re-run the full Phase 1 profile at the release revision on an idle ARM64 machine and compare it with `--strict`; treat the smoke flags above as open until then.
-- Exercise the offload pair read against PostgreSQL and MySQL archive schemas, and the archive counting path against a real archive database.
+- Repeat the database tests against your deployment’s database versions and production-scale fixtures.
 - Canary one namespace or pool: compare queue age, lock wait, SQL statements per claim, error rate and database load with the baseline before scaling.
 - Apply each profile to a disposable cluster and check probes, network policy, TLS, quota and a claim/result cycle; keep the HA claim provisional until the Phase 4 tests pass.
 - Run the audit migration and the 30-day pruning on a copy of a production database, then rehearse the documented rollback.

@@ -194,6 +194,7 @@ func TestPostgresTitleSearch(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { proxy.Close() })
 	require.NoError(t, Migrate(ctx, proxy.Session(ctx), "test", "argo_workflows", proxy.DBType()))
+	testPagePersistence(t, proxy)
 	sess := proxy.Session(ctx)
 
 	t.Run("TestMigration", func(t *testing.T) {

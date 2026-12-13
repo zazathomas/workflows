@@ -216,6 +216,7 @@ var requiredMetrics = map[string][]string{
 	"watch_gap":       {"native_watch_requests", "hub_served_watches", "events_replayed"},
 	"watch_current":   {"native_watch_requests", "hub_served_watches"},
 	"store_list_page": {"rows_returned"},
+	"store_cursor":    {"rows_returned"},
 	"store_list_all":  {"rows_returned"},
 	"store_count":     nil,
 	"store_by_uid":    {"rows_returned"},

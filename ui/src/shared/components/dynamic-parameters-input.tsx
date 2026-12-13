@@ -2,6 +2,7 @@ import * as React from 'react';
 import {useEffect, useRef, useState} from 'react';
 
 import {Parameter} from '../models';
+import {choices, Contract} from '../parameter-contract';
 import {ParameterSource, ParameterSources} from '../parameter-sources';
 import {services} from '../services';
 import {ParameterDescription} from './parameter-description';
@@ -12,6 +13,8 @@ import './dynamic-parameters-input.scss';
 interface Props {
     parameters: Parameter[];
     sources: ParameterSources;
+    contract?: Contract;
+    resolvedValues?: Record<string, string>;
     namespace: string;
     templateKind: 'WorkflowTemplate' | 'ClusterWorkflowTemplate';
     templateName: string;
@@ -48,6 +51,16 @@ function isRequired(parameter: Parameter): boolean {
     return parameter.default === undefined && parameter.value === undefined;
 }
 
+export function dependentNames(changed: string[], contract: Contract, sources: ParameterSources) {
+    const affected = new Set(changed);
+    for (const parent of affected) {
+        for (const [name, rule] of Object.entries(contract)) if (rule.dependsOn === parent) affected.add(name);
+        for (const [name, source] of Object.entries(sources)) if (getSourceDependencyNames(source).includes(parent)) affected.add(name);
+    }
+    changed.forEach(name => affected.delete(name));
+    return affected;
+}
+
 export function DynamicParametersInput(props: Props) {
     const [options, setOptions] = useState<Record<string, Option[]>>({});
     const [errors, setErrors] = useState<Record<string, string>>({});
@@ -59,14 +72,12 @@ export function DynamicParametersInput(props: Props) {
     const previousKeys = useRef<Record<string, string>>({});
 
     useEffect(() => () => Object.values(inFlight.current).forEach(entry => entry.controller.abort()), []);
-    const parameterValuesKey = JSON.stringify(props.parameters.map(parameter => [parameter.name, getValueFromParameter(parameter) || '']));
+    const currentValues = props.resolvedValues ?? Object.fromEntries(props.parameters.map(parameter => [parameter.name, getValueFromParameter(parameter) || '']));
+    const parameterValuesKey = JSON.stringify(currentValues);
 
     useEffect(() => {
         let cancelled = false;
-        const values = props.parameters.reduce<Record<string, string>>((result, parameter) => {
-            result[parameter.name] = getValueFromParameter(parameter) || '';
-            return result;
-        }, {});
+        const values = currentValues;
         const sourceEntries = Object.entries(props.sources);
         for (const name of Object.keys(inFlight.current)) {
             if (!(name in props.sources)) {
@@ -110,7 +121,8 @@ export function DynamicParametersInput(props: Props) {
             }
             if (!entry) {
                 const controller = new AbortController();
-                const load = () => services.parameterOptions.get(source, values, props.namespace, props.templateKind, props.templateName, name, controller.signal);
+                const dependencies = Object.fromEntries(getSourceDependencyNames(source).map(dep => [dep, values[dep]]));
+                const load = () => services.parameterOptions.get(source, dependencies, props.namespace, props.templateKind, props.templateName, name, controller.signal);
                 const promise =
                     previous && previous !== key && getSourceDependencyNames(source).length > 0
                         ? new Promise<Option[]>((resolve, reject) => {
@@ -177,19 +189,8 @@ export function DynamicParametersInput(props: Props) {
     }, [parameterValuesKey, props.namespace, props.templateKind, props.templateName, props.sources, refreshKeys]);
 
     function onParameterChange(parameter: Parameter, value: string) {
-        const cleared = new Set([parameter.name]);
-        let changed = true;
-        while (changed) {
-            changed = false;
-            Object.entries(props.sources).forEach(([name, source]) => {
-                if (!cleared.has(name) && getSourceDependencyNames(source).some(dependency => cleared.has(dependency))) {
-                    cleared.add(name);
-                    changed = true;
-                }
-            });
-        }
-
-        const clearedDependents = Array.from(cleared).filter(name => name !== parameter.name);
+        const cleared = dependentNames([parameter.name], props.contract || {}, props.sources);
+        const clearedDependents = Array.from(cleared);
         if (clearedDependents.length > 0) {
             setAnnouncement(`Cleared dependent values: ${clearedDependents.join(', ')}`);
         }
@@ -209,19 +210,22 @@ export function DynamicParametersInput(props: Props) {
             </span>
             {props.parameters.map((parameter, index) => {
                 const source = props.sources[parameter.name];
-                const sourceOptions = options[parameter.name];
+                const rule = props.contract?.[parameter.name];
+                const allowed = choices(rule, currentValues);
+                const sourceOptions = allowed?.map(v => ({label: v, value: v})) ?? options[parameter.name];
                 const value = getValueFromParameter(parameter) || '';
                 const inputId = `workflow-parameter-${parameter.name}-${index}`;
                 const descriptionId = `${inputId}-description`;
                 const errorId = `${inputId}-error`;
                 const isLoading = !!loading[parameter.name];
-                const required = isRequired(parameter);
-                const hasSourceSelect = !!source && sourceOptions !== undefined && !errors[parameter.name];
+                const required = rule ? !!rule.required : isRequired(parameter);
+                const hasSourceSelect = !!allowed || (!!source && sourceOptions !== undefined && !errors[parameter.name]);
                 return (
                     <div key={parameter.name + '_' + index} style={{marginBottom: 14}}>
                         <div className='parameter-label'>
                             <label htmlFor={inputId}>
                                 {parameter.name}
+                                {rule?.type === 'integer' && ' (integer)'}
                                 {required && <span> (required)</span>}
                             </label>
                             <ParameterDescription id={descriptionId} description={parameter.description} />
@@ -231,11 +235,14 @@ export function DynamicParametersInput(props: Props) {
                                 id={inputId}
                                 className='argo-field'
                                 value={value}
-                                disabled={isLoading}
+                                name={parameter.name}
+                                required={!!rule?.required}
+                                disabled={!allowed && isLoading}
                                 aria-busy={isLoading}
                                 aria-required={required}
                                 aria-describedby={[parameter.description ? descriptionId : null, errors[parameter.name] ? errorId : null].filter(Boolean).join(' ') || undefined}
-                                onChange={event => onParameterChange(parameter, event.target.value)}>
+                                onChange={event => onParameterChange(parameter, event.target.value)}
+                            >
                                 <option value=''>{isLoading ? 'Loading options...' : 'Select a value...'}</option>
                                 {sourceOptions.map(option => (
                                     <option key={`${option.value}/${option.label}`} value={option.value}>
@@ -250,7 +257,8 @@ export function DynamicParametersInput(props: Props) {
                                 value={value}
                                 aria-required={required}
                                 aria-describedby={parameter.description ? descriptionId : undefined}
-                                onChange={event => onParameterChange(parameter, event.target.value)}>
+                                onChange={event => onParameterChange(parameter, event.target.value)}
+                            >
                                 {parameter.enum.map(enumValue => (
                                     <option key={enumValue} value={enumValue}>
                                         {enumValue}
@@ -259,6 +267,9 @@ export function DynamicParametersInput(props: Props) {
                             </select>
                         ) : (
                             <textarea
+                                name={parameter.name}
+                                required={!!rule?.required}
+                                inputMode={rule?.type === 'integer' ? 'numeric' : undefined}
                                 id={inputId}
                                 className='argo-field'
                                 value={value}
@@ -283,7 +294,8 @@ export function DynamicParametersInput(props: Props) {
                                     type='button'
                                     className='argo-button argo-button--secondary'
                                     disabled={isLoading}
-                                    onClick={() => setRefreshKeys(current => ({...current, [parameter.name]: (current[parameter.name] || 0) + 1}))}>
+                                    onClick={() => setRefreshKeys(current => ({...current, [parameter.name]: (current[parameter.name] || 0) + 1}))}
+                                >
                                     <i className='fa fa-sync-alt' aria-hidden='true' /> Refresh options
                                 </button>
                             </div>

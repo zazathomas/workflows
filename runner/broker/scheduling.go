@@ -25,6 +25,7 @@ const (
 	reasonCredentialUnavailable = "credential-unavailable"
 	// reasonRetryDelayed: the job is waiting for a retry time the broker set.
 	reasonRetryDelayed = "retry-delayed"
+	reasonManualRetry  = "manual-retry"
 )
 
 // schedulingReasons is the complete set of explanations. A fleet snapshot
@@ -37,6 +38,7 @@ var schedulingReasons = []string{
 	reasonPoolFull,
 	reasonCredentialUnavailable,
 	reasonRetryDelayed,
+	reasonManualRetry,
 }
 
 // schedulingCounters aggregates the broker's own scheduling measurements for

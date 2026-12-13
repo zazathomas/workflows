@@ -856,6 +856,12 @@ func envList(job *api.JobSpec) []string {
 	if job.IdentityToken != "" {
 		env = append(env, api.IdentityTokenEnv+"="+job.IdentityToken)
 	}
+	if job.OperationID != "" && job.AttemptID != "" {
+		env = slices.DeleteFunc(env, func(v string) bool {
+			return strings.HasPrefix(v, "ARGO_OPERATION_ID=") || strings.HasPrefix(v, "ARGO_ATTEMPT_ID=")
+		})
+		env = append(env, "ARGO_OPERATION_ID="+job.OperationID, "ARGO_ATTEMPT_ID="+job.AttemptID)
+	}
 	return env
 }
 

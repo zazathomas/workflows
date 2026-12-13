@@ -43,14 +43,14 @@ func request(token string) *http.Request {
 }
 
 func TestAdminScopesAreKnown(t *testing.T) {
-	assert.Equal(t, []Scope{"fleet:read", "fleet:write", "credentials:read", "credentials:write", "logs:read", "tokens:write", "audit:read"}, AdminScopes)
+	assert.Equal(t, []Scope{"fleet:read", "fleet:write", "credentials:read", "credentials:write", "logs:read", "tokens:write", "audit:read", "retry:write"}, AdminScopes)
 	for _, scope := range AdminScopes {
 		set, err := scopesOf([]Scope{scope})
 		require.NoError(t, err)
 		assert.True(t, set.has(scope), scope)
 		assert.False(t, set.has(Scope("admin")), "an unknown scope is never held")
 	}
-	assert.Equal(t, scopeSet(127), allScopes())
+	assert.Equal(t, scopeSet(255), allScopes())
 	_, err := scopesOf(nil)
 	require.ErrorContains(t, err, "lists no scope")
 	_, err = scopesOf([]Scope{ScopeFleetRead, "fleet:admin"})
@@ -244,6 +244,8 @@ func TestAdminRoute(t *testing.T) {
 		{http.MethodGet, "fleet", ScopeFleetRead, 0},
 		{http.MethodPost, "fleet", "", http.StatusMethodNotAllowed},
 		{http.MethodGet, "logs", ScopeLogsRead, 0},
+		{http.MethodGet, "attempts", ScopeLogsRead, 0},
+		{http.MethodPost, "attempts", "", http.StatusMethodNotAllowed},
 		{http.MethodPost, "logs", "", http.StatusMethodNotAllowed},
 		{http.MethodGet, "credentials", ScopeCredentialsRead, 0},
 		{http.MethodGet, "credentials/registry", ScopeCredentialsRead, 0},
@@ -251,6 +253,7 @@ func TestAdminRoute(t *testing.T) {
 		{http.MethodDelete, "credentials/registry", ScopeCredentialsWrite, 0},
 		{http.MethodPost, "credentials", "", http.StatusMethodNotAllowed},
 		{http.MethodPatch, "credentials/registry", "", http.StatusMethodNotAllowed},
+		{http.MethodPost, "retry", ScopeRetryWrite, 0},
 		{http.MethodPost, "workers/r-0123456789abcdef0123456789abcdef/drain", ScopeFleetWrite, 0},
 		{http.MethodPost, "workers/r-0123456789abcdef0123456789abcdef/revoke", ScopeFleetWrite, 0},
 		{http.MethodGet, "workers/r-0123456789abcdef0123456789abcdef/drain", "", http.StatusMethodNotAllowed},

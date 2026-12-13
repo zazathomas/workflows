@@ -7,8 +7,9 @@ import {ANNOTATION_RUN_MESSAGE} from '../../shared/annotations';
 import {uiUrl} from '../../shared/base';
 import {Select} from '../../shared/components/accessible-select';
 import {ArtifactsInput, ArtifactUploadResponse} from '../../shared/components/artifacts-input';
-import {DynamicParametersInput} from '../../shared/components/dynamic-parameters-input';
+import {dependentNames, DynamicParametersInput} from '../../shared/components/dynamic-parameters-input';
 import {ErrorNotice} from '../../shared/components/error-notice';
+import {JobOperations} from '../../shared/components/job-operations';
 import {getValueFromParameter, ParametersInput} from '../../shared/components/parameters-input';
 import {SurveyForm} from '../../shared/components/survey-form';
 import {TagsInput} from '../../shared/components/tags-input/tags-input';
@@ -16,6 +17,7 @@ import {TextInput} from '../../shared/components/text-input';
 import {Context} from '../../shared/context';
 import {getWorkflowParametersFromQuery} from '../../shared/get_workflow_params';
 import {Artifact, Parameter, Template} from '../../shared/models';
+import {parseContract, validateAnswers} from '../../shared/parameter-contract';
 import {parseParameterSources} from '../../shared/parameter-sources';
 import {RunActionContext} from '../../shared/run-action-context';
 import {ACTION_CONTAINER_ANNOTATION, ACTION_MARKER_ANNOTATION, configFromAnnotations, submitAnnotations} from '../../shared/run-actions';
@@ -84,6 +86,10 @@ export function SubmitWorkflowPanel(props: Props) {
     const [uploadingArtifacts, setUploadingArtifacts] = useState<Set<string>>(new Set());
     const [message, setMessage] = useState('');
     const errorRef = useRef<HTMLDivElement>(null);
+    const contract = useMemo(
+        () => parseContract(props.templateAnnotations, new Set(props.workflowParameters.map(p => p.name))),
+        [props.templateAnnotations, props.workflowParameters]
+    );
     const parameterSources = useMemo(() => parseParameterSources(props.templateAnnotations), [props.templateAnnotations]);
     // the launch form ("survey") declared on the Job; answers become parameters
     const surveyQuestions = useMemo(() => parseSurvey(props.templateAnnotations), [props.templateAnnotations]);
@@ -142,8 +148,38 @@ export function SubmitWorkflowPanel(props: Props) {
         }));
     }, [templates]);
 
+    // Resolve once for both dependent selectors and submission. Survey inputs
+    // own their keys; entrypoint overrides win when names overlap.
+    const surveyedParameters = workflowParameters.filter(p => !askedQuestions.some(question => question.name === p.name));
+    const valuesOf = (items: Parameter[]) => Object.fromEntries(items.filter(p => getValueFromParameter(p) !== undefined).map(p => [p.name, String(getValueFromParameter(p))]));
+    function resolved(workflow: Parameter[], survey: Record<string, string>, entry: Parameter[]): Record<string, string> {
+        const result = valuesOf(workflow);
+        for (const q of askedQuestions) {
+            if (survey[q.name] !== undefined && survey[q.name] !== '') result[q.name] = survey[q.name];
+            else delete result[q.name];
+        }
+        return {...result, ...valuesOf(entry)};
+    }
+    const resolvedValues = resolved(workflowParameters, surveyAnswers, parameters);
+    const selectorValues = {...resolvedValues};
+    // Remote source dependencies can travel in the query string.
+    for (const question of askedQuestions) if (question.type === 'password') delete selectorValues[question.name];
+    function changeAnswers(workflow = workflowParameters, survey = surveyAnswers, entry = parameters) {
+        const next = resolved(workflow, survey, entry);
+        const changed = [...new Set([...Object.keys(next), ...Object.keys(resolvedValues)])].filter(k => resolvedValues[k] !== next[k]);
+        const clear = dependentNames(changed, contract || {}, parameterSources);
+        const reset = (items: Parameter[]) => items.map(p => (clear.has(p.name) ? {...p, value: ''} : p));
+        const answers = {...survey};
+        clear.forEach(name => {
+            if (Object.hasOwn(answers, name)) answers[name] = '';
+        });
+        setSurveyAnswers(answers);
+        setWorkflowParameters(reset(workflow));
+        setParameters(reset(entry));
+    }
+
     async function submit() {
-        if (isSubmitting || uploadingArtifacts.size > 0) {
+        if (!contract || isSubmitting || uploadingArtifacts.size > 0) {
             return;
         }
         if (!surveyValid) {
@@ -162,11 +198,7 @@ export function SubmitWorkflowPanel(props: Props) {
             if (props.templateAnnotations?.[ACTION_MARKER_ANNOTATION] && !actionConfig) {
                 throw new Error('Invalid run action marker or container in the Job template.');
             }
-            // survey answers override the template's parameter defaults
-            const answered = new Set(askedQuestions.map(question => question.name));
-            const answerParameters = askedQuestions
-                .filter(question => surveyAnswers[question.name] !== undefined && surveyAnswers[question.name] !== '')
-                .map(question => `${question.name}=${surveyAnswers[question.name]}`);
+
             // the annotations option is a comma-separated k=v list, so commas
             // and newlines cannot be stored in the run message
             const trimmedMessage = message
@@ -177,13 +209,11 @@ export function SubmitWorkflowPanel(props: Props) {
             const messageAnnotation = trimmedMessage ? `${ANNOTATION_RUN_MESSAGE}=${trimmedMessage}` : undefined;
             const actionAnnotations = actionConfig ? submitAnnotations(actionConfig) : undefined;
             const annotations = [messageAnnotation, actionAnnotations].filter(Boolean).join(',') || undefined;
+            const answers = Object.entries(resolvedValues).map(([name, value]) => name + '=' + value);
+            validateAnswers(contract, answers);
             const submitted = await services.workflows.submit(props.kind, props.name, props.namespace, {
                 entryPoint: entrypoint === workflowEntrypoint ? null : entrypoint,
-                parameters: [
-                    ...workflowParameters.filter(p => !answered.has(p.name) && getValueFromParameter(p) !== undefined).map(p => p.name + '=' + getValueFromParameter(p)),
-                    ...answerParameters,
-                    ...parameters.filter(p => getValueFromParameter(p) !== undefined).map(p => p.name + '=' + getValueFromParameter(p))
-                ],
+                parameters: answers,
                 labels: labels.join(','),
                 annotations,
                 artifacts: artifactOverrides.length > 0 ? artifactOverrides : undefined
@@ -221,8 +251,6 @@ export function SubmitWorkflowPanel(props: Props) {
         }
     }
 
-    const surveyedParameters = workflowParameters.filter(p => !askedQuestions.some(question => question.name === p.name));
-
     return (
         <form className='console-form submit-workflow-panel' onSubmit={handleFormSubmit} onKeyDown={handleKeyDown} noValidate>
             <header className='console-form__header'>
@@ -236,6 +264,7 @@ export function SubmitWorkflowPanel(props: Props) {
                 </div>
             </header>
 
+            {!contract && <div role='alert'>Invalid parameter contract. Ask the Job owner to correct the template before running it.</div>}
             {error && (
                 <div ref={errorRef} tabIndex={-1}>
                     <ErrorNotice error={error} />
@@ -268,7 +297,7 @@ export function SubmitWorkflowPanel(props: Props) {
                     <legend className='console-form__legend'>Form</legend>
                     <p className='console-form__lead'>Answer the form questions; your answers are passed to the job as parameters.</p>
                     <div className='console-form__card'>
-                        <SurveyForm questions={askedQuestions} answers={surveyAnswers} onChange={setSurveyAnswers} />
+                        <SurveyForm questions={askedQuestions} answers={surveyAnswers} onChange={next => changeAnswers(workflowParameters, next)} />
                     </div>
                 </fieldset>
             )}
@@ -278,19 +307,21 @@ export function SubmitWorkflowPanel(props: Props) {
                 <p className='console-form__lead'>Values shown initially come from the template or the submission link. Review them before running.</p>
                 <div className='console-form__card'>
                     {surveyedParameters.length > 0 &&
-                        (Object.keys(parameterSources).length > 0 ? (
+                        (Object.keys(parameterSources).length > 0 || Object.keys(contract || {}).length > 0 ? (
                             <DynamicParametersInput
                                 namespace={props.namespace}
                                 templateKind={props.kind}
                                 templateName={props.name}
                                 parameters={surveyedParameters}
                                 sources={parameterSources}
-                                onChange={setWorkflowParameters}
+                                contract={contract || {}}
+                                resolvedValues={selectorValues}
+                                onChange={next => changeAnswers(next)}
                             />
                         ) : (
-                            <ParametersInput parameters={surveyedParameters} onChange={setWorkflowParameters} />
+                            <ParametersInput parameters={surveyedParameters} onChange={next => changeAnswers(next)} />
                         ))}
-                    {parameters.length > 0 && <ParametersInput parameters={parameters} onChange={setParameters} />}
+                    {parameters.length > 0 && <ParametersInput parameters={parameters} onChange={next => changeAnswers(workflowParameters, surveyAnswers, next)} />}
                     {workflowParameters.length === 0 && parameters.length === 0 && <span className='console-form__empty'>No parameters</span>}
                 </div>
             </fieldset>
@@ -355,7 +386,7 @@ export function SubmitWorkflowPanel(props: Props) {
                                 onChange={selected => {
                                     const selectedTemp = templates.find(t => t.name === selected.value);
                                     setEntrypoint(selected.value);
-                                    setParameters(selectedTemp?.inputs?.parameters || []);
+                                    changeAnswers(workflowParameters, surveyAnswers, selectedTemp?.inputs?.parameters || []);
                                 }}
                             />
                         </div>
@@ -363,6 +394,7 @@ export function SubmitWorkflowPanel(props: Props) {
                 </div>
             </fieldset>
 
+            <JobOperations key={props.namespace} namespace={props.namespace} kind={props.kind} name={props.name} />
             <div key='review' className='console-form__review submit-workflow-panel__review' role='group' aria-label='Submission summary'>
                 <h4>Review</h4>
                 <p>Template: {props.name}</p>
@@ -386,7 +418,12 @@ export function SubmitWorkflowPanel(props: Props) {
                             Cancel
                         </button>
                     )}
-                    <button type='submit' className='argo-button argo-button--base' disabled={isSubmitting || uploadingArtifacts.size > 0 || !surveyValid} aria-busy={isSubmitting}>
+                    <button
+                        type='submit'
+                        className='argo-button argo-button--base'
+                        disabled={!contract || isSubmitting || uploadingArtifacts.size > 0 || !surveyValid}
+                        aria-busy={isSubmitting}
+                    >
                         <i className='fa fa-play' aria-hidden='true' /> {isSubmitting ? 'Starting...' : uploadingArtifacts.size > 0 ? 'Uploading...' : 'Run job'}
                     </button>
                 </div>

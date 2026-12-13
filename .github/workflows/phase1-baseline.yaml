@@ -1,10 +1,11 @@
-name: Phase 1 baseline
+name: Workflow and broker baseline
 
 on:
   pull_request:
     paths:
       - '.github/workflows/phase1-baseline.yaml'
       - 'hack/phase1-baseline/**'
+      - 'hack/phase2-baseline/**'
       - 'server/workflow/**'
       - 'runner/broker/**'
       - 'persist/sqldb/**'
@@ -39,7 +40,7 @@ jobs:
       - name: Report changes without gating on timing
         shell: bash
         run: |
-          reference="hack/phase1-baseline/results/$PROFILE"
+          reference="hack/phase2-baseline/results/$PROFILE"
           bash hack/phase1-baseline/run.sh compare "$reference" \
             dist/phase1 --require-comparable |
             tee dist/phase1/comparison.txt

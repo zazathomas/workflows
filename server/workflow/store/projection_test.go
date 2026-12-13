@@ -57,6 +57,43 @@ func TestListWorkflowProjectionsMatchesFullList(t *testing.T) {
 	}
 }
 
+func TestSQLiteTimeFilters(t *testing.T) {
+	s, err := NewSQLiteStore(instanceid.NewService("my-instanceid"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = s.Close() })
+	ctx := logging.TestContext(t.Context())
+	at := time.Date(2026, 3, 1, 15, 0, 0, 500000000, time.UTC)
+	wf := generateWorkflow(at, 0)
+	wf.Status.StartedAt = metav1.NewTime(at)
+	require.NoError(t, s.Add(wf))
+	missing := generateWorkflow(at, 1)
+	missing.Status.FinishedAt = metav1.Time{}
+	require.NoError(t, s.Add(missing))
+	for _, tc := range []struct {
+		selector, after, before string
+		want                    int
+	}{
+		{"spec.startedAt>2026-03-01T18:00:00Z", "", "", 0},
+		{"spec.startedAt<2026-03-01T18:00:00Z", "", "", 1},
+		{"spec.startedAt>2026-03-01T16:00:00.5+01:00,spec.startedAt<2026-03-01T15:00:00.5Z", "", "", 1},
+		{"spec.startedAt<2026-03-01T15:00:00.499Z", "", "", 0},
+		{"", "2026-03-01T16:00:00.5+01:00", "2026-03-01T15:00:00.5Z", 1},
+		{"", "2026-03-01T15:00:00.501Z", "", 0},
+		{"", "", "2026-03-01T15:00:00.499Z", 0},
+	} {
+		opts := metav1.ListOptions{FieldSelector: tc.selector, Limit: 10}
+		full, err := s.ListWorkflows(ctx, "argo", "", tc.after, tc.before, opts)
+		require.NoError(t, err)
+		proj, err := s.ListWorkflowProjections(ctx, "argo", "", tc.after, tc.before, opts)
+		require.NoError(t, err)
+		count, err := s.CountWorkflows(ctx, "argo", "", tc.after, tc.before, opts)
+		require.NoError(t, err)
+		require.Len(t, full.Items, tc.want, "%+v", tc)
+		require.Len(t, proj, tc.want, "%+v", tc)
+		require.EqualValues(t, tc.want, count, "%+v", tc)
+	}
+}
+
 func requireSameProjection(t *testing.T, full, projected wfv1.Workflow) {
 	t.Helper()
 	assert.Equal(t, full.UID, projected.UID)

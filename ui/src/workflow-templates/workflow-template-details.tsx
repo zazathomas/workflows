@@ -7,6 +7,7 @@ import {RouteComponentProps} from 'react-router';
 import {uiUrl} from '../shared/base';
 import {AccessibleSlidingPanel} from '../shared/components/accessible-sliding-panel';
 import {ErrorNotice} from '../shared/components/error-notice';
+import {JobOperations} from '../shared/components/job-operations';
 import {Loading} from '../shared/components/loading';
 import {ZeroState} from '../shared/components/zero-state';
 import {Context} from '../shared/context';
@@ -170,7 +171,8 @@ export function WorkflowTemplateDetails({history, location, match}: RouteCompone
                         }
                     ]
                 }
-            }}>
+            }}
+        >
             <>
                 <ErrorNotice error={error} />
                 {!template ? (
@@ -196,7 +198,8 @@ export function WorkflowTemplateDetails({history, location, match}: RouteCompone
                     size={sidePanel === 'submit' ? 'lg' : 'md'}
                     onClose={() => setSidePanel(null)}
                     isMiddle={sidePanel === 'submit'}
-                    closeLabel='Close job panel'>
+                    closeLabel='Close job panel'
+                >
                     {sidePanel === 'submit' && (
                         <SubmitWorkflowPanel
                             kind='WorkflowTemplate'
@@ -228,6 +231,7 @@ export function WorkflowTemplateDetails({history, location, match}: RouteCompone
                                 Recent runs
                             </h2>
                         </div>
+                        <JobOperations key={namespace + name} namespace={namespace} name={name} kind='WorkflowTemplate' />
                         <JobRunStats workflows={workflows} />
                         <WorkflowDetailsList workflows={workflows} columns={columns} />
                     </section>

@@ -782,6 +782,35 @@ func streamRemoteLogs(t *testing.T, h *Handler, wf *wfv1.Workflow) *httptest.Res
 	return rec
 }
 
+func TestRemoteAttemptsBindWorkflowAndNode(t *testing.T) {
+	var calls atomic.Int32
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		assert.Equal(t, broker.AdminPathPrefix+"attempts", r.URL.Path)
+		assert.Equal(t, "wf-uid-1", r.URL.Query().Get("workflowUID"))
+		assert.Equal(t, "mixed.remote", r.URL.Query().Get("node"))
+		assert.Empty(t, r.URL.Query().Get("job"))
+		_, _ = io.WriteString(w, `{"attempts":[{"worker":"r-1","outcome":"abandoned","detail":"private-marker"}]}`)
+	}))
+	defer upstream.Close()
+	ep := BrokerEndpoint{Namespace: "builds", Pool: "build", BaseURL: upstream.URL, Token: strings.Repeat("a", 40), Client: upstream.Client()}
+	h := NewHandler([]BrokerEndpoint{ep}, "builds", nil)
+	ctx := context.WithValue(logging.TestContext(t.Context()), auth.WfKey, fakewf.NewSimpleClientset(remoteLogWorkflow()))
+	get := func(uid string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequestWithContext(ctx, "GET", PathPrefix+"/attempts?namespace=builds&workflow=mixed&nodeId=node-1&node=wrong&job=wrong&uid="+uid, nil)
+		h.ServeHTTP(w, req)
+		return w
+	}
+	require.Equal(t, 409, get("old-uid").Code)
+	require.Zero(t, calls.Load())
+	result := get("wf-uid-1")
+	require.Equal(t, 200, result.Code)
+	require.Contains(t, result.Body.String(), "abandoned")
+	require.NotContains(t, result.Body.String(), "private-marker")
+	require.EqualValues(t, 1, calls.Load())
+}
+
 // TestStreamRemoteLogsHydratesCompressedNodes covers F1: the controller stores large
 // node status compressed and offloads what is still too big, so a Workflow fetched from
 // the API server has to be hydrated before its nodes can be found.

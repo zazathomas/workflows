@@ -803,7 +803,8 @@ describe('scheduling explanations', () => {
         'draining': 3,
         'pool-full': 4,
         'credential-unavailable': 5,
-        'retry-delayed': 6
+        'retry-delayed': 6,
+        'manual-retry': 7
     };
     const scheduledPool: SchedulingPoolSnapshot = {
         ...samplePool,

@@ -84,6 +84,7 @@ func TestMySQLListWorkflows(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ctx := logging.TestContext(t.Context())
 			archive := setupMySQLArchiveTest(ctx, t, variant)
+			testPagePersistence(t, archive.(*workflowArchive).sessionProxy)
 
 			now := metav1.Now()
 			err := archive.ArchiveWorkflow(ctx, &wfv1.Workflow{

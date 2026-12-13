@@ -6,6 +6,14 @@ Each check is bounded, cached and reports a classification instead of raw backen
 The diagnostics are for operators.
 They are not readiness or liveness probes, and the deployment's Kubernetes probes should not use them.
 
+## Listing live runs during an archive outage
+
+On the Runs page, select the Live filter or choose **Show live runs without archive** after a list error.
+The list uses `workflows.argoproj.io/workflow-archiving-status notin (Archived,Persisted)` and skips archive reads, counts and continuation probes.
+The filter applies to the result and any requested totals; select All again to include history after recovery.
+Combined and archive-only requests still surface archive errors instead of claiming that partial history is complete.
+A request for node details can still require the offload database.
+
 ## Components
 
 | Component | Reported by | Meaning |

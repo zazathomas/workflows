@@ -78,6 +78,9 @@ type WorkerStatus struct {
 // ActiveJob describes a running or queued remote job in the broker.
 type ActiveJob struct {
 	ID           string     `json:"id"`
+	ExecutionID  string     `json:"executionID,omitempty"`
+	RetryPolicy  string     `json:"retryPolicy,omitempty"`
+	RetryState   string     `json:"retryState,omitempty"`
 	WorkflowUID  string     `json:"workflowUID"`
 	WorkflowName string     `json:"workflowName"`
 	Namespace    string     `json:"namespace"`
@@ -148,6 +151,11 @@ func trimMeta(s string) string {
 // does not take the method.
 func adminRoute(rest, method string) (Scope, int) {
 	switch {
+	case rest == "retry":
+		if method != http.MethodPost {
+			return "", http.StatusMethodNotAllowed
+		}
+		return ScopeRetryWrite, 0
 	case rest == "tokens":
 		switch method {
 		case http.MethodPost:
@@ -166,11 +174,11 @@ func adminRoute(rest, method string) (Scope, int) {
 			return "", http.StatusMethodNotAllowed
 		}
 		return ScopeCredentialsWrite, 0
-	case rest == "fleet", rest == "logs", rest == "health":
+	case rest == "fleet", rest == "logs", rest == "health", rest == "attempts":
 		if method != http.MethodGet {
 			return "", http.StatusMethodNotAllowed
 		}
-		if rest == "logs" {
+		if rest == "logs" || rest == "attempts" {
 			return ScopeLogsRead, 0
 		}
 		return ScopeFleetRead, 0
@@ -237,6 +245,8 @@ func (s *Server) serveAdmin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
+	case rest == "retry":
+		s.serveRetry(w, r)
 	case rest == "rekey":
 		moved, err := s.RekeyCredentials(r.Context())
 		if err != nil {
@@ -259,6 +269,8 @@ func (s *Server) serveAdmin(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusOK, s.ComponentHealth(r.Context()))
 	case rest == "logs":
 		s.serveAdminLogs(w, r)
+	case rest == "attempts":
+		s.serveNodeAttempts(w, r)
 	case rest == "audit" || strings.HasPrefix(rest, "audit/"):
 		s.serveAdminAudit(w, r, strings.TrimPrefix(rest, "audit"))
 	case rest == "credentials" || strings.HasPrefix(rest, "credentials/"):
@@ -547,7 +559,7 @@ func (s *Server) computeFleet(ctx context.Context) (FleetSnapshot, error) {
 	// inline input artifacts, which a fleet view has no use for.
 	jobRows, err := s.db.QueryContext(ctx, `SELECT id, coalesce(request->'workflow'->>'uid',''), coalesce(request->'workflow'->>'name',''),
 		coalesce(request->'workflow'->>'namespace',''), coalesce(request->>'node',''), coalesce((request->>'retry')::int, 0),
-		capabilities, created, deadline, attempt, worker, lease, blocked_reason, retry_at
+		capabilities, created, deadline, attempt, worker, lease, blocked_reason, retry_at, execution_id, coalesce(request->>'retryPolicy','automatic'), retry_grant
 		FROM runner_broker_jobs
 		WHERE scope=$1 AND result IS NULL AND deadline>clock_timestamp() AND interest>clock_timestamp()
 		ORDER BY created, id`, s.scope)
@@ -570,7 +582,9 @@ func (s *Server) computeFleet(ctx context.Context) (FleetSnapshot, error) {
 			blocked        string
 			retryAt        sql.NullTime
 		)
-		if err := jobRows.Scan(&id, &uid, &name, &ns, &node, &retry, &caps, &created, &deadline, &attempt, &worker, &lease, &blocked, &retryAt); err != nil {
+		var execution, policy string
+		var grant int
+		if err := jobRows.Scan(&id, &uid, &name, &ns, &node, &retry, &caps, &created, &deadline, &attempt, &worker, &lease, &blocked, &retryAt, &execution, &policy, &grant); err != nil {
 			return snap, err
 		}
 		job := ActiveJob{
@@ -595,6 +609,16 @@ func (s *Server) computeFleet(ctx context.Context) (FleetSnapshot, error) {
 			snap.Health.ActiveJobs++
 		} else {
 			snap.Health.QueuedJobs++
+		}
+		if policy != "automatic" {
+			job.ExecutionID = execution
+			job.RetryPolicy = policy
+		}
+		if job.State == "queued" && attempt > 0 {
+			job.RetryState = lostRetryState(policy, attempt, grant, false)
+			if job.RetryState == reasonManualRetry {
+				job.SchedulingReason = reasonManualRetry
+			}
 		}
 		job.BlockedReason = blocked
 		if retryAt.Valid {
@@ -671,7 +695,9 @@ func (s *Server) computeFleet(ctx context.Context) (FleetSnapshot, error) {
 		if job.State != "queued" {
 			continue
 		}
-		job.SchedulingReason = jobSchedulingReason(*job, snap.Workers, s.concurrency, snap.Health.ActiveJobs, evaluatedAt)
+		if job.SchedulingReason == "" && job.RetryState != "retry-disabled" && job.RetryState != "attempts-exhausted" {
+			job.SchedulingReason = jobSchedulingReason(*job, snap.Workers, s.concurrency, snap.Health.ActiveJobs, evaluatedAt)
+		}
 		if job.SchedulingReason != "" {
 			reasons[job.SchedulingReason]++
 		}

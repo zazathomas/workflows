@@ -7,6 +7,7 @@ import {RouteComponentProps} from 'react-router';
 import {uiUrl} from '../shared/base';
 import {AccessibleSlidingPanel} from '../shared/components/accessible-sliding-panel';
 import {ErrorNotice} from '../shared/components/error-notice';
+import {JobOperations} from '../shared/components/job-operations';
 import {Loading} from '../shared/components/loading';
 import {ZeroState} from '../shared/components/zero-state';
 import {Context} from '../shared/context';
@@ -140,7 +141,8 @@ export function ClusterWorkflowTemplateDetails({history, location, match}: Route
                         }
                     ]
                 }
-            }}>
+            }}
+        >
             <>
                 <ErrorNotice error={error} />
                 {!template ? (
@@ -166,7 +168,8 @@ export function ClusterWorkflowTemplateDetails({history, location, match}: Route
                     size={sidePanel === 'trigger' ? 'md' : 'lg'}
                     onClose={() => setSidePanel('')}
                     isMiddle={true}
-                    closeLabel='Close job panel'>
+                    closeLabel='Close job panel'
+                >
                     {sidePanel === 'trigger' ? (
                         <TriggerPanel kind='ClusterWorkflowTemplate' namespace={namespace || ''} name={template.metadata.name} />
                     ) : (
@@ -199,6 +202,7 @@ export function ClusterWorkflowTemplateDetails({history, location, match}: Route
                                 Recent runs
                             </h2>
                         </div>
+                        <JobOperations key={namespace + name} namespace={namespace} name={name} kind='ClusterWorkflowTemplate' />
                         <JobRunStats workflows={workflows} />
                         <WorkflowDetailsList workflows={workflows} columns={columns} />
                     </section>

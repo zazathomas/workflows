@@ -61,7 +61,8 @@ const WorkerTrigger = React.memo(function WorkerTrigger({row, selected, onSelect
             type='button'
             className={`runner-fleet__worker-trigger${selected ? ' runner-fleet__worker-trigger--active' : ''}`}
             aria-expanded={selected}
-            onClick={() => onSelect(row)}>
+            onClick={() => onSelect(row)}
+        >
             <span>{row.worker.hostname || row.worker.id}</span>
             <i className='fa fa-chevron-right runner-fleet__worker-trigger-icon' aria-hidden='true' />
         </button>
@@ -462,14 +463,16 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                                                             type='button'
                                                             className='argo-button argo-button--base-o argo-button--sm'
                                                             disabled={isBusy}
-                                                            onClick={() => handleDrainToggle(row)}>
+                                                            onClick={() => handleDrainToggle(row)}
+                                                        >
                                                             {worker.draining ? 'Resume' : 'Drain'}
                                                         </button>
                                                         <button
                                                             type='button'
                                                             className='argo-button argo-button--base-o argo-button--sm'
                                                             disabled={isBusy}
-                                                            onClick={() => handleRevoke(row)}>
+                                                            onClick={() => handleRevoke(row)}
+                                                        >
                                                             Revoke
                                                         </button>
                                                     </div>
@@ -509,7 +512,8 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                         }
                     ]
                 }
-            }}>
+            }}
+        >
             <PageHero
                 title='Runner Fleet'
                 subtitle='Broker-connected worker pools executing workflow steps across your cluster.'
@@ -653,7 +657,8 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                                 className='argo-field runner-fleet__select'
                                 aria-label='Filter by worker state'
                                 value={stateFilter}
-                                onChange={e => setStateFilter(e.target.value as 'all' | WorkerState)}>
+                                onChange={e => setStateFilter(e.target.value as 'all' | WorkerState)}
+                            >
                                 <option value='all'>All states</option>
                                 <option value='online'>Online</option>
                                 <option value='draining'>Draining</option>
@@ -774,7 +779,20 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                                                                 <span className='runner-fleet__meta'>Any</span>
                                                             )}
                                                         </td>
-                                                        <td>{job.attempt}</td>
+                                                        <td>
+                                                            {job.attempt} {job.retryPolicy && <div>Retry: {job.retryPolicy}</div>}
+                                                            {job.retryState === 'retry-authorized' && (
+                                                                <div>Retry authorized; waiting for a worker. Previous effects uncertain.</div>
+                                                            )}
+                                                            {job.retryState === 'attempts-exhausted' && <div>Attempts exhausted. External outcome uncertain.</div>}
+                                                            {job.retryState === 'retry-disabled' && <div>Retry disabled. External outcome uncertain.</div>}
+                                                            {job.schedulingReason === 'manual-retry' && (
+                                                                <details>
+                                                                    <summary>Review attempt</summary>Check external effects before authorizing another attempt. Broker job:{' '}
+                                                                    <code>{job.id}</code> · execution: <code>{job.executionID}</code>
+                                                                </details>
+                                                            )}
+                                                        </td>
                                                         <td>
                                                             {age === undefined ? (
                                                                 <span className='runner-fleet__meta'>—</span>
@@ -822,21 +840,24 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                                 type='button'
                                 className='argo-button argo-button--base-o argo-button--sm'
                                 disabled={busyWorker === selectedWorkerRow.worker.id}
-                                onClick={() => handleDrainToggle(selectedWorkerRow)}>
+                                onClick={() => handleDrainToggle(selectedWorkerRow)}
+                            >
                                 {selectedWorkerRow.worker.draining ? 'Resume' : 'Drain'}
                             </button>
                             <button
                                 type='button'
                                 className='argo-button argo-button--base-o argo-button--sm'
                                 disabled={busyWorker === selectedWorkerRow.worker.id}
-                                onClick={() => handleRevoke(selectedWorkerRow)}>
+                                onClick={() => handleRevoke(selectedWorkerRow)}
+                            >
                                 Revoke
                             </button>
                         </>
                     )
                 }
                 closeLabel='Close remote runner details'
-                onClose={() => setSelectedWorkerKey(null)}>
+                onClose={() => setSelectedWorkerKey(null)}
+            >
                 {selectedWorkerRow && (
                     <div className='inspector-stack'>
                         <InspectorSection eyebrow='Overview'>
@@ -899,7 +920,8 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                                             value: (
                                                 <Link
                                                     className='runner-fleet__link'
-                                                    to={uiUrl(`workflows/${selectedWorkerRow.worker.activeJob.namespace}/${selectedWorkerRow.worker.activeJob.workflowName}`)}>
+                                                    to={uiUrl(`workflows/${selectedWorkerRow.worker.activeJob.namespace}/${selectedWorkerRow.worker.activeJob.workflowName}`)}
+                                                >
                                                     {selectedWorkerRow.worker.activeJob.workflowName}
                                                 </Link>
                                             )

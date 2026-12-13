@@ -1,6 +1,6 @@
 # Argo Workflows fork: engineering assessment and delivery plan
 
-**Baseline:** `aa9c613` · **Status:** Phase 2 verified at `f165ea8`; the other phases remain a proposed backlog · **Audience:** engineering leads, developers, QA and platform operators
+**Baseline:** `aa9c613` · **Status:** Phase 2 verified at `f165ea8`; Phase 3 verified locally on the working tree based on `fbff4a6` · **Audience:** engineering leads, developers, QA and platform operators
 
 Start with the consistency of workflow state, the outcome of simultaneous submissions and the provenance of shipped images. A faster UI is of limited value if an operator cannot tell which run survived or whether the displayed status is current.
 
@@ -142,37 +142,72 @@ The six items below were verified at `f165ea8d847d783111561125ffac3e88011eb4a1`.
 
 ## Phase 3 — Job-focused product features
 
-### [ ] 3.1 Job operations page and submission preview · P1 · UI and workflow API · After 2.4
+The checks below ran against the uncommitted working tree based on `fbff4a6344721027e0afa0071a5534307b54fcda`, including the existing Phase 2 edits.
+See [Job operations](docs/job-operations.md) for configuration, permissions, limitations and rollback.
+These ticks cover local acceptance, not production sign-off.
+No live cluster, release promotion or namespace canary was exercised.
+
+| Item | Baseline and local verification |
+| --- | --- |
+| 3.1 | Submission previously had no policy preview. [Job API tests](server/workflow/job_api_test.go) cover missing, mismatched and denied capacities, a policy edit between preview and submission and a controller-created run. [Conflict tests](server/workflow/job_concurrency_test.go) and [panel tests](ui/src/workflows/components/submit-workflow-panel.test.tsx) cover partial replacement warnings. |
+| 3.2 | The 100-row sample could hide older completions. [The report fixture](server/workflow/job_api_test.go) uses 104 active runs, overlapping live and archive UIDs, disabled and failed archive reads, a partial window, empty results and a denied namespace. [Archive projection checks](persist/sqldb/page_persistence_test.go) passed on disposable PostgreSQL 16 and MySQL 8.4. [Browser tests](ui/e2e/mock/self-service.spec.ts) verify theme changes cause no report fetch. |
+| 3.3 | Remote suggestions alone did not enforce types. [Direct submit](server/workflow/job_api_test.go), [contract](ui/src/shared/parameter-contract.test.ts), [source fallback](ui/src/shared/components/dynamic-parameters-input.test.tsx) and [browser tests](ui/e2e/mock/self-service.spec.ts) cover stale dependencies, unavailable sources, authorization and preview redaction. |
+| 3.4 | Expired leases previously allowed automatic reclaim only. [Plugin and PostgreSQL tests](runner/broker/retry_test.go) simulate an external effect before acknowledgement, fence stale writes, verify one audited manual grant and test upstream retry settings. [Investigation tests](ui/src/workflows/components/workflow-details/failure-investigation.test.tsx) check step order and field-only comparisons. |
+| 3.5 | Browser-only Run Actions did not persist formal decisions. [API tests](server/workflow/job_api_test.go) emulate Kubernetes resource-version conflicts and verify one concurrent winner, expiry, denial and authenticated attribution. [Browser tests](ui/e2e/mock/self-service.spec.ts) check the request and history after reload. Direct upstream resume remains a separate path. |
+| 3.6 | No background delivery previously existed. [Outbox tests](server/workflow/notifications_test.go) use PostgreSQL and an HTTPS receiver, replay observations, recreate the sender, inspect payloads and exhaust five failed deliveries. [Fleet tests](server/runnerfleet/blocked_runs_test.go) check pool isolation. |
+
+Container checks passed: `make compatibility` (eight exact 4.1.x contracts), `make test-hack` (39 tests), `go test ./persist/sqldb/...`, UI lint, TypeScript and 531 Jest tests.
+The mock Playwright suite passed on the HTTPS dev server with four workers: 123 on the first attempt and two on retry (Runs accessibility and log search).
+The remediation adds [shared contract fixtures](ui/src/shared/parameter-contract-cases.json), [partial inbox and cross-store comparisons](server/workflow/job_operations_test.go), [retry exhaustion tests](runner/broker/retry_test.go), node-scoped history and [alert reconciliation](server/workflow/notifications_test.go).
+The live database fixture also checked that the previous-success lookup excludes an equal start time on PostgreSQL 17.4 and MySQL 8.4.
+Broker integration tests used `BROKER_TEST_DATABASE_URL`; the database-specific archive fixture ran separately with a temporary Go test overlay because the Go container had no Docker socket.
+The operator CLI integration fixture now uses a separate PostgreSQL schema to avoid migration locks on the broker tests’ tables. Two parallel-suite repetitions passed after reproducing a deadlock with the shared schema.
+The cross-version live conformance matrix and deployment checklist below remain rollout work.
+
+### [x] 3.1 Job operations page and submission preview · P1 · UI and workflow API · After 2.4
 
 `docs/job-concurrency.md:6–18` distinguishes requested capacity from the administrator-owned semaphore value. Show both where authorized, along with active runs, waiting reasons, policy, last success and recent changes. Preview possible queueing, rejection and replacement without side effects. Show missing or unreadable configuration as unknown, not zero. Never provision administrator-owned ConfigMaps from ordinary submission.
 
 **Accept:** Cover missing, mismatched and inaccessible capacities, policy changes after preview, partial replacement warnings, and scheduled runs outside server submission. Make clear that preview is advisory and submission rechecks policy.
 
-### [ ] 3.2 Historical reporting with honest coverage · P2 · Analytics and UI · After 2.2
+### [x] 3.2 Historical reporting with honest coverage · P2 · Analytics and UI · After 2.2
 
 `ui/src/reports/reports.tsx:35,132–156` fetches 100 items and depends on theme state. `ui/src/reports/workflows-to-chart-data.ts:5–18` filters completed runs only after retrieval. First separate fetching from presentation and label the sample. Then add scoped aggregates over compact live and archived facts, with an explicit time basis, deduplication and retention coverage.
 
 **Accept:** Changing theme causes no data request. A fixture with more than 100 active runs and older completions yields correct windowed totals, success rate, duration percentiles and sample counts. Test live/archive overlap, missing archive, partial retention, empty windows and namespace permissions. Add queue wait and retry rates only when source data supports them.
 
-### [ ] 3.3 Typed parameter contracts · P2 · Submission API and UI
+**Scale check:** Run `go test -run '^$' -bench BenchmarkJobOperations -benchtime=3x -benchmem ./server/workflow` in the pinned Go container.
+The following are mean milliseconds per operation for three iterations on Linux ARM64, Go 1.27.3, four CPUs, 4 GiB.
+The disjoint case uses two independent SQLite reads; overlap reads one set and passes it to the aggregator twice. The preview returns up to 50 active runs.
+
+| Rows per source | Report, disjoint UIDs | Report, complete overlap | Cached preview |
+| ---: | ---: | ---: | ---: |
+| 10,000 | 19.90 | 10.03 | 8.85 |
+| 50,000 | 90.99 | 50.03 | 55.01 |
+| 100,000 | 185.50 | 98.53 | 121.76 |
+
+The largest disjoint case counted 199,950 completions and allocated 129,775,341 bytes per operation; the preview allocated 271,136 bytes.
+These figures exclude fixture creation, HTTP transport, Kubernetes latency and a networked archive database. Allocated bytes are not peak resident memory.
+
+### [x] 3.3 Typed parameter contracts · P2 · Submission API and UI
 
 Build on `server/parameter/options.go` and `docs/parameter-sources.md`. Start with required fields, booleans, integers, enumerations and dependent selectors. Validate declared constraints server-side on supported submission paths. Treat remote dropdown options as suggestions unless an explicit enforceable rule says otherwise. Keep sensitive values as references.
 
 **Accept:** Existing templates remain compatible. Test direct API submission, stale dependent choices, unavailable sources, caller permissions and redacted previews. Document which paths outside the server require admission policy for mandatory constraints.
 
-### [ ] 3.4 Safe retry decisions and failure investigation · P1 · Broker, plugin and UI · After 2.5
+### [x] 3.4 Safe retry decisions and failure investigation · P1 · Broker, plugin and UI · After 2.5
 
 `docs/runner-threat-model.md:10` documents at-least-once execution. Fencing stale broker writes does not undo external side effects. Define a stable logical operation ID plus a separate attempt ID. Distinguish pre-execution failure, worker loss, uncertain outcome and confirmed completion. Offer explicit automatic, manual and no-retry policies with compatible defaults. Show the first failed step, prior attempt evidence and configuration differences from the last successful run.
 
 **Accept:** Simulate worker loss after an external operation but before result acknowledgement. Manual mode must not silently start another attempt. Verify interaction with upstream retry settings, stale completions, reassignment and audit events. Do not advertise exactly-once execution.
 
-### [ ] 3.5 Durable approval inbox · P2 · Workflow API, security and UI · After 2.5
+### [x] 3.5 Durable approval inbox · P2 · Workflow API, security and UI · After 2.5
 
 `docs/run-actions.md:39–45` describes browser-only monitoring of at most two opted-in runs. Keep log-derived links for device sign-in. Use upstream suspend/resume state for formal approvals, with identity, expiry, decision history and server-side permission checks. Require underlying RBAC or admission controls for mandatory separation of duties.
 
 **Accept:** Decisions survive browser closure. Concurrent decisions resolve once, expired or unauthorized decisions fail, and audit history identifies the actor. Verify direct API behavior before advertising mandatory approval enforcement.
 
-### [ ] 3.6 Notification routing · P2 · Platform · After 2.4 and 3.5 for approval events
+### [x] 3.6 Notification routing · P2 · Platform · After 2.4 and 3.5 for approval events
 
 Start with one administrator-managed delivery channel for failures, blocked queues and pending approvals. Use durable delivery state, deduplication, bounded retries and redacted payloads. Add further channels only after validating delivery semantics.
 

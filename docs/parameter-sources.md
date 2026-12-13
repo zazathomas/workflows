@@ -4,6 +4,9 @@ The submit form can load parameter options from an HTTPS JSON endpoint or a Conf
 The server checks that the caller can read the selected template, verifies its annotation, and returns concrete values; the submitted Workflow contains the values and no source configuration.
 This returns HTTP 403 in server auth mode and in SSO without RBAC.
 
+Remote choices are suggestions.
+To enforce a local allowlist, type or dependency at submission, add a [parameter contract](job-operations.md#parameter-contracts).
+
 ## Configure a source
 
 Add the `workflows.argoproj.io/parameter-sources` annotation to the template metadata.

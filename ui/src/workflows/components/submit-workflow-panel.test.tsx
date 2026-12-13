@@ -20,6 +20,53 @@ afterEach(() => {
 });
 
 describe('SubmitWorkflowPanel', () => {
+    it('uses a survey answer in dependent selectors and clears a stale choice', () => {
+        const history = createMemoryHistory();
+        render(
+            <Context.Provider value={{history} as any}>
+                <SubmitWorkflowPanel
+                    kind='WorkflowTemplate'
+                    name='deploy'
+                    namespace='argo'
+                    history={history}
+                    entrypoint='main'
+                    templates={[]}
+                    workflowParameters={[{name: 'region'}, {name: 'zone'}]}
+                    templateAnnotations={{
+                        'workflows.argoproj.io/survey': JSON.stringify([{name: 'region', type: 'select', options: ['eu', 'us'], default: 'eu'}]),
+                        'workflows.argoproj.io/parameter-contract': JSON.stringify({zone: {dependsOn: 'region', choices: {eu: ['eu-a'], us: ['us-a']}}})
+                    }}
+                />
+            </Context.Provider>
+        );
+        const zone = screen.getByRole('combobox', {name: /zone/});
+        expect(screen.getByRole('option', {name: 'eu-a'})).toBeInTheDocument();
+        fireEvent.change(zone, {target: {value: 'eu-a'}});
+        fireEvent.change(screen.getByRole('combobox', {name: /region/}), {target: {value: 'us'}});
+        expect(zone).toHaveValue('');
+        expect(screen.getByRole('option', {name: 'us-a'})).toBeInTheDocument();
+        expect(screen.queryByRole('option', {name: 'eu-a'})).not.toBeInTheDocument();
+    });
+    it('blocks malformed contracts without revealing the declaration', () => {
+        const history = createMemoryHistory();
+        render(
+            <Context.Provider value={{history} as any}>
+                <SubmitWorkflowPanel
+                    kind='WorkflowTemplate'
+                    name='deploy'
+                    namespace='argo'
+                    history={history}
+                    entrypoint='main'
+                    templates={[]}
+                    workflowParameters={[]}
+                    templateAnnotations={{'workflows.argoproj.io/parameter-contract': 'private-marker'}}
+                />
+            </Context.Provider>
+        );
+        expect(screen.getByText(/Invalid parameter contract/)).toBeInTheDocument();
+        expect(screen.getByRole('button', {name: 'Run job'})).toBeDisabled();
+        expect(screen.queryByText(/private-marker/)).not.toBeInTheDocument();
+    });
     it.each([false, true])('shows parameter descriptions on the submit form (dynamic sources: %s)', dynamic => {
         const history = createMemoryHistory();
         const context = {navigation: {goto: jest.fn()}, popup: {}, notifications: {}, history} as any;

@@ -9,6 +9,7 @@ import (
 	"zombiezen.com/go/sqlite"
 	"zombiezen.com/go/sqlite/sqlitex"
 
+	persist "github.com/argoproj/argo-workflows/v4/persist/sqldb"
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
 )
@@ -17,13 +18,6 @@ import (
 // The workflow JSON column is deliberately absent: a summary page never decodes
 // it, even for a row whose stored JSON is unreadable.
 const runViewSummaryColumns = `uid, name, namespace, phase, creationtimestamp, startedat, finishedat`
-
-// runViewStartedAtLayout is a fixed-width UTC timestamp. Unlike RFC3339Nano,
-// which trims trailing zeros from the fraction, every value has the same
-// length, so SQLite's text ordering is also chronological ordering. A run that
-// never started is stored as the empty string, which sorts after every real
-// timestamp in descending order.
-const runViewStartedAtLayout = "2006-01-02T15:04:05.000000000Z"
 
 // RunViewPosition is the sort key of the last row on a run-view page: the stored
 // startedat value and the workflow UID. A zero StartedAt means the run never
@@ -48,15 +42,6 @@ type RunViewPager interface {
 	ListRunViewPage(ctx context.Context, namespace string, after *RunViewPosition, limit int) (*RunViewPage, error)
 }
 
-// formatRunViewStartedAt renders a start time in the fixed-width layout the
-// keyset ordering compares, or the empty string when the run never started.
-func formatRunViewStartedAt(t metav1.Time) string {
-	if t.IsZero() {
-		return ""
-	}
-	return t.UTC().Format(runViewStartedAtLayout)
-}
-
 // ListRunViewPage returns up to limit compact summaries strictly after the
 // position, ordered by startedat descending with runs that never started last,
 // then by UID descending. It reads limit+1 rows so the caller learns whether a
@@ -77,7 +62,7 @@ func (s *SQLiteStore) ListRunViewPage(ctx context.Context, namespace string, aft
 			query += ` and startedat = '' and uid < ?`
 			args = append(args, string(after.UID))
 		} else {
-			startedAt := formatRunViewStartedAt(after.StartedAt)
+			startedAt := persist.SQLiteTime(after.StartedAt.Time)
 			query += ` and (startedat < ? or (startedat = ? and uid < ?) or startedat = '')`
 			args = append(args, startedAt, startedAt, string(after.UID))
 		}

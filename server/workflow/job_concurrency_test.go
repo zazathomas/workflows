@@ -122,6 +122,21 @@ func assertNotStopped(t *testing.T, wf *wfv1.Workflow) {
 	assert.Empty(t, wf.Spec.Shutdown, "%s was not stopped", wf.Name)
 }
 
+func TestReplaceWarningBudget(t *testing.T) {
+	for _, body := range []string{strings.Repeat("x", jobConflictMessageLimit), strings.Repeat("界", 1024), strings.Repeat("a", 10000)} {
+		wf := &wfv1.Workflow{}
+		setReplaceWarning(wf, body)
+		warning := wf.Annotations[ReplaceWarningAnnotation]
+		require.LessOrEqual(t, len(warning), jobConflictMessageLimit)
+		require.True(t, utf8.ValidString(warning))
+		if len(body) == jobConflictMessageLimit {
+			require.Equal(t, body, warning)
+		} else {
+			require.True(t, strings.HasSuffix(warning, " (truncated)"))
+		}
+	}
+}
+
 func TestInjectConcurrency(t *testing.T) {
 	// A limit of one injects the workflow mutex.
 	wf := jobWorkflow(map[string]string{common.AnnotationKeyMaxConcurrentRuns: "1"},
@@ -1210,7 +1225,7 @@ func TestOnConflictNamesAndWarningsAreBounded(t *testing.T) {
 
 		warning := run.Annotations[ReplaceWarningAnnotation]
 		require.NotEmpty(t, warning)
-		assert.LessOrEqual(t, len(warning), jobConflictMessageLimit+len(" (truncated)"))
+		assert.LessOrEqual(t, len(warning), jobConflictMessageLimit)
 		assert.True(t, strings.HasSuffix(warning, " (truncated)"), "a cut warning is marked: %q", warning)
 		assert.True(t, utf8.ValidString(warning), "the cut falls on a rune boundary")
 	})

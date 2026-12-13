@@ -113,6 +113,31 @@ func (b *baselineStore) measure(t *testing.T, s *harness.Session, ctx context.Co
 			w.Check("page_holds_the_newest_matches_in_order", err == nil, "%v", err)
 			require.NoError(t, err)
 			b.planFact(t, w, scope.namespace, pageSize)
+
+			var after *RunViewPosition
+			if offset > 0 {
+				prev := expected[offset-1]
+				after = &RunViewPosition{StartedAt: prev.Status.StartedAt, UID: prev.UID}
+			}
+			cursor := b.begin(t, s, "store_cursor", "reads run-view summaries directly from the first or a deep keyset position",
+				map[string]string{"workflows": dimension, "scope": scope.name, "page": page, "page_size": strconv.Itoa(pageSize)}, reps, loadSeconds)
+			err = b.read(cursor, ops, func() (int, error) {
+				result, err := b.ListRunViewPage(ctx, scope.namespace, after, pageSize)
+				if err != nil {
+					return 0, err
+				}
+				if len(result.Items) != pageSize || result.HasMore != (offset+pageSize < len(expected)) {
+					return 0, fmt.Errorf("incorrect cursor page size or continuation")
+				}
+				for i := range result.Items {
+					if result.Items[i].UID != expected[offset+i].UID {
+						return 0, fmt.Errorf("unexpected cursor row %d", i)
+					}
+				}
+				return len(result.Items), nil
+			})
+			cursor.Check("cursor_returns_expected_rows", err == nil, "%v", err)
+			require.NoError(t, err)
 		}
 
 		w := b.begin(t, s, "store_list_all", "reads every match, as a watch from the present does for each new subscriber", dimensions, reps, loadSeconds)

@@ -202,21 +202,26 @@ func (o *baselineOffloads) reader(counter *int64) func() float64 {
 }
 
 // baselineCalls counts the reads the watch hub makes of its store.
-type baselineCalls struct{ lists, counts, lookups atomic.Int64 }
+type baselineCalls struct{ lists, counts, lookups, projections atomic.Int64 }
 
 type baselineLister struct {
-	store.WorkflowLister
+	*store.SQLiteStore
 	calls *baselineCalls
+}
+
+func (l baselineLister) ListWorkflowProjections(ctx context.Context, namespace, nameFilter, createdAfter, finishedBefore string, options metav1.ListOptions) (wfv1.Workflows, error) {
+	l.calls.projections.Add(1)
+	return l.SQLiteStore.ListWorkflowProjections(ctx, namespace, nameFilter, createdAfter, finishedBefore, options)
 }
 
 func (l baselineLister) ListWorkflows(ctx context.Context, namespace, nameFilter, createdAfter, finishedBefore string, options metav1.ListOptions) (*wfv1.WorkflowList, error) {
 	l.calls.lists.Add(1)
-	return l.WorkflowLister.ListWorkflows(ctx, namespace, nameFilter, createdAfter, finishedBefore, options)
+	return l.SQLiteStore.ListWorkflows(ctx, namespace, nameFilter, createdAfter, finishedBefore, options)
 }
 
 func (l baselineLister) CountWorkflows(ctx context.Context, namespace, nameFilter, createdAfter, finishedBefore string, options metav1.ListOptions) (int64, error) {
 	l.calls.counts.Add(1)
-	return l.WorkflowLister.CountWorkflows(ctx, namespace, nameFilter, createdAfter, finishedBefore, options)
+	return l.SQLiteStore.CountWorkflows(ctx, namespace, nameFilter, createdAfter, finishedBefore, options)
 }
 
 type baselineReader struct {
@@ -440,6 +445,9 @@ func TestPhase1Baseline(t *testing.T) {
 			rig                    *baselineRig
 			deep                   bool
 		}{
+			{"64-node offloads, compact projection", "compact", "cluster", heavy, false},
+			{"compact projection with exact total", "compact-total", "cluster", heavy, false},
+			{"64-node offloads, compact projection", "compact", "cluster", heavy, true},
 			{"no offload, summary fields", "summary", "cluster", plain, false},
 			{"no offload, summary fields", "summary", "namespace", plain, false},
 			{"no offload, all fields", "full", "cluster", plain, false},
@@ -481,8 +489,13 @@ func (r *baselineRig) measureListPage(t *testing.T, s *harness.Session, dimensio
 	offset, _ := strconv.Atoi(options.Continue)
 	request := &workflowpkg.WorkflowListRequest{Namespace: namespace, ListOptions: &options}
 	if fields == "summary" {
-		// What a list view asks for: no nodes, so nothing is hydrated.
+		// Retain the original broad-mask fallback as a distinct workload.
 		request.Fields = "metadata,items.metadata,items.status.phase,items.id"
+	} else if fields == "compact" || fields == "compact-total" {
+		if fields == "compact-total" {
+			options.FieldSelector = "ext.showRemainingItemCount=true"
+		}
+		request.Fields = "metadata,items.metadata.uid,items.metadata.name,items.metadata.namespace,items.metadata.labels,items.metadata.creationTimestamp,items.status.phase,items.status.startedAt,items.status.finishedAt"
 	}
 	offloaded := 0
 	for _, record := range r.fixture.Offloads {
@@ -493,13 +506,17 @@ func (r *baselineRig) measureListPage(t *testing.T, s *harness.Session, dimensio
 	var responseBytes, returned, hydrated atomic.Int64
 	var decodedRows, wantedRows atomic.Int64
 	page := expected[offset : offset+pageSize]
-	w := r.begin(s, "list_page", "serves one ListWorkflows page through the watch hub: a count, a page and, unless the fields exclude nodes, the offloaded node status of the namespace",
+	w := r.begin(s, "list_page", "serves one ListWorkflows page through the watch hub and hydrates only requested node status",
 		map[string]string{"workflows": dimension, "variant": variant, "scope": scope, "fields": fields, "page": choose(deep, "deep", "first"), "page_size": strconv.Itoa(pageSize)}, loadSeconds)
 	w.Repetitions = s.Repetitions(5)
 	w.Fact("offloaded_workflows_in_scope", strconv.Itoa(offloaded), "count")
 	err := w.Run(harness.Run{Operations: s.Scale(5, 3), Warmup: 1, Probes: []harness.Probe{
 		{Name: "response_bytes", Unit: "bytes/op", Collection: "JSON encoding of the WorkflowList the server returned", Read: func() float64 { return float64(responseBytes.Load()) }},
-		{Name: "store_calls", Unit: "count/op", Gate: true, Collection: "list and count reads the server made of its store, counted around the store the hub reads", Read: func() float64 { return float64(r.calls.lists.Load() + r.calls.counts.Load()) }},
+		{Name: "store_calls", Unit: "count/op", Gate: true, Collection: "list and count reads the server made of its store, counted around the store the hub reads", Read: func() float64 {
+			return float64(r.calls.lists.Load() + r.calls.projections.Load() + r.calls.counts.Load())
+		}},
+		{Name: "projection_reads", Unit: "count/op", Collection: "compact projection reads", Read: func() float64 { return float64(r.calls.projections.Load()) }},
+		{Name: "full_row_reads", Unit: "count/op", Collection: "list reads that decode workflow JSON", Read: func() float64 { return float64(r.calls.lists.Load()) }},
 		{Name: "offload_list_calls", Unit: "count/op", Gate: true, Collection: "calls that read offload records for the page's (uid, version) pairs, or its namespace-wide List fallback", Read: func() float64 { return float64(r.offloads.listCalls()) }},
 		{Name: "offload_rows_decoded", Unit: "count/op", Gate: true, Collection: "offload records the reader decoded; only the pairs the page references are read", Read: func() float64 { return float64(r.offloads.decodedRows()) }},
 		{Name: "offload_bytes_decoded", Unit: "bytes/op", Collection: "JSON bytes of the offload records the reader decoded", Read: r.offloads.reader(&r.offloads.listBytes)},
@@ -515,6 +532,7 @@ func (r *baselineRig) measureListPage(t *testing.T, s *harness.Session, dimensio
 			wanted = int64(expectedOffloaded(page))
 		}
 		wantedRows.Add(wanted)
+		fullReads, projections := r.calls.lists.Load(), r.calls.projections.Load()
 		list, err := r.server.ListWorkflows(r.ctx, request)
 		if err != nil {
 			return err
@@ -549,7 +567,11 @@ func (r *baselineRig) measureListPage(t *testing.T, s *harness.Session, dimensio
 			return fmt.Errorf("the page is labelled %q, want the version the hub holds", list.ResourceVersion)
 		case len(list.Items) != pageSize || list.Items[0].UID != first || list.Items[pageSize-1].UID != last:
 			return fmt.Errorf("the page holds %d workflows from %s to %s, want %d from %s to %s", len(list.Items), list.Items[0].UID, list.Items[len(list.Items)-1].UID, pageSize, first, last)
-		case fields == "summary" && (inline != 0 || hydratedOffload != 0):
+		case fields == "compact-total" && (list.RemainingItemCount == nil || *list.RemainingItemCount != int64(len(expected)-offset-pageSize)):
+			return fmt.Errorf("incorrect remaining count")
+		case (fields == "compact" || fields == "compact-total") && (r.calls.lists.Load() != fullReads || r.calls.projections.Load() != projections+1):
+			return fmt.Errorf("compact mask did not use exactly one projection and zero full reads")
+		case fields != "full" && (inline != 0 || hydratedOffload != 0):
 			return fmt.Errorf("a summary page carries nodes for %d workflows", inline+hydratedOffload)
 		case fields == "full" && missing != 0:
 			return fmt.Errorf("%d offloaded workflows of the page were not hydrated", missing)

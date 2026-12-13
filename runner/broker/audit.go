@@ -49,6 +49,7 @@ const (
 	identityBrokerAdmin = "broker-admin"
 	// identityJoinToken is a single-use enrollment token.
 	identityJoinToken = "join-token"
+	identityWorker    = "worker"
 	// identityBroker is the broker process itself, such as a keyring reload.
 	identityBroker = "broker"
 )
@@ -64,6 +65,7 @@ const (
 // The operations an audit event can carry.
 const (
 	opWorkerEnrol         = "worker.enrol"
+	opWorkerRotate        = "worker.rotate"
 	opWorkerDrain         = "worker.drain"
 	opWorkerResume        = "worker.resume"
 	opWorkerRevoke        = "worker.revoke"
@@ -118,13 +120,14 @@ type AuditEventList struct {
 // AttemptRecord is one claim of one job. It is metadata alone: no logs, no
 // outputs and no request are stored, so it can outlive both.
 type AttemptRecord struct {
-	Sequence int64      `json:"sequence"`
-	Job      string     `json:"job"`
-	Attempt  int        `json:"attempt"`
-	Worker   string     `json:"worker,omitempty"`
-	Started  time.Time  `json:"started"`
-	Ended    *time.Time `json:"ended,omitempty"`
-	Outcome  string     `json:"outcome"`
+	Sequence    int64      `json:"sequence"`
+	Job         string     `json:"job"`
+	ExecutionID string     `json:"executionId"`
+	Attempt     int        `json:"attempt"`
+	Worker      string     `json:"worker,omitempty"`
+	Started     time.Time  `json:"started"`
+	Ended       *time.Time `json:"ended,omitempty"`
+	Outcome     string     `json:"outcome"`
 }
 
 // AttemptList is one bounded page of a pool's attempt history, newest first.
@@ -313,6 +316,8 @@ func adminOperation(rest, method string) string {
 		if method == http.MethodDelete {
 			return opTokenRevoke
 		}
+	case rest == "retry":
+		return "job.retry"
 	case rest == "rekey":
 		return opCredentialRekey
 	case rest == "credentials" || strings.HasPrefix(rest, "credentials/"):
@@ -335,7 +340,7 @@ func adminOperation(rest, method string) string {
 		}
 	case rest == "fleet":
 		return opFleetRead
-	case rest == "logs":
+	case rest == "logs" || rest == "attempts":
 		return opLogsRead
 	case rest == "audit" || strings.HasPrefix(rest, "audit/"):
 		return opAuditRead
@@ -378,36 +383,25 @@ func (s *Server) RecordKeyReload(ctx context.Context, currentKey string, reloadE
 	return s.recordEvent(ctx, e)
 }
 
-// startAttempt appends an attempt to the job's history. Any earlier attempt
-// that never reported a result is closed as abandoned first, so a worker that
-// left its lease behind shows up as a retry. When a pruned job ID is submitted
-// again, the row for the same attempt number describes the current incarnation.
-func startAttempt(ctx context.Context, tx *sql.Tx, scope, job string, attempt int, worker string) error {
-	if err := closeOpenAttempts(ctx, tx, job, attempt, attemptAbandoned); err != nil {
-		return err
-	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO runner_broker_attempts(job,scope,attempt,worker,outcome)
-		VALUES($1,$2,$3,$4,$5)
-		ON CONFLICT(job,attempt) DO UPDATE SET scope=EXCLUDED.scope, worker=EXCLUDED.worker,
-		started=clock_timestamp(), ended=NULL, outcome=EXCLUDED.outcome`,
-		job, scope, attempt, worker, attemptRunning)
+// An execution ID belongs to one insertion of the job, not its reusable logical ID.
+func startAttempt(ctx context.Context, tx *sql.Tx, scope, job, executionID string, attempt int, worker, workflowUID, node string) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO runner_broker_attempts(job,scope,execution_id,attempt,worker,outcome,workflow_uid,node_name)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, job, scope, executionID, attempt, worker, attemptRunning, workflowUID, node)
 	return err
 }
 
-// finishAttempt closes the attempt a result belongs to. An attempt that was
-// already closed, such as an abandoned one, keeps its record.
-func finishAttempt(ctx context.Context, tx *sql.Tx, job string, attempt int, phase string) error {
-	_, err := tx.ExecContext(ctx, `UPDATE runner_broker_attempts SET ended=clock_timestamp(), outcome=$3
-		WHERE job=$1 AND attempt=$2 AND ended IS NULL`, job, attempt, attemptOutcome(phase))
+func finishAttempt(ctx context.Context, tx *sql.Tx, scope, job string, attempt int, phase string) error {
+	_, err := tx.ExecContext(ctx, `UPDATE runner_broker_attempts a SET ended=clock_timestamp(), outcome=$4
+		FROM runner_broker_jobs j WHERE j.scope=$1 AND j.id=$2 AND a.scope=j.scope
+		AND a.execution_id=j.execution_id AND a.attempt=$3 AND a.ended IS NULL`, scope, job, attempt, attemptOutcome(phase))
 	return err
 }
 
-// closeOpenAttempts closes every attempt of a job that has no end yet, except
-// the attempt the caller keeps. It records that the job was retried or ended
-// without that attempt reporting a result.
-func closeOpenAttempts(ctx context.Context, tx *sql.Tx, job string, keep int, outcome string) error {
-	_, err := tx.ExecContext(ctx, `UPDATE runner_broker_attempts SET ended=clock_timestamp(), outcome=$3
-		WHERE job=$1 AND attempt<>$2 AND ended IS NULL`, job, keep, outcome)
+// Called before recording the new attempt or when a queued retry is rejected.
+func closeOpenAttempts(ctx context.Context, tx *sql.Tx, scope, job, outcome string) error {
+	_, err := tx.ExecContext(ctx, `UPDATE runner_broker_attempts a SET ended=clock_timestamp(), outcome=$3
+		FROM runner_broker_jobs j WHERE j.scope=$1 AND j.id=$2 AND a.scope=j.scope
+		AND a.execution_id=j.execution_id AND a.ended IS NULL`, scope, job, outcome)
 	return err
 }
 
@@ -479,7 +473,7 @@ func (s *Server) AttemptHistory(ctx context.Context, q AuditQuery) (AttemptList,
 		where = append(where, fmt.Sprintf("job=$%d", len(args)))
 	}
 	args = append(args, limit+1)
-	rows, err := s.db.QueryContext(ctx, `SELECT seq,job,attempt,worker,started,ended,outcome
+	rows, err := s.db.QueryContext(ctx, `SELECT seq,job,execution_id,attempt,worker,started,ended,outcome
 		FROM runner_broker_attempts WHERE `+strings.Join(where, " AND ")+` ORDER BY seq DESC LIMIT $`+strconv.Itoa(len(args)), args...)
 	if err != nil {
 		return AttemptList{}, err
@@ -491,7 +485,7 @@ func (s *Server) AttemptHistory(ctx context.Context, q AuditQuery) (AttemptList,
 			a     AttemptRecord
 			ended sql.NullTime
 		)
-		if err := rows.Scan(&a.Sequence, &a.Job, &a.Attempt, &a.Worker, &a.Started, &ended, &a.Outcome); err != nil {
+		if err := rows.Scan(&a.Sequence, &a.Job, &a.ExecutionID, &a.Attempt, &a.Worker, &a.Started, &ended, &a.Outcome); err != nil {
 			return AttemptList{}, err
 		}
 		a.Started = a.Started.UTC()

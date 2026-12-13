@@ -38,6 +38,39 @@ const (
 	titleColumnProbeTimeout = 5 * time.Second
 )
 
+// RunFact intentionally excludes workflow JSON (including inputs and node status).
+type RunFact struct {
+	Name       string             `db:"name"`
+	UID        string             `db:"uid"`
+	Phase      wfv1.WorkflowPhase `db:"phase"`
+	StartedAt  time.Time          `db:"startedat"`
+	FinishedAt time.Time          `db:"finishedat"`
+}
+
+type RunFacts interface {
+	ListRunFacts(context.Context, sutils.ListOptions) ([]RunFact, error)
+}
+
+func (r *workflowArchive) ListRunFacts(ctx context.Context, options sutils.ListOptions) ([]RunFact, error) {
+	var rows []RunFact
+	err := r.sessionProxy.With(ctx, func(s db.Session) error {
+		columns := []any{"uid", "phase", "startedat", "finishedat"}
+		if !options.SucceededBefore.IsZero() {
+			columns = append(columns, "name")
+		}
+		q := s.SQL().Select(columns...).From(archiveTableName).Where(r.clusterManagedNamespaceAndInstanceID())
+		if !options.SucceededBefore.IsZero() {
+			q = q.And(db.Cond{"phase": "Succeeded", "startedat <": options.SucceededBefore})
+		}
+		q, err := BuildArchivedWorkflowSelector(q, archiveTableName, archiveLabelsTableName, r.dbType, options, false, false)
+		if err != nil {
+			return err
+		}
+		return q.All(&rows)
+	})
+	return rows, err
+}
+
 type archivedWorkflowMetadata struct {
 	ClusterName       string             `db:"clustername"`
 	InstanceID        string             `db:"instanceid"`
@@ -201,6 +234,9 @@ func archiveHasTitleColumn(s db.Session, dialect sqldb.DBType) (exists bool, err
 func (r *workflowArchive) ArchiveWorkflow(ctx context.Context, wf *wfv1.Workflow) error {
 	ctx, logger := logging.RequireLoggerFromContext(ctx).WithFields(logging.Fields{"uid": wf.UID, "labels": wf.GetLabels()}).InContext(ctx)
 	logger.Debug(ctx, "Archiving workflow")
+	if wf.Labels == nil {
+		wf.Labels = make(map[string]string)
+	}
 	wf.Labels[common.LabelKeyWorkflowArchivingStatus] = "Persisted"
 	workflow, err := json.Marshal(wf)
 	if err != nil {

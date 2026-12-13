@@ -299,9 +299,11 @@ type OutputParameter struct {
 // JobSpec is a job handed to a runner by POST /claim.
 type JobSpec struct {
 	// ID is the claim lease name. It is also used as the job token subject.
-	ID      string `json:"id"`
-	Pool    string `json:"pool"`
-	Attempt int    `json:"attempt"`
+	ID          string `json:"id"`
+	Pool        string `json:"pool"`
+	Attempt     int    `json:"attempt"`
+	OperationID string `json:"operationID,omitempty"`
+	AttemptID   string `json:"attemptID,omitempty"`
 	// Deadline is zero when the template has no timeout.
 	Deadline time.Time   `json:"deadline,omitempty"`
 	Workflow WorkflowRef `json:"workflow"`

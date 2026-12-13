@@ -535,7 +535,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeError(w, err)
 			return
 		}
-		res, err := s.db.ExecContext(ctx, `UPDATE runner_broker_workers SET key=$3 WHERE id=$1 AND scope=$2 AND active`, worker, s.scope, []byte(key))
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		defer func() { _ = tx.Rollback() }()
+		res, err := tx.ExecContext(ctx, `UPDATE runner_broker_workers SET key=$3 WHERE id=$1 AND scope=$2 AND active`, worker, s.scope, []byte(key))
 		if err != nil {
 			var pqErr *pq.Error
 			if errors.As(err, &pqErr) && pqErr.Code == "23505" {
@@ -550,6 +556,17 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		} else if n != 1 {
 			writeError(w, errProof)
+			return
+		}
+		if err := recordAuditEvent(ctx, tx, s.scope, auditEvent{
+			operation: opWorkerRotate, outcome: outcomeSuccess, identity: identityWorker,
+			target: worker, correlation: api.RandomHex(16),
+		}); err != nil {
+			writeError(w, err)
+			return
+		}
+		if err := tx.Commit(); err != nil {
+			writeError(w, err)
 			return
 		}
 		s.invalidateWorkerKey(worker)
@@ -586,6 +603,8 @@ func (s *Server) validate(in submission) error {
 		return validationError{"node must be 1 to 1024 bytes without NUL"}
 	case in.Node != n.Name && !strings.HasPrefix(in.Node, n.Name+".") && !strings.HasPrefix(in.Node, n.Name+"["):
 		return validationError{"node must be the workflow name or a child of it"}
+	case !in.validRetry():
+		return validationError{"invalid retry policy or operation key; manual and none require Argo retries disabled"}
 	case in.Retry < 0 || in.Retry > 1000:
 		return validationError{"retry must be between 0 and 1000"}
 	case in.TimeoutSeconds < 1 || in.TimeoutSeconds > 3600:

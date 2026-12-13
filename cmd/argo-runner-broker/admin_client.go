@@ -160,13 +160,13 @@ func runAudit(ctx context.Context, c *adminClient, args []string, out io.Writer)
 		if flags["json"] != nil {
 			return json.NewEncoder(out).Encode(list)
 		}
-		fmt.Fprintln(out, "STARTED\tJOB\tATTEMPT\tWORKER\tOUTCOME\tENDED")
+		fmt.Fprintln(out, "STARTED\tJOB\tEXECUTION\tATTEMPT\tWORKER\tOUTCOME\tENDED")
 		for _, a := range list.Attempts {
 			ended := ""
 			if a.Ended != nil {
 				ended = a.Ended.UTC().Format(time.RFC3339)
 			}
-			fmt.Fprintf(out, "%s\t%s\t%d\t%s\t%s\t%s\n", a.Started.UTC().Format(time.RFC3339), a.Job, a.Attempt, a.Worker, a.Outcome, ended)
+			fmt.Fprintf(out, "%s\t%s\t%s\t%d\t%s\t%s\t%s\n", a.Started.UTC().Format(time.RFC3339), a.Job, a.ExecutionID, a.Attempt, a.Worker, a.Outcome, ended)
 		}
 		return nil
 	}

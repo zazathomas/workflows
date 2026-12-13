@@ -21,10 +21,12 @@ type ListOptions struct {
 	NamespaceFilter                  string
 	MinStartedAt, MaxStartedAt       time.Time
 	CreatedAfter, FinishedBefore     time.Time
-	LabelRequirements                labels.Requirements
-	Limit, Offset                    int
-	ShowRemainingItemCount           bool
-	StartedAtAscending               bool
+	// Only for the compact comparison query, never set from general list options.
+	SucceededBefore        time.Time
+	LabelRequirements      labels.Requirements
+	Limit, Offset          int
+	ShowRemainingItemCount bool
+	StartedAtAscending     bool
 }
 
 func (l ListOptions) HasSubstringSearch() bool {

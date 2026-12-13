@@ -125,6 +125,40 @@ func NewSQLiteStore(instanceService instanceid.Service) (*SQLiteStore, error) {
 	return &SQLiteStore{pool: pool, instanceService: instanceService}, nil
 }
 
+func (s *SQLiteStore) ListRunFacts(ctx context.Context, options sutils.ListOptions) ([]persist.RunFact, error) {
+	columns := "uid, phase, startedat, finishedat"
+	if !options.SucceededBefore.IsZero() {
+		columns += ", name"
+	}
+	sql := "select " + columns + " from argo_workflows where instanceid = ? "
+	args := []any{s.instanceService.InstanceID()}
+	if !options.SucceededBefore.IsZero() {
+		sql += " and phase='Succeeded' and startedat!='' and startedat < ?"
+		args = append(args, persist.SQLiteTime(options.SucceededBefore))
+	}
+	query, args, err := persist.BuildWorkflowSelector(sql, args, workflowTableName, workflowLabelsTableName, sqldb.SQLite, options, false, true)
+	if err != nil {
+		return nil, err
+	}
+	s.mtx.RLock()
+	defer s.mtx.RUnlock()
+	conn, err := s.pool.Take(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer s.pool.Put(conn)
+	var rows []persist.RunFact
+	err = sqlitex.Execute(conn, query, &sqlitex.ExecOptions{Args: args, ResultFunc: func(stmt *sqlite.Stmt) error {
+		fact := persist.RunFact{UID: stmt.ColumnText(0), Phase: wfv1.WorkflowPhase(stmt.ColumnText(1)), StartedAt: parseSQLiteTime(stmt.ColumnText(2)).Time, FinishedAt: parseSQLiteTime(stmt.ColumnText(3)).Time}
+		if !options.SucceededBefore.IsZero() {
+			fact.Name = stmt.ColumnText(4)
+		}
+		rows = append(rows, fact)
+		return nil
+	}})
+	return rows, err
+}
+
 func (s *SQLiteStore) Close() error {
 	return s.pool.Close()
 }
@@ -466,9 +500,9 @@ func (s *SQLiteStore) Replace(list []any, resourceVersion string) (err error) {
 		stmt.BindText(4, workflowTitle(wf))
 		stmt.BindText(5, wf.Namespace)
 		stmt.BindText(6, string(wf.Status.Phase))
-		stmt.BindText(7, wf.CreationTimestamp.Time.UTC().Format(time.RFC3339Nano))
-		stmt.BindText(8, formatRunViewStartedAt(wf.Status.StartedAt))
-		stmt.BindText(9, wf.Status.FinishedAt.Time.UTC().Format(time.RFC3339Nano))
+		stmt.BindText(7, persist.SQLiteTime(wf.CreationTimestamp.Time))
+		stmt.BindText(8, persist.SQLiteTime(wf.Status.StartedAt.Time))
+		stmt.BindText(9, persist.SQLiteTime(wf.Status.FinishedAt.Time))
 		stmt.BindText(10, item.raw)
 		stmt.BindText(11, wf.ResourceVersion)
 		if _, err = stmt.Step(); err != nil {
@@ -561,9 +595,9 @@ func (s *SQLiteStore) upsertWorkflow(conn *sqlite.Conn, wf *wfv1.Workflow, raw s
 				workflowTitle(wf),
 				wf.Namespace,
 				wf.Status.Phase,
-				wf.CreationTimestamp.Time.UTC().Format(time.RFC3339Nano),
-				formatRunViewStartedAt(wf.Status.StartedAt),
-				wf.Status.FinishedAt.Time.UTC().Format(time.RFC3339Nano),
+				persist.SQLiteTime(wf.CreationTimestamp.Time),
+				persist.SQLiteTime(wf.Status.StartedAt.Time),
+				persist.SQLiteTime(wf.Status.FinishedAt.Time),
 				raw,
 				wf.ResourceVersion,
 			},

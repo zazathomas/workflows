@@ -281,6 +281,7 @@ Pin images by digest and configure TLS, ingress access controls, RBAC, network p
 - [Dynamic parameter sources](docs/parameter-sources.md)
 - [Run actions](docs/run-actions.md)
 - [Per-Job concurrency](docs/job-concurrency.md)
+- [Job operations, reporting, approvals and notifications](docs/job-operations.md)
 - [Runner broker](docs/runner-broker.md)
 - [Remote runner operations & policy](docs/runners.md)
 

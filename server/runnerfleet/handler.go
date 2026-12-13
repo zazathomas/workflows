@@ -208,12 +208,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.handleFleet(w, r)
-	case rest == "logs":
+	case rest == "logs" || rest == "attempts":
 		if r.Method != http.MethodGet {
 			writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
 			return
 		}
-		h.handleLogs(w, r)
+		h.handleRemoteNode(w, r, rest == "attempts")
 	case strings.HasPrefix(rest, "pools/"):
 		h.servePool(w, r, strings.TrimPrefix(rest, "pools/"))
 	default:
@@ -721,7 +721,7 @@ func sanitizeCorrelation(s string) string {
 	return s
 }
 
-func (h *Handler) handleLogs(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) handleRemoteNode(w http.ResponseWriter, r *http.Request, history bool) {
 	q := r.URL.Query()
 	namespace := strings.TrimSpace(q.Get("namespace"))
 	workflowName := strings.TrimSpace(q.Get("workflow"))
@@ -804,6 +804,15 @@ func (h *Handler) handleLogs(w http.ResponseWriter, r *http.Request) {
 	ep, ok := h.byKey[namespace+"/"+pool]
 	if !ok {
 		writeJSONError(w, http.StatusNotFound, fmt.Sprintf("no runner broker configured for %s/%s", namespace, pool))
+		return
+	}
+
+	if history {
+		if wf.UID == "" || string(wf.UID) != q.Get("uid") {
+			writeJSONError(w, http.StatusConflict, "workflow identity changed")
+			return
+		}
+		serveNodeAttempts(w, r.Context(), ep, string(wf.UID), node.Name)
 		return
 	}
 
@@ -958,6 +967,26 @@ func findTemplateForNode(wf *wfv1.Workflow, node wfv1.NodeStatus) *wfv1.Template
 		}
 	}
 	return nil
+}
+
+// BlockedRuns returns only workflow identities for the server's background
+// notification observer. The observer verifies each UID and controller instance
+// in Kubernetes before recording a delivery.
+func (ep BrokerEndpoint) BlockedRuns(ctx context.Context) (map[string]string, error) {
+	snapshot, err := fetchFleet(ctx, ep)
+	if err != nil {
+		return nil, err
+	}
+	if snapshot.Namespace != ep.Namespace || snapshot.Pool != ep.Pool {
+		return nil, errors.New("broker scope mismatch")
+	}
+	runs := map[string]string{}
+	for _, job := range snapshot.ActiveJobs {
+		if job.Namespace == ep.Namespace && job.State == "queued" && (job.SchedulingReason != "" || job.BlockedReason != "") && job.WorkflowUID != "" {
+			runs[job.WorkflowName] = job.WorkflowUID
+		}
+	}
+	return runs, nil
 }
 
 func fetchFleet(ctx context.Context, ep BrokerEndpoint) (broker.FleetSnapshot, error) {

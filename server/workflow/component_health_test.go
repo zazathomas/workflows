@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/argoproj/argo-workflows/v4/persist/sqldb"
 	"github.com/argoproj/argo-workflows/v4/persist/sqldb/mocks"
@@ -177,6 +178,37 @@ func TestComponentHealthDoesNotBlockLiveWorkflowAccess(t *testing.T) {
 
 	report := <-done
 	assert.Equal(t, ComponentFailed, statesByComponent(report)["archive"].State)
+}
+
+func TestLiveSelectorBypassesUnavailableArchive(t *testing.T) {
+	for _, failure := range []error{errors.New("connection refused"), context.DeadlineExceeded} {
+		s, ctx, _ := syncedWorkflowServer(t)
+		require.NoError(t, s.watchHub.Add(hubTestWorkflow("live", "17")))
+		archive := &mocks.WorkflowArchive{}
+		archive.On("ListWorkflows", mock.Anything, mock.Anything).Return(v1alpha1.Workflows{}, failure)
+		archive.On("HasMoreWorkflows", mock.Anything, mock.Anything).Return(false, failure)
+		archive.On("CountWorkflows", mock.Anything, mock.Anything).Return(int64(0), failure)
+		s.wfArchive = archive
+		for _, opts := range []metav1.ListOptions{{Limit: 20}, {Limit: 1}, {Limit: 20, FieldSelector: "ext.showRemainingItemCount=true"}, {}} {
+			req := &workflowpkg.WorkflowListRequest{Namespace: "test", ListOptions: &opts}
+			_, err := s.ListWorkflows(ctx, req)
+			require.Error(t, err, "combined listing should not hide archive failures")
+			opts.LabelSelector = "workflows.argoproj.io/workflow-archiving-status notin (Archived,Persisted)"
+			page, err := s.ListWorkflows(ctx, req)
+			require.NoError(t, err)
+			require.Len(t, page.Items, 1)
+			require.Equal(t, "live", page.Items[0].Name)
+			require.Empty(t, page.Continue)
+			if opts.FieldSelector != "" {
+				require.NotNil(t, page.RemainingItemCount)
+				require.Zero(t, *page.RemainingItemCount)
+			}
+		}
+		s.wfArchive = sqldb.NullWorkflowArchive
+		page, err := s.ListWorkflows(ctx, &workflowpkg.WorkflowListRequest{Namespace: "test"})
+		require.NoError(t, err)
+		require.Len(t, page.Items, 1)
+	}
 }
 
 // TestComponentHealthEndpointAlwaysReports keeps the diagnostics route a

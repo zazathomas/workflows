@@ -3,9 +3,9 @@ import {ActiveJob, PoolSnapshot} from '../shared/services/runner-fleet-service';
 // The bounded explanations a queued job can carry. Each is a fixed string that
 // names no workflow, worker or credential. A newer broker may add one, so a
 // reader accepts a string and shows only the reasons it knows.
-export type SchedulingReason = 'no-compatible-worker' | 'busy' | 'draining' | 'pool-full' | 'credential-unavailable' | 'retry-delayed';
+export type SchedulingReason = 'no-compatible-worker' | 'busy' | 'draining' | 'pool-full' | 'credential-unavailable' | 'retry-delayed' | 'manual-retry';
 
-export const SCHEDULING_REASONS: SchedulingReason[] = ['no-compatible-worker', 'busy', 'draining', 'pool-full', 'credential-unavailable', 'retry-delayed'];
+export const SCHEDULING_REASONS: SchedulingReason[] = ['no-compatible-worker', 'busy', 'draining', 'pool-full', 'credential-unavailable', 'retry-delayed', 'manual-retry'];
 
 export const SCHEDULING_REASON_TEXT: Record<string, string> = {
     'no-compatible-worker': 'No compatible worker',
@@ -13,7 +13,8 @@ export const SCHEDULING_REASON_TEXT: Record<string, string> = {
     'draining': 'Compatible workers draining',
     'pool-full': 'Pool at capacity',
     'credential-unavailable': 'Credential unavailable',
-    'retry-delayed': 'Waiting to retry'
+    'retry-delayed': 'Waiting to retry',
+    'manual-retry': 'Worker lost contact. Outcome uncertain; operator review required'
 };
 
 // Pool-scoped scheduling measurements. Every value covers the whole pool: no

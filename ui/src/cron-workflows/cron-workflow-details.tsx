@@ -7,6 +7,7 @@ import {RouteComponentProps} from 'react-router';
 import {uiUrl} from '../shared/base';
 import {AccessibleSlidingPanel} from '../shared/components/accessible-sliding-panel';
 import {ErrorNotice} from '../shared/components/error-notice';
+import {JobOperations} from '../shared/components/job-operations';
 import {openLinkWithKey} from '../shared/components/links';
 import {Loading} from '../shared/components/loading';
 import {Timestamp} from '../shared/components/timestamp';
@@ -213,9 +214,11 @@ export function CronWorkflowDetails({match, location, history}: RouteComponentPr
                 actionMenu: {
                     items: getItems()
                 }
-            }}>
+            }}
+        >
             <>
                 <ErrorNotice error={error} />
+                {cronWorkflow && <JobOperations namespace={namespace} kind='CronWorkflow' name={name} />}
                 {cronWorkflow && nextRuns.length > 0 && (
                     <div className='cron-workflow-details__upcoming'>
                         <h2>Upcoming runs</h2>
@@ -254,7 +257,8 @@ export function CronWorkflowDetails({match, location, history}: RouteComponentPr
                     eyebrow='Share'
                     title='Widget gallery'
                     closeLabel='Close share panel'
-                    onClose={() => setSidePanel(null)}>
+                    onClose={() => setSidePanel(null)}
+                >
                     {sidePanel === 'share' && <WidgetGallery namespace={namespace} label={'workflows.argoproj.io/cron-workflow=' + name} />}
                 </AccessibleSlidingPanel>
                 <>

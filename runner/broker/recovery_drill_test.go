@@ -1,7 +1,10 @@
+//go:build recoverydrill
+
 package broker
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
@@ -49,6 +52,45 @@ func recoveryOpen(t *testing.T, dsn string) *sql.DB {
 	t.Cleanup(func() { _ = db.Close() })
 	require.NoError(t, db.PingContext(t.Context()))
 	return db
+}
+
+// recoveryVerifyDisposable proves that both the broker DSN and the control
+// DSN point at the drill's disposable database before fault injection changes
+// a connection limit or terminates a backend.
+func recoveryVerifyDisposable(t *testing.T, ctx context.Context, db, control *sql.DB) {
+	t.Helper()
+	marker := os.Getenv("RECOVERY_DISPOSABLE_MARKER")
+	require.NotEmpty(t, marker, "the drill must set RECOVERY_DISPOSABLE_MARKER")
+	read := func(db *sql.DB) (string, int) {
+		var database string
+		var found int
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT current_database()`).Scan(&database))
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM runner_broker_recovery_marker WHERE marker=$1`, marker).Scan(&found))
+		return database, found
+	}
+	brokerDatabase, brokerMarker := read(db)
+	controlDatabase, controlMarker := read(control)
+	require.Equal(t, 1, brokerMarker, "refusing fault injection without the drill marker")
+	require.Equal(t, 1, controlMarker, "refusing fault injection without the drill marker on the control session")
+	require.Equal(t, brokerDatabase, controlDatabase, "the control session must target the same database")
+}
+
+// recoveryRandomKey returns per-run key material. A drill must never depend on
+// a key committed to the repository, and the unauthorized key must use the same
+// identifier with different bytes so the failure really comes from decryption.
+func recoveryRandomKey(t *testing.T) []byte {
+	t.Helper()
+	key := make([]byte, credentialKeyBytes)
+	_, err := rand.Read(key)
+	require.NoError(t, err)
+	return key
+}
+
+func recoveryKeyring(t *testing.T, current string, keys map[string][]byte) *Keyring {
+	t.Helper()
+	ring, err := NewKeyring(current, keys)
+	require.NoError(t, err)
+	return ring
 }
 
 func recoveryWriteTokens(t *testing.T, path string, entries []AdminTokenEntry) {
@@ -161,7 +203,9 @@ func recoveryWriteKeyring(t *testing.T, path, current string, keys map[string][]
 func recoverySnapshot(t *testing.T, ctx context.Context, db *sql.DB, admin *AdminAuthorizer, stateDir string) recoverySnapshotState {
 	t.Helper()
 	namespace := "restore-" + api.RandomHex(4)
-	ring := testKeyring(t, "k1", 1)
+	authorizedKey := recoveryRandomKey(t)
+	unauthorizedKey := recoveryRandomKey(t)
+	ring := recoveryKeyring(t, "k1", map[string][]byte{"k1": authorizedKey})
 	s, err := NewServer(db, Config{
 		Namespace:      namespace,
 		Pool:           "build",
@@ -212,8 +256,8 @@ func recoverySnapshot(t *testing.T, ctx context.Context, db *sql.DB, admin *Admi
 	raw, err := json.MarshalIndent(state, "", "  ")
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(stateDir, "state.json"), raw, 0o600))
-	recoveryWriteKeyring(t, filepath.Join(stateDir, "authorized-keyring.json"), "k1", map[string][]byte{"k1": testCredentialKey(1)})
-	recoveryWriteKeyring(t, filepath.Join(stateDir, "unauthorized-keyring.json"), "k1", map[string][]byte{"k1": testCredentialKey(9)})
+	recoveryWriteKeyring(t, filepath.Join(stateDir, "authorized-keyring.json"), "k1", map[string][]byte{"k1": authorizedKey})
+	recoveryWriteKeyring(t, filepath.Join(stateDir, "unauthorized-keyring.json"), "k1", map[string][]byte{"k1": unauthorizedKey})
 	return state
 }
 
@@ -224,17 +268,15 @@ func recoverySnapshot(t *testing.T, ctx context.Context, db *sql.DB, admin *Admi
 // outcomes, token reload, key rotation, revocation and cleanup.
 func TestRecoveryFailover(t *testing.T) {
 	dsn := os.Getenv("BROKER_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("set BROKER_TEST_DATABASE_URL to a disposable PostgreSQL database")
-	}
+	controlDSN := os.Getenv("RECOVERY_CONTROL_DATABASE_URL")
+	require.NotEmpty(t, dsn, "the drill must supply BROKER_TEST_DATABASE_URL")
+	require.NotEmpty(t, controlDSN, "the drill must supply RECOVERY_CONTROL_DATABASE_URL")
 	ctx, cancel := context.WithTimeout(t.Context(), 150*time.Second)
 	defer cancel()
 	dbA := recoveryOpen(t, dsn)
 	dbB := recoveryOpen(t, dsn)
-	if os.Getenv("RECOVERY_FRESH_SCHEMA") == "1" {
-		_, err := dbA.ExecContext(ctx, `DROP SCHEMA public CASCADE; CREATE SCHEMA public`)
-		require.NoError(t, err)
-	}
+	controlDB := recoveryOpen(t, controlDSN)
+	recoveryVerifyDisposable(t, ctx, dbA, controlDB)
 
 	// Two replicas start at once; the advisory lock in Migrate makes one wait
 	// for the other instead of racing the schema.
@@ -295,11 +337,9 @@ func TestRecoveryFailover(t *testing.T) {
 
 	disrupted := time.Now()
 	h1.Close()
-	var failover time.Duration
 	for {
 		snap, err := recoveryFleet(t, ctx, h2, operator)
 		if err == nil && recoveryHasJob(snap, ackID) {
-			failover = time.Since(disrupted)
 			break
 		}
 		if time.Since(disrupted) > 60*time.Second {
@@ -307,14 +347,8 @@ func TestRecoveryFailover(t *testing.T) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	if failover > 60*time.Second {
-		t.Fatalf("failover took %s, budget is 60s", failover)
-	}
-	recoveryMetric("failover_seconds", failover.Seconds(), "s")
-	recoveryMetric("acknowledged_writes", 1, "count")
-
-	// The acknowledged job is not just visible: the surviving replica hands it
-	// out with a live lease and records its result.
+	// Service is not usable until a signed worker can claim the acknowledged
+	// job and its result is persisted, so the failover clock runs that far.
 	claimed, err := client2.Claim(ctx)
 	require.NoError(t, err)
 	require.NotNil(t, claimed.Job)
@@ -323,6 +357,12 @@ func TestRecoveryFailover(t *testing.T) {
 	var ackPhase string
 	require.NoError(t, dbB.QueryRowContext(ctx, `SELECT result->>'phase' FROM runner_broker_jobs WHERE id=$1`, ackID).Scan(&ackPhase))
 	require.Equal(t, api.PhaseSucceeded, ackPhase, "the acknowledged write was lost or unusable")
+	failover := time.Since(disrupted)
+	if failover > 60*time.Second {
+		t.Fatalf("failover through claim and result took %s, budget is 60s", failover)
+	}
+	recoveryMetric("failover_seconds", failover.Seconds(), "s")
+	recoveryMetric("acknowledged_writes", 1, "count")
 
 	// Leave a second acknowledged job executing on the surviving replica, then
 	// restart replica A. The restarted process returns the completed result and
@@ -341,11 +381,9 @@ func TestRecoveryFailover(t *testing.T) {
 	require.NoError(t, err)
 	h1b := httptest.NewTLSServer(restarted)
 	defer h1b.Close()
-	var restart time.Duration
 	for {
 		out, err := restarted.submit(ctx, ack)
 		if err == nil && out.Result != nil && out.Result.Phase == api.PhaseSucceeded {
-			restart = time.Since(restartStart)
 			break
 		}
 		if time.Since(restartStart) > 60*time.Second {
@@ -353,7 +391,8 @@ func TestRecoveryFailover(t *testing.T) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	recoveryMetric("restart_seconds", restart.Seconds(), "s")
+	// Restart service is measured through the signed heartbeat and persisted
+	// result for the attempt that was already executing, not the first read.
 	clientA2, err := runner.NewClientWithTLS(h1b.URL, key1, id1, h1b.Client().Transport.(*http.Transport).TLSClientConfig)
 	require.NoError(t, err)
 	heartbeat, err := clientA2.Heartbeat(ctx, active.Job.ID, active.Job.Token)
@@ -363,6 +402,11 @@ func TestRecoveryFailover(t *testing.T) {
 	var runningPhase string
 	require.NoError(t, dbA2.QueryRowContext(ctx, `SELECT result->>'phase' FROM runner_broker_jobs WHERE id=$1`, active.Job.ID).Scan(&runningPhase))
 	require.Equal(t, api.PhaseSucceeded, runningPhase)
+	restart := time.Since(restartStart)
+	if restart > 60*time.Second {
+		t.Fatalf("restart through claim and result took %s, budget is 60s", restart)
+	}
+	recoveryMetric("restart_seconds", restart.Seconds(), "s")
 	recoveryMetric("restart_during_execution", 1, "count")
 
 	// A manual-retry job loses its lease. The broker exposes the uncertain
@@ -429,62 +473,66 @@ func TestRecoveryFailover(t *testing.T) {
 
 	// Interrupt database connectivity for both brokers, then restore it. A
 	// broker must fail cleanly while the database is unavailable and reconnect
-	// without a restart. The drill supplies a superuser control URL so the
-	// connection limit blocks the broker without blocking the control session.
-	controlDSN := os.Getenv("RECOVERY_CONTROL_DATABASE_URL")
-	if controlDSN == "" {
-		t.Log("RECOVERY_CONTROL_DATABASE_URL is not set; the held database outage runs only in the Docker drill")
-	} else {
-		controlDB := recoveryOpen(t, controlDSN)
-		control, err := controlDB.Conn(ctx)
-		require.NoError(t, err)
-		defer func() { _ = control.Close() }()
-		var database string
-		var controlPID int
-		require.NoError(t, control.QueryRowContext(ctx, `SELECT current_database(), pg_backend_pid()`).Scan(&database, &controlPID))
-		outage := time.Now()
-		_, err = control.ExecContext(ctx, `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=$1 AND pid<>pg_backend_pid()`, database)
-		require.NoError(t, err)
-		_, err = control.ExecContext(ctx, fmt.Sprintf(`ALTER DATABASE %s CONNECTION LIMIT 0`, pq.QuoteIdentifier(database)))
-		require.NoError(t, err)
-		// Hold the outage long enough to be a real interval rather than a single
-		// failed round trip, while the control connection stays open.
-		time.Sleep(time.Second)
-		short, shortCancel := context.WithTimeout(ctx, 3*time.Second)
-		_, err = second.Mint(short, time.Minute)
-		shortCancel()
-		require.Error(t, err, "a broker must not claim success while the database refuses connections")
-		_, err = control.ExecContext(ctx, fmt.Sprintf(`ALTER DATABASE %s CONNECTION LIMIT -1`, pq.QuoteIdentifier(database)))
-		require.NoError(t, err)
-		reconnectStart := time.Now()
-		for {
-			probe, probeCancel := context.WithTimeout(ctx, 3*time.Second)
-			_, err = second.Mint(probe, time.Minute)
-			probeCancel()
-			if err == nil {
-				break
-			}
-			if time.Since(reconnectStart) > 30*time.Second {
-				t.Fatalf("the broker did not reconnect within 30s: %v", err)
-			}
-			time.Sleep(100 * time.Millisecond)
+	// without a restart. The marker check above proves both URLs target the
+	// drill's disposable database before a connection limit is changed.
+	control, err := controlDB.Conn(ctx)
+	require.NoError(t, err)
+	var database string
+	require.NoError(t, control.QueryRowContext(ctx, `SELECT current_database()`).Scan(&database))
+	t.Cleanup(func() { _ = control.Close() })
+	t.Cleanup(func() {
+		// A failed assertion must not leave the disposable database refusing
+		// connections for the cleanup checks that follow this test.
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cleanupCancel()
+		_, _ = control.ExecContext(cleanupCtx, fmt.Sprintf(`ALTER DATABASE %s CONNECTION LIMIT -1`, pq.QuoteIdentifier(database)))
+	})
+	outage := time.Now()
+	_, err = control.ExecContext(ctx, `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=$1 AND pid<>pg_backend_pid()`, database)
+	require.NoError(t, err)
+	_, err = control.ExecContext(ctx, fmt.Sprintf(`ALTER DATABASE %s CONNECTION LIMIT 0`, pq.QuoteIdentifier(database)))
+	require.NoError(t, err)
+	// Hold the outage long enough to be a real interval rather than a single
+	// failed round trip, while the control connection stays open.
+	time.Sleep(time.Second)
+	short, shortCancel := context.WithTimeout(ctx, 3*time.Second)
+	_, err = second.Mint(short, time.Minute)
+	shortCancel()
+	require.Error(t, err, "a broker must not claim success while the database refuses connections")
+	_, err = control.ExecContext(ctx, fmt.Sprintf(`ALTER DATABASE %s CONNECTION LIMIT -1`, pq.QuoteIdentifier(database)))
+	require.NoError(t, err)
+	reconnectStart := time.Now()
+	for {
+		probe, probeCancel := context.WithTimeout(ctx, 3*time.Second)
+		_, err = second.Mint(probe, time.Minute)
+		probeCancel()
+		if err == nil {
+			break
 		}
-		recoveryMetric("db_outage_seconds", time.Since(outage).Seconds(), "s")
-		recoveryMetric("db_reconnect_seconds", time.Since(reconnectStart).Seconds(), "s")
+		if time.Since(reconnectStart) > 30*time.Second {
+			t.Fatalf("the broker did not reconnect within 30s: %v", err)
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
+	recoveryMetric("db_outage_seconds", time.Since(outage).Seconds(), "s")
+	recoveryMetric("db_reconnect_seconds", time.Since(reconnectStart).Seconds(), "s")
+	var acknowledgedPhase string
+	require.NoError(t, dbB.QueryRowContext(ctx, `SELECT result->>'phase' FROM runner_broker_jobs WHERE id=$1`, ackID).Scan(&acknowledgedPhase))
+	require.Equal(t, api.PhaseSucceeded, acknowledgedPhase, "acknowledged data was lost across the database outage")
 
 	// Rotate the credential keyring online: new writes use the new key, rekey
 	// moves old rows, and a broker holding only the retired key cannot read
 	// them. A credential backup is therefore useful only with its key.
 	rotateNamespace := "rotate-" + api.RandomHex(4)
-	rotated, err := NewServer(dbB, Config{Namespace: rotateNamespace, Pool: "build", PluginToken: api.RandomHex(32), Admin: adminB, Concurrency: 2, CredentialKeys: testKeyring(t, "k1", 1)})
+	oldKey, newKey := recoveryRandomKey(t), recoveryRandomKey(t)
+	rotated, err := NewServer(dbB, Config{Namespace: rotateNamespace, Pool: "build", PluginToken: api.RandomHex(32), Admin: adminB, Concurrency: 2, CredentialKeys: recoveryKeyring(t, "k1", map[string][]byte{"k1": oldKey})})
 	require.NoError(t, err)
 	hr := httptest.NewTLSServer(rotated)
 	defer hr.Close()
 	_, err = rotated.PutCredential(ctx, "rotated-secret", PutCredentialRequest{Entries: []api.EnvVar{{Name: "TOKEN", Value: "before-rotation"}}}, "recovery")
 	require.NoError(t, err)
 	rotationStart := time.Now()
-	require.NoError(t, rotated.ReloadCredentialKeys(testKeyring(t, "k2", 2, 1)))
+	require.NoError(t, rotated.ReloadCredentialKeys(recoveryKeyring(t, "k2", map[string][]byte{"k2": newKey, "k1": oldKey})))
 	_, err = rotated.PutCredential(ctx, "new-secret", PutCredentialRequest{Entries: []api.EnvVar{{Name: "TOKEN", Value: "after-rotation"}}}, "recovery")
 	require.NoError(t, err)
 	moved, err := rotated.RekeyCredentials(ctx)
@@ -501,7 +549,7 @@ func TestRecoveryFailover(t *testing.T) {
 	entries, err := currentCipher.open(ctx, "rotated-secret", sealedCredential{keyID: keyID, wrappedDEK: wrapped, nonce: nonce, ciphertext: ciphertext})
 	require.NoError(t, err)
 	require.Equal(t, "before-rotation", entries[0].Value)
-	retired, err := NewServer(dbB, Config{Namespace: rotateNamespace, Pool: "build", PluginToken: api.RandomHex(32), Admin: adminB, Concurrency: 2, CredentialKeys: testKeyring(t, "k1", 1)})
+	retired, err := NewServer(dbB, Config{Namespace: rotateNamespace, Pool: "build", PluginToken: api.RandomHex(32), Admin: adminB, Concurrency: 2, CredentialKeys: recoveryKeyring(t, "k1", map[string][]byte{"k1": oldKey})})
 	require.NoError(t, err)
 	retiredCipher, err := retired.credentialCipher()
 	require.NoError(t, err)
@@ -543,9 +591,7 @@ func TestRecoveryFailover(t *testing.T) {
 // credential opens with its authorized key, and any other key fails.
 func TestRecoveryRestore(t *testing.T) {
 	dsn := os.Getenv("BROKER_RESTORE_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("set BROKER_RESTORE_DATABASE_URL to the restored database")
-	}
+	require.NotEmpty(t, dsn, "the drill must supply BROKER_RESTORE_DATABASE_URL")
 	stateDir := os.Getenv("RECOVERY_STATE_DIR")
 	require.NotEmpty(t, stateDir, "RECOVERY_STATE_DIR must name the drill state directory")
 	raw, err := os.ReadFile(filepath.Join(stateDir, "state.json"))
@@ -597,5 +643,19 @@ func TestRecoveryRestore(t *testing.T) {
 	var queuedOpen bool
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT result IS NULL FROM runner_broker_jobs WHERE scope=$1 AND request->>'node'=$2`, state.Scope, state.QueuedNode).Scan(&queuedOpen))
 	require.True(t, queuedOpen)
+
+	// A restored database is not verified until a real signed worker can claim
+	// its queued job and the result is persisted there.
+	h := httptest.NewTLSServer(server)
+	defer h.Close()
+	worker, _, _ := enrollWorker(t, ctx, server, h)
+	claimed, err := worker.Claim(ctx)
+	require.NoError(t, err)
+	require.NotNil(t, claimed.Job)
+	require.Equal(t, state.QueuedNode, claimed.Job.NodeID)
+	require.NoError(t, worker.Result(ctx, claimed.Job.ID, claimed.Job.Token, api.Result{Phase: api.PhaseSucceeded}))
+	var restoredPhase string
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT result->>'phase' FROM runner_broker_jobs WHERE id=$1`, claimed.Job.ID).Scan(&restoredPhase))
+	require.Equal(t, api.PhaseSucceeded, restoredPhase)
 	recoveryMetric("restore_verified_seconds", time.Since(restoreStart).Seconds(), "s")
 }

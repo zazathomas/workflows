@@ -8,19 +8,22 @@ The results here are lab evidence, not production sign-off.
 
 | Objective | Budget | Failure condition |
 | --- | --- | --- |
-| Failover from the first broker replica stopping to usable service | 60 seconds | No surviving replica serves an acknowledged write, or fresh traffic fails after the budget |
+| Failover from the first broker replica stopping to a persisted claim and result | 60 seconds | No surviving replica serves an acknowledged write through a signed claim and result |
 | Runner Fleet failover and replica restart | 60 seconds | A handler cannot serve fresh broker data, or a restarted replica does not return to service |
-| Backup restore from restore start to verified service | 300 seconds | The restored rows differ from the snapshot, or verification does not finish in time |
+| Database reconnect after a held outage | 30 seconds | The broker needs a restart or does not recover within the budget |
+| Backup restore from restore start to a persisted claim and result | 300 seconds | The restored rows differ from the snapshot, or the restored broker cannot complete a signed claim and result |
 | Acknowledged writes lost | 0 | A write acknowledged before the disruption is missing or unusable afterwards |
 
 An acknowledged write means the broker returned success for a submission, mutation or result.
 A status page or a cached fleet snapshot does not count as service.
-The drill reads the persisted row, claims the job through a replica, records its result, and checks the database.
+The drill reads the persisted row, claims the job with a signed worker through a replica, records its result, and checks the database.
 
 ## Lab topology
 
 - One PostgreSQL 17.4 container with a temporary data directory, on a private Docker network with no published ports.
 - A non-superuser database owner for the broker and tests, so a database connection limit really refuses the broker's new connections while a separate superuser control session holds and releases the outage.
+- A random marker row that both the broker and control connections must find before any fault injection, proving both point at the disposable database.
+- Recovery tests that compile only with the `recoverydrill` build tag, which the script sets; an ordinary `BROKER_TEST_DATABASE_URL` run never injects faults.
 - Two independent `runner/broker` server instances, each with its own database connection pool and the same namespace, pool and credential keyring.
 - Two `server/runnerfleet` handlers, each configured against one of the brokers.
 - Simulated caller authorization through the handlers' real namespace-scoped `SelfSubjectAccessReview` path.
@@ -33,15 +36,16 @@ They execute the real HTTP handler, store, lease, audit and credential code agai
 ## Rehearsed cases
 
 1. Two replicas call the schema migration at the same time; the advisory lock makes one wait for the other instead of racing the schema.
-2. One replica acknowledges a submission and then stops; the surviving replica serves that row, hands out a claim and records the result.
-3. A replica restarts with fresh database connections; its idempotent poll returns the persisted result.
-4. The database refuses new connections and its backends are terminated; the broker fails cleanly, then reconnects without a restart.
+2. One replica acknowledges a submission and then stops; the surviving replica serves that row, hands it to a signed worker and persists the result before the failover clock stops.
+3. A replica restarts with fresh database connections; a signed heartbeat renews the in-flight lease and the persisted result stops the restart clock.
+4. The database refuses new connections and its backends are terminated; the broker fails cleanly, reconnects without a restart and still returns the acknowledged data. The test restores the connection limit even on failure.
 5. A manual-retry job loses its lease; the uncertain outcome is visible, an authorized retry is required, the old worker's result is fenced and a second worker receives the next attempt.
 6. The admin token file is reloaded; the old token is rejected, the new token works and a viewer still cannot mutate.
 7. The credential keyring rotates online; rows are rekeyed under the new key and a broker holding only the retired key cannot decrypt them.
 8. A worker is revoked and its retained identity is deleted; finished work leaves under the configured retention.
 9. A real `pg_dump` is taken into its own volume and restored into a clean database; the restored rows, result, attempt history and audit events match the snapshot digest.
-10. The restored credential opens with the authorized key and fails with a different key.
+10. The restored broker lets a real signed worker claim the queued job and persists its result before the restore clock stops.
+11. The restored credential opens with the authorized per-run key and fails with a different per-run key that has the same key identifier.
 
 ## Measured results
 
@@ -51,19 +55,19 @@ Times vary with the host; the budgets do not.
 
 | Measurement | Result |
 | --- | ---: |
-| Concurrent migration | 0.032 s |
-| Broker failover to the acknowledged write | 0.003 s |
-| Replica restart to the persisted result | 0.005 s |
+| Concurrent migration | 0.029 s |
+| Broker failover through a persisted claim and result | 0.010 s |
+| Replica restart through a persisted claim and result | 0.011 s |
 | In-flight attempt accepted after the restart | 1 heartbeat and result |
-| Database outage held before recovery | 1.019 s |
-| Database reconnect | 0.006 s |
+| Database outage held before recovery | 1.026 s |
+| Database reconnect | 0.012 s |
 | Admin token reload | 0.001 s |
-| Credential key rotation | 0.003 s |
+| Credential key rotation | 0.004 s |
 | Runner Fleet failover | 0.003 s |
 | Runner Fleet offline detection | 0.000 s |
-| Runner Fleet restart | 0.009 s |
-| Backup size | 25,128 bytes |
-| Restore start to verified service | 4 s |
+| Runner Fleet restart | 0.008 s |
+| Backup size | 25,121 bytes |
+| Restore start to persisted claim and result | 4 s |
 | Acknowledged writes lost | 0 |
 
 The drill also recorded one fenced stale lease, one visible uncertain outcome, one successful revocation and cleanup, two handlers, two brokers and two acknowledged writes.
@@ -73,11 +77,12 @@ The drill also recorded one fenced stale lease, one visible uncertain outcome, o
 The database dump goes to a volume that only the `pg_dump` and `pg_restore` containers mount.
 Credential keyrings and the drill state file go to a different volume that the restore verifier mounts without the dump.
 The dump contains encrypted credential rows and no key material.
+Each run generates fresh key material, records it only on the key volume, and writes a second key with the same identifier for the negative check.
 A database backup alone therefore cannot reveal a credential, and the restored rows open only with the authorized keyring.
 
 The verifier writes a canonical digest over the restored jobs, credentials, attempts and audit events.
 It compares that digest with the digest recorded before the dump, so a partial restore fails even when the row counts match.
-It also checks that the completed job's result is present, the queued job is still queued and the ciphertext does not contain the plaintext value.
+It also checks that the completed job's result is present, the queued job is still queued before the claim and the ciphertext does not contain the plaintext value.
 
 ## Run the drill
 
@@ -90,6 +95,8 @@ It refuses to use an operator-supplied database; it always creates its own tempo
 Set `PHASE4_RECOVERY_KEEP=1` to keep the containers, volumes and logs for inspection.
 Remove them by hand afterwards.
 
+The recovery test files are guarded by the `recoverydrill` build tag, which the script adds to the pinned Go build.
+Without that tag, the broker and fleet packages keep their ordinary tests and never perform fault injection.
 Optional overrides exist for slower machines: `PHASE4_RECOVERY_BUILD_LIMIT`, `PHASE4_RECOVERY_SUITE_LIMIT`, `PHASE4_RECOVERY_TEST_LIMIT`, `PHASE4_RECOVERY_READY_LIMIT` and `PHASE4_RECOVERY_GO_JOBS`.
 The Go module and build caches use the same named volumes as the other repository checks.
 
@@ -103,7 +110,7 @@ The Go module and build caches use the same named volumes as the other repositor
 6. Through the surviving replica or its Runner Fleet handler, read the acknowledged job, claim it and record a result.
 7. Submit a new remote step through the surviving replica and confirm its result.
 8. Restart the stopped replica with fresh database connections and confirm it serves the same acknowledged data.
-9. Restore the dump into a clean database, start a broker with the authorized keyring only, and confirm the credential opens and a claim/result cycle completes.
+9. Restore the dump into a clean database, start a broker with the authorized keyring only, and confirm the credential opens and a signed claim/result cycle persists.
 10. Confirm the same restored snapshot fails to decrypt with any other key, then drain workers, revoke the test identities and remove the disposable resources.
 
 Never broaden authorization, disable TLS or reuse an unverified image to recover service.

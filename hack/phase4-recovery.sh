@@ -86,7 +86,7 @@ bounded() {
 		i=$((i + 2))
 	done
 	if kill -0 "$pid" 2>/dev/null; then
-		echo "command did not finish within ${limit}s: $*" >&2
+		echo "command did not finish within ${limit}s" >&2
 		kill "$pid" 2>/dev/null || :
 		wait "$pid" 2>/dev/null || :
 		return 1
@@ -158,6 +158,13 @@ done
 docker exec "$pg" psql -U broker -d broker -v ON_ERROR_STOP=1 \
 	-c "CREATE ROLE app LOGIN PASSWORD '$app_password'" \
 	-c 'ALTER DATABASE broker OWNER TO app' >/dev/null
+# A random marker proves to the fault-injection test that both the broker and
+# control URLs target this disposable database, never an operator's database.
+marker=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')
+docker exec "$pg" psql -U broker -d broker -v ON_ERROR_STOP=1 \
+	-c 'CREATE TABLE IF NOT EXISTS runner_broker_recovery_marker (marker text NOT NULL)' \
+	-c 'ALTER TABLE runner_broker_recovery_marker OWNER TO app' \
+	-c "INSERT INTO runner_broker_recovery_marker(marker) VALUES ('$marker')" >/dev/null
 phase 'PostgreSQL is ready on the private network'
 
 # Compile the two test binaries once. The restore measurement must not include
@@ -170,7 +177,7 @@ if ! bounded "$build_limit" docker run --rm --name "$run-build" --network "$netw
 	--mount "type=volume,src=$build_volume,dst=/root/.cache/go-build" \
 	--mount "type=volume,src=$bin_volume,dst=/out" \
 	-w /src \
-	-e GOFLAGS="-mod=readonly -tags=kubernetes_protomessage_one_more_release -p=$jobs" \
+	-e GOFLAGS="-mod=readonly -tags=kubernetes_protomessage_one_more_release,recoverydrill -p=$jobs" \
 	-e GOMAXPROCS="$jobs" -e GOTOOLCHAIN=local -e CGO_ENABLED=0 \
 	"$go_image" sh -c 'go test -c -o /out/broker.test ./runner/broker && go test -c -o /out/runnerfleet.test ./server/runnerfleet' >"$build_log" 2>&1; then
 	cat "$build_log" >&2
@@ -217,10 +224,11 @@ broker_log="$tmpdir/broker.log"
 run_recovery_binary broker TestRecoveryFailover broker.test '^TestRecoveryFailover$' "$broker_log" \
 	-e "BROKER_TEST_DATABASE_URL=$dsn" \
 	-e "RECOVERY_CONTROL_DATABASE_URL=$control_dsn" \
-	-e RECOVERY_STATE_DIR=/state \
-	-e RECOVERY_FRESH_SCHEMA=1
+	-e "RECOVERY_DISPOSABLE_MARKER=$marker" \
+	-e RECOVERY_STATE_DIR=/state
 budget failover_seconds "$(metric failover_seconds "$broker_log")" 60 "$broker_log"
 budget restart_seconds "$(metric restart_seconds "$broker_log")" 60 "$broker_log"
+budget db_reconnect_seconds "$(metric db_reconnect_seconds "$broker_log")" 30 "$broker_log"
 phase 'broker failover, fencing, rotation and cleanup passed'
 
 fleet_log="$tmpdir/fleet.log"
@@ -271,7 +279,7 @@ echo "  failover:             $(metric failover_seconds "$broker_log")s (budget 
 echo "  restarted replica:    $(metric restart_seconds "$broker_log")s (budget 60s)"
 echo "  fleet failover:       $(metric fleet_failover_seconds "$fleet_log")s (budget 60s)"
 echo "  fleet restart:        $(metric fleet_restart_seconds "$fleet_log")s (budget 60s)"
-echo "  database reconnect:   $(metric db_reconnect_seconds "$broker_log")s"
+echo "  database reconnect:   $(metric db_reconnect_seconds "$broker_log")s (budget 30s)"
 echo "  backup restore:       ${restore_elapsed}s (budget 300s)"
 echo "  acknowledged writes lost: 0"
 echo '  measurements:'

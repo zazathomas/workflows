@@ -1,3 +1,5 @@
+//go:build recoverydrill
+
 package runnerfleet
 
 import (
@@ -170,15 +172,20 @@ func TestRecoveryFleetFailover(t *testing.T) {
 	require.NoError(t, dbB.QueryRowContext(ctx, `SELECT draining FROM runner_broker_workers WHERE id=$1`, workerID).Scan(&draining))
 	require.True(t, draining, "the handler's mutation must reach the broker's database")
 
-	// Stop replica A and measure fresh traffic through a newly constructed
-	// handler B (no fleet cache) plus a new acknowledged write.
-	h1.Close()
+	// Start the failover clock before the shutdown and keep using the
+	// surviving handler B. A real resume mutation invalidates its fleet cache,
+	// so the evidence comes from fresh broker traffic rather than a cached
+	// snapshot.
 	disrupted := time.Now()
+	h1.Close()
 	recoveryFleetSubmit(t, ctx, dbB, h2, pluginToken, namespace, "wf-fleet-next", "workflow.next")
-	freshB := NewHandler([]BrokerEndpoint{epB}, "", nil)
+	req = httptest.NewRequestWithContext(operator, http.MethodPost, PathPrefix+"/pools/"+namespace+"/build/workers/"+workerID+"/drain", strings.NewReader(`{"draining":false}`))
+	rec = httptest.NewRecorder()
+	handlerB.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	var failover time.Duration
 	for {
-		status, resp := listFleet(t, freshB, operator, PathPrefix+"?namespace="+namespace)
+		status, resp := listFleet(t, handlerB, operator, PathPrefix+"?namespace="+namespace)
 		if status == http.StatusOK && len(resp.Pools) == 1 && resp.Pools[0].Error == "" {
 			nodes := recoveryFleetJobs(resp)
 			if contains(nodes, "workflow.next") && contains(nodes, "workflow.ack") {
@@ -244,7 +251,7 @@ func TestRecoveryFleetFailover(t *testing.T) {
 	// broker's scoped admin API, then confirm the persisted cleanup.
 	req = httptest.NewRequestWithContext(operator, http.MethodPost, PathPrefix+"/pools/"+namespace+"/build/workers/"+workerID+"/revoke", nil)
 	rec = httptest.NewRecorder()
-	freshB.ServeHTTP(rec, req)
+	handlerB.ServeHTTP(rec, req)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	var active bool
 	require.NoError(t, dbB.QueryRowContext(ctx, `SELECT active FROM runner_broker_workers WHERE id=$1`, workerID).Scan(&active))
@@ -254,7 +261,7 @@ func TestRecoveryFleetFailover(t *testing.T) {
 	var workers int
 	require.NoError(t, dbB.QueryRowContext(ctx, `SELECT count(*) FROM runner_broker_workers WHERE scope=$1`, namespace+"/build").Scan(&workers))
 	require.Zero(t, workers)
-	status, resp = listFleet(t, NewHandler([]BrokerEndpoint{epB}, "", nil), operator, PathPrefix+"?namespace="+namespace)
+	status, resp = listFleet(t, handlerB, operator, PathPrefix+"?namespace="+namespace)
 	require.Equal(t, http.StatusOK, status)
 	require.Len(t, resp.Pools, 1)
 	require.Empty(t, resp.Pools[0].Workers)

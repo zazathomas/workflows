@@ -72,6 +72,13 @@ test('fork-only changes reach the pair gate without requesting upstream contract
     assert.equal(ci.jobs.compatibility.with['pair-tests'],
         "${{ needs.changes.outputs.server == 'true' || needs.changes.outputs.runner == 'true' }}");
     assert.equal(ci.jobs.compatibility.with.contract, "${{ needs.changes.outputs.contract == 'true' }}");
+    assert.equal(ci.jobs.compatibility.with['runner-tests'], "${{ needs.changes.outputs.runner == 'true' }}");
+    // The aggregate required check consumes the called workflow, so a failing
+    // pair lane blocks a server-only change even when contract is skipped.
+    assert.ok(dependencies(ci.jobs['ci-gate']).includes('compatibility'));
+    const gate = ci.jobs['ci-gate'].steps[0];
+    assert.equal(gate.env.COMPAT_RESULT, '${{ needs.compatibility.result }}');
+    assert.match(gate.run, /"compatibility:\$COMPAT_RESULT"/);
 });
 
 test('pair harness keeps the pinned fork history and recovery runs on schedule and dispatch', () => {

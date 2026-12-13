@@ -51,6 +51,8 @@ func TestForkContractServerRouteRegistrations(t *testing.T) {
 		`"/api/v1/extensions/parameter-options"`,
 		`"/api/v1/extensions/run-view"`,
 		`"/api/v1/extensions/run-action-policy"`,
+		`"/api/v1/extensions/jobs/"`,
+		`workflow.ComponentHealthPath`,
 		`runnerfleet.PathPrefix`,
 		`runnerfleet.PathPrefix + "/"`,
 	} {

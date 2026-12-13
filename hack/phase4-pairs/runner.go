@@ -119,12 +119,40 @@ func runRunner(args []string) error {
 		return fmt.Errorf("unsigned result: %w", err)
 	}
 
+	_, rotated, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		return err
+	}
+	if err = signed.Rotate(ctx, rotated); err != nil {
+		return fmt.Errorf("rotating worker key: %w", err)
+	}
+	signed, err = runner.NewClientWithTLS(*brokerURL, rotated, info.RunnerID, tlsConfig)
+	if err != nil {
+		return err
+	}
 	job, err := claim(ctx, signed)
 	if err != nil {
 		return err
 	}
 	if err := verifyClaim(job, *namespace, *pool, *workflowUID, *workflowName, *node, *image, *outputParam, info.RunnerID); err != nil {
 		return err
+	}
+	if len(job.Task.Env) != 1 || job.Task.Env[0].Name != "PAIR_MARKER" || job.Task.Env[0].Value != "fixture-only" || !job.Task.Env[0].Secret {
+		return errors.New("credential injection mismatch")
+	}
+	var input bytes.Buffer
+	if err := signed.DownloadArtifact(ctx, job.ID, job.Token, "source", &input); err != nil {
+		return err
+	}
+	if input.String() != "pair-input" {
+		return errors.New("input artifact mismatch")
+	}
+	if err := signed.AppendLog(ctx, job.ID, job.Token, 0, []byte("pair-log")); err != nil {
+		return fmt.Errorf("appending log: %w", err)
+	}
+	const resultBody = "pair-output"
+	if err := signed.UploadArtifact(ctx, job.ID, job.Token, "report", strings.NewReader(resultBody), int64(len(resultBody))); err != nil {
+		return fmt.Errorf("uploading artifact: %w", err)
 	}
 	heartbeat, err := signed.Heartbeat(ctx, job.ID, job.Token)
 	if err != nil {

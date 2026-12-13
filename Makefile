@@ -13,7 +13,7 @@ GIT_TREE_STATE ?= $(shell if test -z "$$(git status --porcelain 2>/dev/null)"; t
 BUILD_DATE ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 LDFLAGS := -X github.com/argoproj/argo-workflows/v4.version=$(VERSION) -X github.com/argoproj/argo-workflows/v4.buildDate=$(BUILD_DATE) -X github.com/argoproj/argo-workflows/v4.gitCommit=$(GIT_COMMIT) -X github.com/argoproj/argo-workflows/v4.gitTag=$(GIT_TAG) -X github.com/argoproj/argo-workflows/v4.gitTreeState=$(GIT_TREE_STATE)
 
-.PHONY: help cli runner runner-broker ui-build compatibility upstream-contract upstream-versions test test-hack test-ui test-ui-e2e lint clean
+.PHONY: fork-contract phase4-pairs phase4-recovery help cli runner runner-broker ui-build compatibility upstream-contract upstream-versions test test-hack test-ui test-ui-e2e lint clean
 
 help:
 	@echo 'cli           Build the server and embedded UI'
@@ -23,6 +23,9 @@ help:
 	@echo 'upstream-contract Check the API contract for every registered upstream release'
 	@echo 'upstream-versions Fetch every registered upstream release tag'
 	@echo 'test          Run server and UI unit tests'
+	@echo 'fork-contract Run the supported fork contract versions'
+	@echo 'phase4-pairs  Exercise current and previous peers in Docker'
+	@echo 'phase4-recovery Rehearse PostgreSQL failover and restore in Docker'
 	@echo 'test-hack     Run the compatibility tooling unit tests'
 	@echo 'test-ui-e2e   Run isolated browser tests (starts the UI dev server)'
 	@echo 'lint          Run UI lint and TypeScript checks'
@@ -48,6 +51,15 @@ runner:
 runner-broker:
 	mkdir -p dist
 	go build -ldflags '$(LDFLAGS)' -o dist/argo-runner-broker ./cmd/argo-runner-broker
+
+fork-contract:
+	python3 hack/check-fork-versions.py
+
+phase4-pairs:
+	sh hack/phase4-pairs.sh
+
+phase4-recovery:
+	sh hack/phase4-recovery.sh
 
 upstream-contract:
 	python3 hack/verify-upstream-contract.py --all

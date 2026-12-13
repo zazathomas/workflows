@@ -30,6 +30,8 @@ func main() {
 	var err error
 	args := os.Args[2:]
 	switch os.Args[1] {
+	case "routed":
+		err = runRouted(args)
 	case "broker":
 		err = runBroker(args)
 	case "server":

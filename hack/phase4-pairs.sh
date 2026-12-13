@@ -305,6 +305,7 @@ if [ "${1:-}" = '--inside' ]; then
 		"$bin_dir/current" brokercheck -url "$(cat "$dir/broker/broker.url")" \
 			-admin-token "$admin_token" -ca "$dir/broker/broker.ca" \
 			-namespace "$ns" -pool "$pool" -revision "$current_rev" \
+			-completed-uid "$uid" -completed-node "$node" -previous="$(if [ "$broker_peer" = previous ]; then echo true; else echo false; fi)" \
 			-expect-concurrency 2 -expect-workers 1 \
 			-expect-worker-version "$(rev_of "$peer")" -expect-active-jobs 0 || {
 			echo 'broker fleet check failed; peer output:' >&2
@@ -316,6 +317,18 @@ if [ "${1:-}" = '--inside' ]; then
 			-admin-token "$wrong_token" -ca "$dir/broker/broker.ca" \
 			-namespace "$ns" -pool "$pool" -revision "$current_rev" -expect-status 401
 
+		# Bind this server and broker revision to a real enrolled worker.
+		mkdir -p "$dir/server"
+		start_peer "$dir/server/peer.log" "$bin_dir/$peer" server \
+			-broker-url "$(cat "$dir/broker/broker.url")" -token "$admin_token" \
+			-ca "$dir/broker/broker.ca" -namespace "$ns" -pool "$pool" \
+			-revision "$(rev_of "$peer")" -state-dir "$dir/server"
+		server_pid=$started_pid
+		wait_file "$dir/server/server.url" "$server_pid" "$dir/server/peer.log" "lifecycle server $label"
+		"$bin_dir/current" fleetcheck -url "$(cat "$dir/server/server.url")" \
+			-namespace "$ns" -pool "$pool" -revision "$current_rev" \
+			-lifecycle "$(cat "$dir/runner/id")"
+		stop_peer "$server_pid"
 		stop_peer "$broker_pid"
 		passes=$((passes + 1))
 		echo "PASS broker->runner runner=$(rev_of "$peer") broker=$(rev_of "$broker_peer") controls=join-token,unsigned-proof"
@@ -336,11 +349,13 @@ if [ "${1:-}" = '--inside' ]; then
 	[ "$passes" -eq 8 ] || fail "expected 8 peer lanes, recorded $passes"
 
 	echo
+	dsn=$("$bin_dir/current" dbinit -dsn "$PHASE4_DATABASE_URL" -schema pairs_routed)
+	"$bin_dir/current" routed -dsn "$dsn" -image "$image"
 	echo 'phase 4 version pairs passed'
 	echo "  current revision:  $current_rev"
 	echo "  previous revision: $previous_rev"
 	echo '  server->broker: c/c, c/p, p/c, p/p (fleet read, active job decode, auth control)'
-	echo '  broker->runner: c/c, c/p, p/c, p/p (enroll, signed claim/heartbeat/result, persisted completion)'
+	echo '  broker->runner: c/c, c/p, p/c, p/p (enroll, rotate, credential injection, logs, artifacts, signed completion, lifecycle)'
 	echo '  config contract: current accepts mode; previous rejects only the unsupported mode field'
 	echo '  coverage is limited to these operations; see docs/runner-version-skew.md'
 	exit 0
@@ -386,12 +401,16 @@ if command -v git >/dev/null 2>&1; then
 	fi
 fi
 
+started=$(date +%s)
+export started
+pair_log=$(mktemp)
 run="phase4-pairs-$$"
 network="$run-net"
 pg="$run-postgres"
 go="$run-go"
 
 cleanup() {
+	rm -f "$pair_log"
 	docker rm -f "$go" >/dev/null 2>&1 || :
 	docker rm -f "$pg" >/dev/null 2>&1 || :
 	docker network rm "$network" >/dev/null 2>&1 || :
@@ -418,7 +437,7 @@ done
 # The repository is read-only. The build tree for the previous revision, the
 # peer binaries and all run state live in the container's RAM-backed /tmp and
 # are removed when the container exits.
-docker run --rm --name "$go" --network "$network" $pull \
+if ! docker run --rm --name "$go" --network "$network" $pull \
 	--tmpfs /tmp:rw,exec,size=3g \
 	--mount "type=bind,src=$repo,dst=/src,readonly" $git_mounts_ro \
 	--mount "type=volume,src=$mod_volume,dst=/go/pkg/mod" \
@@ -428,4 +447,10 @@ docker run --rm --name "$go" --network "$network" $pull \
 	-e PHASE4_PREVIOUS_REV="$previous_rev" \
 	-e "PHASE4_GO_JOBS=$jobs" \
 	-e GOMAXPROCS="$jobs" -e GOTOOLCHAIN=local -e CGO_ENABLED=0 \
-	"$go_image" sh /src/hack/phase4-pairs.sh --inside
+	"$go_image" sh /src/hack/phase4-pairs.sh --inside >"$pair_log"; then
+	cat "$pair_log" >&2
+	exit 1
+fi
+cat "$pair_log"
+. "$repo/hack/phase4-evidence.sh"
+write_evidence pairs < "$pair_log"

@@ -43,9 +43,20 @@ Every row ran in the lane and passed.
 | p | c | runner to broker | Enroll, claim, heartbeat, completion, persisted result |
 | p | p | runner to broker | Enroll, claim, heartbeat, completion, persisted result |
 
-The runner read-back checks the phase, message, declared output parameter and claiming worker in the broker database, so a completion the broker silently drops fails the lane.
+Each runner lane also rotates its key, checks a synthetic injected credential, downloads an input, appends a log, uploads an output, and verifies the stored artifact, logs and result.
+The matching server peer drains, resumes and revokes that worker.
+A direct broker check verifies the log response and distinguishes current attempt history and retry request validation from the previous release's 404 responses.
+The retry check uses an empty request and never grants an execution.
 The server read-back checks the workflow UID, name, namespace, node and `queued` state of the job the broker accepted.
 Each scenario uses a separate PostgreSQL schema in one disposable database, and the schema, database and containers are removed on exit.
+
+## Routed process drill
+
+After the eight combinations, two current broker processes and two current fleet handler processes use a shared disposable database and stable loopback TCP forwarding addresses.
+The drill kills the preferred broker and handler after claim, renews the worker lease and completes the job through the unchanged addresses, checks a fresh fleet read and verifies the persisted result within 60 seconds.
+The forwarder retries connections only and does not replay writes. This does not measure cluster scheduling, DNS, or a database primary failover.
+The separate Kind broker profile lane scales the standard deployment to two pods and tests a TLS client in the builds namespace through the Service before and after deleting one pod.
+The pair report at `dist/phase4/pairs.json` records both revisions, tree state, digests, images, timing and each combination. CI uploads `phase4-pairs`.
 
 ## Run the lane
 
@@ -122,15 +133,15 @@ Roll back in reverse, and treat the broker database and the protected pool's tok
 
 Do not infer these from a passing lane:
 
-- Drain, resume, revoke, credential list/write, or join-token management through the server.
-- Remote logs, attempt history, credential injection or retry, worker rotation, or metadata updates.
-- Multiple server or broker replicas, concurrent migrations over populated data, database loss, leases, reconnects or backup restore.
+- Credential administration, join-token management, UI log streaming or attempt history through the server.
+- Actual mixed-version manual retry grants, provider outages or rolling worker metadata changes.
+- Cross-version failover, populated schema rollback or database disaster recovery.
 - A live Kubernetes API server, real RBAC, SSO, workload identity, or a real controller/plugin sidecar.
-- Artifact or log transfer, the UI, gRPC or the CLI.
+- UI, gRPC or end-user CLI compatibility.
 - Browser, Windows, or a different CPU architecture from the machine that runs the script.
 - Upstream Argo compatibility.
   That stays with `make compatibility`, `hack/upstream-versions.json` and `hack/verify-upstream-contract.py`, independent of these fork peers.
 
-The lane covers the fleet read, broker admin fleet read, and worker enrollment/claim/result surfaces only.
+The matrix establishes only the operations listed above.
 Other fork surfaces and the full seven-surface contract inventory are outside this lane.
 Re-run the lane whenever either peer revision changes, and publish the tested revisions with the result; a green run for one pair is not a compatibility window.

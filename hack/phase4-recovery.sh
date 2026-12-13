@@ -21,8 +21,8 @@
 #
 # Usage: sh hack/phase4-recovery.sh
 # Needs Docker. PHASE4_RECOVERY_KEEP=1 keeps the containers, volumes and logs
-# for inspection; remove them by hand afterwards. Nothing is installed on the
-# host and no repository file is written: the source is mounted read-only and
+# for inspection. Only dist/phase4/recovery.json persists by default.
+# Nothing is installed on the host: the source is mounted read-only and
 # the Go caches are the same named volumes the other checks use.
 
 set -eu
@@ -272,6 +272,12 @@ run_recovery_binary restore TestRecoveryRestore broker.test '^TestRecoveryRestor
 restore_elapsed=$(( $(date +%s) - restore_started ))
 budget restore_seconds "$restore_elapsed" 300 "$verify_log"
 phase 'restored snapshot verified with authorized-only decryption'
+. "$repo/hack/phase4-evidence.sh"
+{
+    grep -h '^RECOVERY_METRIC ' "$broker_log" "$fleet_log" "$verify_log"
+    echo "RECOVERY_METRIC restore_seconds=$restore_elapsed unit=s"
+    echo "RECOVERY_METRIC backup_bytes=$(tail -n 1 "$dump_log" | tr -d ' ') unit=bytes"
+} | write_evidence recovery
 
 echo
 echo 'recovery drill passed'
@@ -281,7 +287,7 @@ echo "  fleet failover:       $(metric fleet_failover_seconds "$fleet_log")s (bu
 echo "  fleet restart:        $(metric fleet_restart_seconds "$fleet_log")s (budget 60s)"
 echo "  database reconnect:   $(metric db_reconnect_seconds "$broker_log")s (budget 30s)"
 echo "  backup restore:       ${restore_elapsed}s (budget 300s)"
-echo "  acknowledged writes lost: 0"
+awk '/"missing":/ {print "  acknowledged writes lost: " int($2)}' "$repo/dist/phase4/recovery.json"
 echo '  measurements:'
 grep -h '^RECOVERY_METRIC ' "$broker_log" "$fleet_log" "$verify_log" | sed 's/^/    /'
 echo

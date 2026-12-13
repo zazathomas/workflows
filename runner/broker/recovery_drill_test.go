@@ -4,6 +4,7 @@ package broker
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
@@ -154,32 +155,33 @@ type recoverySnapshotState struct {
 // all scoped to one pool, so a partial restore fails even when counts match.
 func recoveryDigest(t *testing.T, ctx context.Context, db *sql.DB, scope string) (string, map[string]int) {
 	t.Helper()
-	queries := map[string]string{
-		"jobs":        `SELECT coalesce(md5(string_agg(id||':'||fingerprint||':'||coalesce(result::text,'')||':'||request::text, '|' ORDER BY id)),'') FROM runner_broker_jobs WHERE scope=$1`,
-		"credentials": `SELECT coalesce(md5(string_agg(name||':'||version||':'||key_id||':'||encode(nonce,'hex')||':'||encode(ciphertext,'hex')||':'||coalesce(encode(wrapped_dek,'hex'),''), '|' ORDER BY name)),'') FROM runner_broker_credentials WHERE scope=$1`,
-		"attempts":    `SELECT coalesce(md5(string_agg(execution_id::text||':'||attempt||':'||worker||':'||outcome||':'||coalesce(ended::text,''), '|' ORDER BY execution_id, attempt)),'') FROM runner_broker_attempts WHERE scope=$1`,
-		"events":      `SELECT coalesce(md5(string_agg(seq::text||':'||operation||':'||outcome||':'||target||':'||correlation||':'||detail, '|' ORDER BY seq)),'') FROM runner_broker_events WHERE scope=$1`,
-	}
-	parts := make([]string, 0, len(queries))
-	for _, name := range []string{"jobs", "credentials", "attempts", "events"} {
-		var part string
-		require.NoError(t, db.QueryRowContext(ctx, queries[name], scope).Scan(&part))
-		parts = append(parts, part)
-	}
-	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
+	// Include every column, with JSON framing and deterministic row order.
+	// Only the final digest and counts leave this process.
+	hash := sha256.New()
 	counts := map[string]int{}
-	for name, table := range map[string]string{
-		"jobs":        "runner_broker_jobs",
-		"credentials": "runner_broker_credentials",
-		"attempts":    "runner_broker_attempts",
-		"events":      "runner_broker_events",
-		"workers":     "runner_broker_workers",
-	} {
-		var n int
-		require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM `+table+` WHERE scope=$1`, scope).Scan(&n))
-		counts[name] = n
+	for _, table := range []string{"jobs", "workers", "attempts", "credentials", "events", "tokens", "proofs", "identity_nonces", "outputs", "log_chunks"} {
+		where := "scope=$1"
+		switch table {
+		case "outputs":
+			where = "job IN (SELECT id FROM runner_broker_jobs WHERE scope=$1)"
+		case "log_chunks":
+			where = "job_id IN (SELECT id FROM runner_broker_jobs WHERE scope=$1)"
+		case "proofs":
+			where = "worker IN (SELECT id FROM runner_broker_workers WHERE scope=$1)"
+		}
+		rows, err := db.QueryContext(ctx, "SELECT to_jsonb(t)::text FROM runner_broker_"+table+" t WHERE "+where+" ORDER BY 1", scope)
+		require.NoError(t, err)
+		for rows.Next() {
+			var row string
+			require.NoError(t, rows.Scan(&row))
+			fmt.Fprintf(hash, "%s:%d:%s", table, len(row), row)
+			counts[table]++
+		}
+		require.NoError(t, rows.Err())
+		require.NoError(t, rows.Close())
+		require.Positive(t, counts[table], "missing fixture for %s", table)
 	}
-	return hex.EncodeToString(sum[:]), counts
+	return hex.EncodeToString(hash.Sum(nil)), counts
 }
 
 func recoveryWriteKeyring(t *testing.T, path, current string, keys map[string][]byte) {
@@ -217,17 +219,57 @@ func recoverySnapshot(t *testing.T, ctx context.Context, db *sql.DB, admin *Admi
 	require.NoError(t, err)
 	h := httptest.NewTLSServer(s)
 	defer h.Close()
-	w, _, _ := enrollWorker(t, ctx, s, h)
+	w, _, workerID := enrollWorker(t, ctx, s, h)
+	_, rotated, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	require.NoError(t, w.Rotate(ctx, rotated))
+	w, err = runner.NewClientWithTLS(h.URL, rotated, workerID, h.Client().Transport.(*http.Transport).TLSClientConfig)
+	require.NoError(t, err)
+	_, _, revoked := enrollWorker(t, ctx, s, h)
+	require.NoError(t, s.Revoke(ctx, revoked))
+	_, err = s.Mint(ctx, time.Hour)
+	require.NoError(t, err)
+	require.NoError(t, s.consumeIdentityNonce(ctx, identityGrant{nonce: "recovery-test-nonce", expires: time.Now().Add(time.Hour)}))
 
 	// Finish one job so the snapshot carries a result and an attempt.
 	done := validSubmission()
 	done.Workflow.Namespace, done.Workflow.UID, done.Node = namespace, "wf-restore-done", "workflow.done"
+	done.Task.Outputs.Artifacts = []api.JobArtifact{{Name: "report", Path: "/work/report"}}
 	_, err = s.submit(ctx, done)
 	require.NoError(t, err)
 	claimed, err := w.Claim(ctx)
 	require.NoError(t, err)
 	require.NotNil(t, claimed.Job)
+	require.NoError(t, w.AppendLog(ctx, claimed.Job.ID, claimed.Job.Token, 0, []byte("recovery-log")))
+	require.NoError(t, w.UploadArtifact(ctx, claimed.Job.ID, claimed.Job.Token, "report", strings.NewReader("recovery-output"), 15))
 	require.NoError(t, w.Result(ctx, claimed.Job.ID, claimed.Job.Token, api.Result{Phase: api.PhaseSucceeded}))
+	// Keep an uncertain manual hold and a granted retry in the snapshot.
+	for _, node := range []string{"workflow.held", "workflow.authorized"} {
+		in := validSubmission()
+		in.Workflow.Namespace = namespace
+		in.Node = node
+		in.TimeoutSeconds = 3600
+		in.RetryPolicy = "manual"
+		_, err = s.submit(ctx, in)
+		require.NoError(t, err)
+		job, err := s.claim(ctx, workerID)
+		require.NoError(t, err)
+		require.NotNil(t, job)
+		_, err = db.ExecContext(ctx, "UPDATE runner_broker_jobs SET lease=now()-interval '1 minute' WHERE id=$1", job.ID)
+		require.NoError(t, err)
+		if node == "workflow.authorized" {
+			execution, _, _ := strings.Cut(job.AttemptID, ":")
+			require.NoError(t, s.grantRetry(ctx, job.ID, execution, 1))
+		}
+	}
+	delayed := validSubmission()
+	delayed.Workflow.Namespace = namespace
+	delayed.Node = "workflow.delayed"
+	delayed.TimeoutSeconds = 3600
+	_, err = s.submit(ctx, delayed)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, "UPDATE runner_broker_jobs SET blocked_reason=$2,retry_at=now()+interval '1 hour' WHERE scope=$1 AND request->>'node'='workflow.delayed'", s.scope, blockedReasonProvider)
+	require.NoError(t, err)
 
 	// Keep one job queued and one credential encrypted under the keyring's
 	// current key. The value itself is never written to the state file.
@@ -235,6 +277,7 @@ func recoverySnapshot(t *testing.T, ctx context.Context, db *sql.DB, admin *Admi
 	_, err = s.PutCredential(ctx, "snapshot-secret", PutCredentialRequest{Entries: []api.EnvVar{{Name: "TOKEN", Value: value}}}, "recovery")
 	require.NoError(t, err)
 	queued := validSubmission()
+	queued.TimeoutSeconds = 3600
 	queued.Workflow.Namespace, queued.Workflow.UID, queued.Node = namespace, "wf-restore-queued", "workflow.queued"
 	_, err = s.submit(ctx, queued)
 	require.NoError(t, err)
@@ -362,7 +405,6 @@ func TestRecoveryFailover(t *testing.T) {
 		t.Fatalf("failover through claim and result took %s, budget is 60s", failover)
 	}
 	recoveryMetric("failover_seconds", failover.Seconds(), "s")
-	recoveryMetric("acknowledged_writes", 1, "count")
 
 	// Leave a second acknowledged job executing on the surviving replica, then
 	// restart replica A. The restarted process returns the completed result and
@@ -519,6 +561,12 @@ func TestRecoveryFailover(t *testing.T) {
 	var acknowledgedPhase string
 	require.NoError(t, dbB.QueryRowContext(ctx, `SELECT result->>'phase' FROM runner_broker_jobs WHERE id=$1`, ackID).Scan(&acknowledgedPhase))
 	require.Equal(t, api.PhaseSucceeded, acknowledgedPhase, "acknowledged data was lost across the database outage")
+	acknowledged := []string{ackID, active.Job.ID, next.Job.ID}
+	var recovered int
+	require.NoError(t, dbB.QueryRowContext(ctx, "SELECT count(*) FROM runner_broker_jobs WHERE scope=$1 AND id=ANY($2) AND result->>'phase'=$3", second.scope, pq.Array(acknowledged), api.PhaseSucceeded).Scan(&recovered))
+	recoveryMetric("acknowledged_writes", float64(len(acknowledged)), "count")
+	recoveryMetric("recovered_writes", float64(recovered), "count")
+	require.Equal(t, len(acknowledged), recovered)
 
 	// Rotate the credential keyring online: new writes use the new key, rekey
 	// moves old rows, and a broker holding only the retired key cannot read
@@ -652,10 +700,37 @@ func TestRecoveryRestore(t *testing.T) {
 	claimed, err := worker.Claim(ctx)
 	require.NoError(t, err)
 	require.NotNil(t, claimed.Job)
+	require.Equal(t, "workflow.authorized", claimed.Job.NodeID)
+	require.Equal(t, 2, claimed.Job.Attempt)
+	require.NoError(t, worker.Result(ctx, claimed.Job.ID, claimed.Job.Token, api.Result{Phase: api.PhaseSucceeded}))
+	claimed, err = worker.Claim(ctx)
+	require.NoError(t, err)
+	require.NotNil(t, claimed.Job)
 	require.Equal(t, state.QueuedNode, claimed.Job.NodeID)
 	require.NoError(t, worker.Result(ctx, claimed.Job.ID, claimed.Job.Token, api.Result{Phase: api.PhaseSucceeded}))
 	var restoredPhase string
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT result->>'phase' FROM runner_broker_jobs WHERE id=$1`, claimed.Job.ID).Scan(&restoredPhase))
 	require.Equal(t, api.PhaseSucceeded, restoredPhase)
+	require.ErrorIs(t, server.consumeIdentityNonce(ctx, identityGrant{nonce: "recovery-test-nonce", expires: time.Now().Add(time.Hour)}), errIdentityRejected)
+	log, err := server.JobLogs(ctx, "wf-restore-done", state.DoneNode, 0, 0)
+	require.NoError(t, err)
+	require.Equal(t, "recovery-log", log.Data)
+	var output string
+	require.NoError(t, db.QueryRowContext(ctx, "SELECT convert_from(o.content,'UTF8') FROM runner_broker_outputs o JOIN runner_broker_jobs j ON j.id=o.job WHERE j.scope=$1 AND o.name='report'", state.Scope).Scan(&output))
+	require.Equal(t, "recovery-output", output)
+	waiting, err := server.computeFleet(ctx)
+	require.NoError(t, err)
+	require.Len(t, waiting.ActiveJobs, 2)
+	for _, job := range waiting.ActiveJobs {
+		switch job.NodeName {
+		case "workflow.held":
+			require.Equal(t, reasonManualRetry, job.RetryState)
+		case "workflow.delayed":
+			require.NotNil(t, job.RetryAt)
+		default:
+			t.Fatal("unexpected restored job")
+		}
+	}
+	recoveryMetric("restore_tables_verified", float64(len(counts)), "count")
 	recoveryMetric("restore_verified_seconds", time.Since(restoreStart).Seconds(), "s")
 }

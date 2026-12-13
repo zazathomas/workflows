@@ -76,6 +76,8 @@ These variables configure tests and builds, not the server.
 
 | Variable | Purpose |
 | --- | --- |
+| `FORK_CONTRACT_BASE` | Trusted full Git SHA for historical fixture comparison. CI supplies the pull-request base or pre-push revision. |
+| `FORK_CONTRACT_VERSION` | Test-only version selected by `make fork-contract` from `hack/fork-contracts/versions.json`. |
 | `PHASE1_BASELINE_SEED`, `PHASE1_BASELINE_RUN_LIMIT` | [Baseline](phase1-baseline.md) fixture seed (default 20261212) and timeout in seconds (900 smoke, 2400 full). |
 | `PHASE1_BASELINE_CPU_LIMIT`, `PHASE1_BASELINE_MEMORY_BYTES` | Go container CPU count and memory in bytes (4 CPUs, 4 GiB). |
 | `PHASE1_BASELINE_DATABASE_CPU_LIMIT`, `PHASE1_BASELINE_DATABASE_MEMORY_BYTES` | Disposable PostgreSQL limits (2 CPUs, 1 GiB). |

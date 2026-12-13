@@ -74,6 +74,7 @@ func runFleetCheck(args []string) error {
 	expectWorkflowUID := fs.String("expect-workflow-uid", "", "expected first active job workflow UID")
 	expectWorkflowName := fs.String("expect-workflow-name", "", "expected first active job workflow name")
 	expectNode := fs.String("expect-node", "", "expected first active job node name")
+	lifecycle := fs.String("lifecycle", "", "exercise worker drain, resume and revoke")
 	expectError := fs.Bool("expect-error", false, "expect the pool to report a connectivity or authentication error")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -154,6 +155,11 @@ func runFleetCheck(args []string) error {
 			}
 		}
 	}
+	if *lifecycle != "" {
+		if err := lifecycleCheck(*target, *namespace, *pool, *lifecycle); err != nil {
+			return err
+		}
+	}
 	fmt.Printf("fleetcheck %s: %s/%s concurrency=%d workers=%d activeJobs=%d\n",
 		*revision, *namespace, *pool, found.Concurrency, len(found.Workers), len(found.ActiveJobs))
 	return nil
@@ -189,6 +195,9 @@ func runBrokerCheck(args []string) error {
 	pool := fs.String("pool", "", "expected pool name (required)")
 	revision := fs.String("revision", "", "harness revision (required)")
 	expectStatus := fs.Int("expect-status", http.StatusOK, "expected HTTP status")
+	completed := fs.String("completed-uid", "", "verify log and attempt lookup")
+	node := fs.String("completed-node", "", "completed node name")
+	previous := fs.Bool("previous", false, "expect the previous broker surface")
 	expectConcurrency := fs.Int("expect-concurrency", -1, "expected pool concurrency; -1 skips")
 	expectWorkers := fs.Int("expect-workers", -1, "expected worker count; -1 skips")
 	expectWorkerVersion := fs.String("expect-worker-version", "", "every worker must report this version")
@@ -252,6 +261,50 @@ func runBrokerCheck(args []string) error {
 	if *expectActiveJobs >= 0 && len(snapshot.ActiveJobs) != *expectActiveJobs {
 		return fmt.Errorf("decoded %d active jobs, expected %d", len(snapshot.ActiveJobs), *expectActiveJobs)
 	}
+	if *completed != "" {
+		q := url.Values{"workflowUID": {*completed}, "node": {*node}}
+		for _, path := range []string{"logs", "attempts", "retry"} {
+			method := http.MethodGet
+			expected := http.StatusOK
+			if path == "retry" {
+				method = http.MethodPost
+				expected = http.StatusBadRequest
+			}
+			if *previous && path != "logs" {
+				expected = http.StatusNotFound
+			}
+			request, err := http.NewRequest(method, *target+broker.AdminPathPrefix+path+"?"+q.Encode(), strings.NewReader("{}"))
+			if err != nil {
+				return err
+			}
+			request.Header.Set("Authorization", "Bearer "+*adminToken)
+			reply, err := client.Do(request)
+			if err != nil {
+				return err
+			}
+			var data struct {
+				Data     string
+				Finished bool
+				Attempts []struct {
+					Attempt int
+					Outcome string
+				}
+			}
+			if expected == 200 {
+				err = json.NewDecoder(reply.Body).Decode(&data)
+			}
+			_ = reply.Body.Close()
+			if reply.StatusCode != expected || err != nil {
+				return fmt.Errorf("%s: got HTTP %d, want %d, decode %v", path, reply.StatusCode, expected, err)
+			}
+			if path == "logs" && (data.Data != "pair-log" || !data.Finished) {
+				return errors.New("broker log readback failed")
+			}
+			if path == "attempts" && !*previous && (len(data.Attempts) != 1 || data.Attempts[0].Attempt != 1 || data.Attempts[0].Outcome != "Succeeded") {
+				return errors.New("attempt history mismatch")
+			}
+		}
+	}
 	fmt.Printf("brokercheck %s: %s/%s concurrency=%d workers=%d activeJobs=%d\n",
 		*revision, *namespace, *pool, snapshot.Concurrency, len(snapshot.Workers), len(snapshot.ActiveJobs))
 	return nil
@@ -298,6 +351,14 @@ func runJobCheck(args []string) error {
 	}
 	if err != nil {
 		return fmt.Errorf("reading broker job: %w", err)
+	}
+	var artifact, logs string
+	err = db.QueryRowContext(ctx, `SELECT convert_from(o.content,'UTF8'),convert_from(l.data,'UTF8') FROM runner_broker_jobs j
+ JOIN runner_broker_outputs o ON o.job=j.id AND o.attempt=j.attempt AND o.name='report'
+ JOIN runner_broker_log_chunks l ON l.job_id=j.id AND l.attempt=j.attempt AND l.offset_bytes=0
+ WHERE j.scope=$1 AND j.request->'workflow'->>'uid'=$2`, *namespace+"/"+*pool, *workflowUID).Scan(&artifact, &logs)
+	if err != nil || artifact != "pair-output" || logs != "pair-log" {
+		return errors.New("stored output artifact or log mismatch")
 	}
 	if !finished.Valid {
 		return errors.New("broker job has no finished timestamp")

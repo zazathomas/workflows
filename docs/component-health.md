@@ -103,6 +103,8 @@ argo_fork_component_health{component="workflow-archive",state="failed"} == 1
 }
 ```
 
+The response also includes uncached [replica identity diagnostics](runner-identity.md#replica-diagnostics-and-capacity).
+Inspect each replica before switching a dedicated pool to required mode; an older broker missing this field has not confirmed verification.
 The route needs a broker admin token with the `fleet:read` scope; see `docs/runner-broker.md` for the token file format.
 A missing or unknown token is `401` with `WWW-Authenticate: Bearer`, and a token without `fleet:read` is `403` naming the missing scope.
 The report is limited to the token's own pool and never lists another pool.

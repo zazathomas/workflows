@@ -52,6 +52,13 @@ func pendingApproval(wf *wfv1.Workflow, node string) (approval, bool) {
 	return approval{Step: n.DisplayName, Job: job, Requester: wf.Labels[common.LabelKeyCreator], Environment: wf.Labels["environment"], Started: &n.StartedAt, Name: wf.Name, UID: string(wf.UID), Version: wf.ResourceVersion, Node: node, Decision: "pending", Expires: n.StartedAt.UTC().Add(24 * time.Hour)}, true
 }
 
+type approvalPage struct {
+	Items      []approval `json:"items"`
+	Unreadable int        `json:"unreadable"`
+	CanDecide  bool       `json:"canDecide"`
+	Continue   string     `json:"continue"`
+}
+
 func (h *JobAPI) inbox(w http.ResponseWriter, r *http.Request, ns string) {
 	ctx := r.Context()
 	client := auth.GetWfClient(ctx).ArgoprojV1alpha1().Workflows(ns)
@@ -91,7 +98,7 @@ func (h *JobAPI) inbox(w http.ResponseWriter, r *http.Request, ns string) {
 		}
 	}
 	allowed, _ := auth.CanI(ctx, "update", "workflows", ns, "")
-	jobResponse(w, map[string]any{"items": items, "unreadable": unreadable, "canDecide": allowed, "continue": page.Continue})
+	jobResponse(w, approvalPage{Items: items, Unreadable: unreadable, CanDecide: allowed, Continue: page.Continue})
 }
 
 func approvalActor(ctx context.Context) string {

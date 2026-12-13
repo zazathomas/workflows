@@ -168,6 +168,36 @@ Keep the pool empty until every replica reports legacy mode, then remove the ide
 Assertions are never stored with jobs, so no database migration is needed to roll back.
 Do not use legacy mode as a response to an issuer outage: an outage fails closed and the workflow node retries or fails by its deadline.
 
+## Replica diagnostics and capacity
+
+Read each replica's authenticated `GET /v1/admin/health` with a `fleet:read` token, not just the load-balanced address.
+The `identity` object reports the effective `mode` (`off` or `required`), key count, last accepted submission and last successful key reload in Unix seconds (zero means not yet observed).
+It also gives cumulative accepted, rejected, unavailable, storage-error and busy counters, cumulative verification milliseconds, inflight submissions and capacity.
+Counters reset on restart and include no issuer credentials or workflow identifiers.
+Verification includes durable nonce consumption. The health read does not contact the issuer.
+A required replica reserves 32 separate admission slots for submission and polling, outside the worker request budget.
+Excess submissions receive 429, and an interrupted response body or timeout receives 503 even after headers arrive. Malformed complete responses remain rejections.
+
+## Independent record issuer for a pilot
+
+Use [the issuer deployment](../deploy/runner-broker/identity-issuer.yaml) with [the broker example](../deploy/runner-broker/identity-broker.yaml) and a supported upstream 4.1.x installation.
+The same binary runs as a separate `issuer /config/issuer.json` process without a database connection or Kubernetes token.
+An independent approval system must supply the authorized records; the issuer does not discover approvals from Kubernetes or sign arbitrary broker requests.
+Use different operators and Secret access for the issuer and broker. Restrict ingress to the broker.
+
+1. In `runner-system` provision `runner-issuer-signing` with an Ed25519 PKCS8 PEM at `issuer.pem`, and `runner-issuer-tls` with a certificate for `issuer.runner-system.svc` and its TLS key.
+2. Provision `runner-issuer-auth` with the `token` key, matching the separate bearer file mounted by the broker. Use an external helper to rotate both copies.
+3. Provision `runner-issuer-approvals` with `records.json`: a nonempty JSON array of objects with `expires` (UTC RFC3339) and `request` (the complete request object above, including an empty string for `challenge`).
+   Compute `digest` in the trusted approval pipeline from the exact approved submission bytes, not from a broker request.
+   Include retry zero and any empty identity fields explicitly. Give records enough lifetime for the final plugin poll.
+4. Replace the example image with the approved broker digest. Pin `pilot-1` and the matching issuer CA on the broker.
+   Apply the issuer manifest before enabling the required broker. The issuer signs for at most 60 seconds and never past record expiry.
+5. Restart the issuer after replacing its manifest or signing key; use the overlapping public key rotation procedure above.
+   To roll back, drain the pilot first, then restore the previous issuer configuration, matching keys and image. Do not downgrade the trust boundary during an outage.
+
+The manifest is a small static pilot integration, not a general admission controller.
+Run `go test ./runner/broker -run TestPostgresRecordIssuer -bench BenchmarkVerifiedPolling -benchtime=500x -benchmem` inside the Go container with a disposable `BROKER_TEST_DATABASE_URL`.
+
 ## Runnable example
 
 1. Provision PostgreSQL, run `argo-runner-broker migrate` with the identity pool's database DSN, and create the TLS, plugin, admin, credential-key, and identity Secrets in `runner-system`.

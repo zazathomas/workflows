@@ -1,0 +1,165 @@
+{
+  "job-preview": {
+    "policy": "replace",
+    "requested": 3,
+    "capacity": 1,
+    "active": 1,
+    "runs": [
+      {
+        "name": "run",
+        "state": "Running"
+      }
+    ],
+    "lastSuccess": "2026-01-01T00:00:00Z",
+    "changes": [
+      "edit"
+    ]
+  },
+  "job-report": {
+    "from": "2026-01-01T00:00:00Z",
+    "until": "2026-01-01T00:00:00Z",
+    "earliest": "2026-01-01T00:00:00Z",
+    "archive": "included",
+    "truncated": true,
+    "completed": 1,
+    "succeeded": 1,
+    "durations": 1,
+    "p50": 1,
+    "p95": 1,
+    "p99": 1
+  },
+  "job-comparison": {
+    "uid": "u",
+    "name": "run"
+  },
+  "job-approvals": {
+    "items": [
+      {
+        "name": "run",
+        "uid": "u",
+        "version": "2",
+        "node": "g",
+        "decision": "approve",
+        "actor": "kubernetes:reviewer",
+        "at": "2026-01-01T00:00:00Z",
+        "expires": "2026-01-01T00:00:00Z",
+        "step": "deploy",
+        "job": "job",
+        "requester": "author",
+        "environment": "qa",
+        "started": "2026-01-01T00:00:00Z"
+      }
+    ],
+    "unreadable": 1,
+    "canDecide": true,
+    "continue": "cursor"
+  },
+  "notification-webhook": {
+    "id": "a",
+    "namespace": "ns",
+    "uid": "u",
+    "kind": "failure"
+  },
+  "parameter-contract": {
+    "x": {
+      "type": "string",
+      "required": true,
+      "enum": [
+        "red"
+      ],
+      "dependsOn": "parent",
+      "choices": {
+        "a": [
+          "red"
+        ]
+      }
+    }
+  },
+  "runner-attempts": {
+    "attempts": [
+      {
+        "executionId": "x",
+        "attempt": 1,
+        "worker": "r",
+        "started": "2026-01-01T00:00:00Z",
+        "ended": "2026-01-01T00:00:00Z",
+        "authorized": "2026-01-01T00:00:00Z",
+        "outcome": "abandoned"
+      }
+    ],
+    "truncated": false
+  },
+  "runner-retry": {
+    "jobID": "job",
+    "executionID": "x",
+    "attempt": 1
+  },
+  "identity-request": {
+    "challenge": "challenge",
+    "namespace": "ns",
+    "pool": "build",
+    "workflow": {
+      "uid": "u",
+      "name": "run",
+      "namespace": "ns"
+    },
+    "node": "run.task",
+    "retry": 0,
+    "operation": "job",
+    "digest": "digest",
+    "serviceAccount": "build",
+    "template": "deploy",
+    "creator": "author"
+  },
+  "identity-claims": {
+    "challenge": "challenge",
+    "namespace": "ns",
+    "pool": "build",
+    "workflow": {
+      "uid": "u",
+      "name": "run",
+      "namespace": "ns"
+    },
+    "node": "run.task",
+    "retry": 0,
+    "operation": "job",
+    "digest": "digest",
+    "serviceAccount": "build",
+    "template": "deploy",
+    "creator": "author",
+    "iss": "https://issuer.example/issue",
+    "aud": "pilot",
+    "iat": 1,
+    "exp": 61,
+    "nonce": "test-nonce-0000001"
+  },
+  "component-health": {
+    "checkedAt": "2026-01-01T00:00:00Z",
+    "components": [
+      {
+        "component": "workflow-cache",
+        "state": "ok",
+        "reason": "ready"
+      }
+    ]
+  },
+  "broker-health": {
+    "scope": "ns/build",
+    "checkedAt": "2026-01-01T00:00:00Z",
+    "components": [],
+    "identity": {
+      "mode": "required",
+      "configuredKeys": 1,
+      "inflight": 0,
+      "capacity": 32,
+      "accepted": 0,
+      "rejected": 0,
+      "unavailable": 0,
+      "storageErrors": 0,
+      "busy": 0,
+      "verificationMillis": 0,
+      "lastSuccessUnix": 0,
+      "lastKeyReloadUnix": 0
+    }
+  }
+}

@@ -120,12 +120,14 @@ func (s *Server) grantRetry(ctx context.Context, id, execution string, attempt i
 	return nil
 }
 
+type retryRequest struct {
+	JobID       string `json:"jobID"`
+	ExecutionID string `json:"executionID"`
+	Attempt     int    `json:"attempt"`
+}
+
 func (s *Server) serveRetry(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		JobID       string `json:"jobID"`
-		ExecutionID string `json:"executionID"`
-		Attempt     int    `json:"attempt"`
-	}
+	var in retryRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in); err != nil || in.JobID == "" || in.ExecutionID == "" || in.Attempt < 1 {
 		http.Error(w, "jobID, executionID and attempt required", 400)
 		return

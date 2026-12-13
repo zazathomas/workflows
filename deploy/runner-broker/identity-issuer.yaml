@@ -1,0 +1,82 @@
+# Dedicated pilot only. The independent approval pipeline provisions the
+# records and signing key; no broker, plugin, or worker mounts those Secrets.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: runner-issuer-config
+  namespace: runner-system
+data:
+  issuer.json: |
+    {
+      "endpoint": "https://issuer.runner-system.svc:8443/v1/assert",
+      "audience": "argo-runner-broker-pilot",
+      "keyID": "pilot-1",
+      "signingKeyFile": "/signing/issuer.pem",
+      "approvalsFile": "/approved/records.json",
+      "tokenFile": "/auth/token",
+      "tlsCert": "/tls/tls.crt",
+      "tlsKey": "/tls/tls.key"
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: runner-issuer
+  namespace: runner-system
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: runner-issuer}
+  template:
+    metadata:
+      labels: {app: runner-issuer}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: issuer
+          image: registry.example.com/workflows-runner-broker:replace-me
+          args: [issuer, /config/issuer.json]
+          ports:
+            - {name: https, containerPort: 8443}
+          readinessProbe:
+            tcpSocket: {port: https}
+          resources:
+            requests: {cpu: 100m, memory: 64Mi}
+            limits: {cpu: '1', memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: signing, mountPath: /signing, readOnly: true}
+            - {name: approvals, mountPath: /approved, readOnly: true}
+            - {name: auth, mountPath: /auth, readOnly: true}
+            - {name: tls, mountPath: /tls, readOnly: true}
+      volumes:
+        - name: config
+          configMap: {name: runner-issuer-config}
+        - name: signing
+          secret: {secretName: runner-issuer-signing}
+        - name: approvals
+          secret: {secretName: runner-issuer-approvals}
+        - name: auth
+          secret: {secretName: runner-issuer-auth}
+        - name: tls
+          secret: {secretName: runner-issuer-tls}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: issuer
+  namespace: runner-system
+spec:
+  selector: {app: runner-issuer}
+  ports:
+    - {name: https, port: 8443, targetPort: https}

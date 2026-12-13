@@ -20,6 +20,11 @@ type previewReader interface {
 	JobPreview(context.Context, string, string, string) (int, metav1.Time, wfv1.Workflows, error)
 }
 
+type jobComparison struct {
+	UID  string `json:"uid"`
+	Name string `json:"name"`
+}
+
 // Select one candidate from each store. A live-first combined page cannot
 // establish chronological order across the live/archive boundary.
 func (h *JobAPI) comparison(w http.ResponseWriter, r *http.Request, ns string) {
@@ -55,5 +60,5 @@ func (h *JobAPI) comparison(w http.ResponseWriter, r *http.Request, ns string) {
 			}
 		}
 	}
-	jobResponse(w, map[string]string{"uid": best.UID, "name": best.Name})
+	jobResponse(w, jobComparison{UID: best.UID, Name: best.Name})
 }

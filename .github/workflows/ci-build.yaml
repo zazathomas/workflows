@@ -69,6 +69,9 @@ jobs:
           --health-interval 2s --health-timeout 3s --health-retries 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
@@ -79,6 +82,13 @@ jobs:
       - name: Create the embedded UI placeholder
         run: mkdir -p ui/dist/app && printf '<!doctype html><title>placeholder</title>' > ui/dist/app/index.html
       - run: make test-hack
+      - name: Verify released contracts and all supported fork versions
+        env:
+          FORK_CONTRACT_BASE: >-
+            ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          test -n "$FORK_CONTRACT_BASE"
+          make fork-contract
       # The per-release API contract check lives in the compatibility matrix
       # (a pull-request gate); do not repeat the tag fetches here.
       # One run over every package supersedes the focused list in

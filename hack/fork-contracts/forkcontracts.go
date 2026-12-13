@@ -20,15 +20,41 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"sort"
+	"strconv"
 	"strings"
 )
 
-// CurrentVersion is the fixture version the packages check against. A v1
-// baseline is never edited in place; a deliberate transition adds v2.
-const CurrentVersion = 1
+// CurrentVersion selects this test process's fixture set. CI starts a new
+// process per supported version; ordinary go test uses the newest version.
+var CurrentVersion = selectedVersion()
 
-//go:embed v1/*.json baseline/*.json
+func selectedVersion() int {
+	raw, err := fixtureFS.ReadFile("versions.json")
+	if err != nil {
+		panic(err)
+	}
+	var manifest struct {
+		Current   int
+		Supported []int
+	}
+	if err = json.Unmarshal(raw, &manifest); err != nil {
+		panic(err)
+	}
+	requested := os.Getenv("FORK_CONTRACT_VERSION")
+	if requested == "" {
+		return manifest.Current
+	}
+	for _, version := range manifest.Supported {
+		if strconv.Itoa(version) == requested {
+			return version
+		}
+	}
+	panic("unsupported fork fixture version")
+}
+
+//go:embed v*/*.json baseline/*.json extensions/*.json versions.json
 var fixtureFS embed.FS
 
 // surfaces is the fixed inventory of fork wire contracts. It is stable so a

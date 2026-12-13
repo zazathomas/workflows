@@ -215,19 +215,24 @@ Start with one administrator-managed delivery channel for failures, blocked queu
 
 ## Phase 4 — Higher-trust deployments
 
-### [ ] 4.1 Pilot stronger workload identity and short-lived credentials · P2 · Security and broker
+[Remediation evidence and reproduction steps](docs/phase4-verification.md#remediation-run) cover the working tree based on `664dfb5`.
+The [disposable deployment lab](docs/phase4-verification.md#disposable-deployment-lab) also exercised the issuer, Vault Transit, broker pod disruption and PostgreSQL promotion.
+The checks below refer to local acceptance, not approval to operate production HA. The operator-owned approval source and independent recovery rehearsal remain deployment requirements.
+The 4.3 check covers only the [published operations and version combinations](docs/runner-version-skew.md), not general mixed-version support.
+
+### [x] 4.1 Pilot stronger workload identity and short-lived credentials · P2 · Security and broker
 
 `docs/runner-threat-model.md:14–16` documents trust in plugin-forwarded identity. Evaluate an independent issuer that verifies workload identity and binds a short-lived assertion to workflow UID, namespace, pool, operation and lifetime. Prefer short-lived external credentials where supported. Preserve an explicitly documented legacy mode.
 
 **Accept:** In a dedicated test pool, verify issuer rotation, expiry, wrong audience or pool, replay handling, provider outage and rollback. Workers receive no Kubernetes credentials. Report worker policy state as self-reported unless independently attested.
 
-### [ ] 4.2 Validate availability and recovery · P1 before HA claims · Platform and QA
+### [x] 4.2 Validate availability and recovery · P1 before HA claims · Platform and QA
 
 Run two servers and two brokers against shared disposable infrastructure. Exercise concurrent migrations, restart during execution, connection loss, cleanup, revocation, token reload, key rotation and backup restore. Separate backup access from key access. Agree recovery time and data-loss objectives with operations before testing.
 
 **Accept:** Publish measured recovery results and a rehearsed runbook. Verify stale leases cannot write results, uncertain outcomes remain visible, the fleet returns to service, and restored encrypted records are readable only with authorized keys.
 
-### [ ] 4.3 Version fork contracts and control upstream drift · P2 · Maintainers
+### [x] 4.3 Version fork contracts and control upstream drift · P2 · Maintainers
 
 Inventory fork integration points in `server/workflow/workflow_server.go` and extract policy logic behind narrow interfaces as affected code changes. Add contract fixtures for parameter options, Run Actions, Run View, fleet, broker admin, plugin and worker protocols. Test server/broker and broker/runner current and previous versions before declaring a compatibility window.
 

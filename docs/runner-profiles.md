@@ -161,6 +161,7 @@ When `hack/conformance-runner-version.sh` creates a disposable Kind cluster, it 
 The script deploys each broker profile against a disposable migrated PostgreSQL database and checks rollout, scoped TLS health, database and credential-provider state, and the expected policy and quota objects.
 It does not prove CNI enforcement, runner sandbox isolation or a full claim cycle for each policy.
 The script skips clusters supplied by the operator.
+For local service disruption, issuer verification, external Transit outage, standby promotion and restore, use the [disposable deployment lab](phase4-verification.md#disposable-deployment-lab).
 
 `hack/phase2-check.sh` runs every check in the repository's pinned containers and leaves the host untouched.
 

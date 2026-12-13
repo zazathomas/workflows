@@ -25,7 +25,7 @@ import (
 	"github.com/argoproj/argo-workflows/v4/runner/broker"
 )
 
-const usage = "usage: argo-runner-broker serve | plugin | migrate | mint TTL | tokens list | revoke-token TOKEN_ID | delete-worker REVOKED_ID | drain RUNNER_ID | revoke RUNNER_ID | " +
+const usage = "usage: argo-runner-broker serve | issuer CONFIG | plugin | migrate | mint TTL | tokens list | revoke-token TOKEN_ID | delete-worker REVOKED_ID | drain RUNNER_ID | revoke RUNNER_ID | " +
 	"credential list [--json] | credential set NAME (--from-env FILE | --entry KEY=VALUE)... [--allow-service-account SA]... [--allow-template NAME]... | " +
 	"credential import FILE [--name NAME] | credential delete NAME | credential rekey | credential keygen | " +
 	"audit [--json] [--attempts] [--job JOB] [--operation OP] [--outcome OUTCOME] [--limit N] [--before SEQ]"
@@ -54,6 +54,12 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	mode := os.Args[1]
+	if mode == "issuer" {
+		if len(os.Args) != 3 {
+			return errors.New(usage)
+		}
+		return runIssuer(ctx, os.Args[2])
+	}
 	sub := ""
 	if len(os.Args) > 2 {
 		sub = os.Args[2]

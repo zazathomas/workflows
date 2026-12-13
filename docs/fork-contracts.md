@@ -1,6 +1,6 @@
 # Fork wire contracts
 
-The fork adds seven HTTP and protocol surfaces that upstream Argo Workflows does not define.
+The original seven HTTP and protocol surfaces have independent fixtures alongside the newer Job and identity contracts.
 Each surface has a versioned fixture in `hack/fork-contracts/v1/` so a change to its wire shape fails a test instead of shipping silently.
 The fixtures are embedded in a small package, so any package can load them and the checks are discovered by `go test ./...`.
 
@@ -16,6 +16,9 @@ The fixtures are embedded in a small package, so any package can load them and t
 | Runner executor plugin | `runner-plugin.json` | `runner/broker/fork_contract_plugin_test.go` |
 | Worker protocol | `runner-worker.json` | `pkg/runner/api/fork_contract_test.go` |
 
+The [extension wire examples](../hack/fork-contracts/extensions/v1.json) round-trip through the production types for Job preview, reporting, comparisons, approvals, webhook events, parameter rules, attempt history, retry requests, identity requests and claims, and server and broker diagnostics.
+These checks pin JSON encoding; handler and integration tests still decide authorization and side effects.
+
 ## What a fixture pins
 
 A fixture pins the method, route, status, response headers and exact JSON response of each case.
@@ -29,7 +32,10 @@ The broker fixture pins `FleetSnapshot`, `LogChunkResponse`, `CredentialList` an
 
 ## Running the checks
 
-Run every fork contract check in a Go container:
+Run `make fork-contract` inside the pinned Go container with Python, Git, Make and Bash installed.
+Set `FORK_CONTRACT_BASE` to a trusted 40-character Git SHA for the historical comparison.
+Without it the command checks all supported versions against the working tree only.
+For the latest version only:
 
 ```shell
 docker run --rm -v "$PWD":/src:ro -v workflows-go-mod:/go/pkg/mod -v workflows-go-cache:/root/.cache/go-build \
@@ -39,7 +45,7 @@ docker run --rm -v "$PWD":/src:ro -v workflows-go-mod:/go/pkg/mod -v workflows-g
 ```
 
 `go test ./...` also runs them, because each check is an ordinary test named `TestForkContract...`.
-The fork checks read only the fixtures in this directory.
+The test process defaults to the current version. The Make target starts a separate uncached Go test run for each supported version.
 They do not read `hack/upstream-versions.json`, an upstream release asset, or a generated client, so a fork contract change never requires an upstream version or generated-file update.
 
 ## Baseline and drift detection
@@ -47,7 +53,9 @@ They do not read `hack/upstream-versions.json`, an upstream release asset, or a 
 `baseline/v1.json` stores the SHA-256 digest of every v1 fixture.
 `hack/fork-contracts` verifies those digests, the fixture version and the surface inventory in `TestForkContractFixturesMatchBaseline`.
 `TestForkContractDetectsSilentRewrite` proves the guard works: changing one value, and separately one field name or type, fails the check.
-An edit that changes a fixture without a deliberate transition therefore fails in review and in continuous integration.
+CI also compares all previously tracked fixture and baseline JSON bytes against the PR base or pre-push revision.
+Updating a fixture and rehashing it in the same change cannot satisfy this check.
+Protect the CI workflow and guard script through required review.
 
 ## Deliberate transition procedure
 
@@ -56,11 +64,11 @@ It keeps the current and previous peer versions testable while they coexist duri
 
 1. Add `hack/fork-contracts/v2/` with every surface's fixture and set each fixture's `version` field to `2`.
 2. Add `hack/fork-contracts/baseline/v2.json` with the digests of the v2 fixture files.
-3. In `hack/fork-contracts/forkcontracts.go`, change the `//go:embed` directive from `v1/*.json` to `v2/*.json` and bump `CurrentVersion` to `2`, so `Raw` and the baseline loader read the v2 files.
+3. Add `extensions/v2.json`, document the upgrade and rollback in `transitions/v2.md` and set `versions.json` to `{"current":2,"supported":[1,2]}`.
 4. Update the server or broker implementation and its fixture checks in the same change.
 5. Keep the v1 fixtures and `baseline/v1.json` in the tree for the previous-release window.
-6. Run the focused command above and a current/previous peer test for any surface that runs on both sides of an upgrade.
-7. Remove v1 only in a later release that no longer supports the previous version.
+6. Run `make fork-contract` with the trusted base SHA and the current/previous peer harness. Both versions must pass.
+7. Retire v1 only in a later release: add `transitions/retire-v1.md`, remove it from `supported` and preserve its historical files.
 
 Do not edit a released fixture in place.
 Do not regenerate a baseline digest merely to make a drift test pass; that defeats the guard.

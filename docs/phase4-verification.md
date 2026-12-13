@@ -2,8 +2,62 @@
 
 This page indexes [Phase 4 of the assessment](../argo-assessment.md#phase-4--higher-trust-deployments).
 Each lane publishes its revision, fixtures, results and limits in the guide linked below; this page names the reproduction entry points and the checks that remain yours as the operator.
-It records no results and marks nothing complete.
+The laboratory results below are local evidence, not production sign-off.
 Phase 4 starts from the approval checkpoint at `f6a8350`, which preserves the Phase 3 working tree.
+
+## Remediation run
+
+The dirty working tree based on `664dfb51871a87387292892dbf1b680068bcafa6` passed the [restore drill](runner-recovery.md#measured-results) and all [eight peer combinations](runner-version-skew.md) against fork tag `4.1.7` (`3dc589d`).
+The separate process drill restored routed service through a signed heartbeat, uploaded artifact, persisted result and fresh fleet read in 0.014607 seconds.
+The structured reports are `dist/phase4/recovery.json` and `dist/phase4/pairs.json`. The reports identify the source tree and harness independently; regenerate them on the release commit.
+A temporary v2 fixture set retained v1 and passed both test processes. Rewriting a v1 fixture and its baseline together fails the protected-base regression test.
+
+The reference issuer used a local TLS listener, a temporary independent approval manifest and disposable PostgreSQL 17.4.
+The broker returned 503 for interrupted and timed-out response transfers, 403 for malformed and oversized complete documents, and queued no rejected work.
+The admission saturation test also exercised a signed heartbeat and result while all 32 verification slots were occupied.
+
+| Pre-existing submissions | Serial µs/op | Four-way parallel µs/op |
+| ---: | ---: | ---: |
+| 100 | 601 | 363 |
+| 500 | 587 | 405 |
+| 1,000 | 612 | 350 |
+
+These are 500 measured polls per case on Linux ARM64 with four CPUs. Parallel time is elapsed time divided by completed operations, not single-request latency.
+The test uses a local issuer and synthetic approved submissions, not 1,000 simultaneous workers or a remote production identity provider.
+The container checks passed all eight upstream 4.1.x contracts, the focused Go suites, 46 Python tooling tests and 23 CI and release workflow tests.
+Three smoke runs passed 88 correctness checks each and raised two, zero and two advisory timing flags respectively.
+The exact flagged workloads differed between runs. Repeat the profiles on the release host before interpreting timing changes.
+## Disposable deployment lab
+
+Run this only from a trusted checkout on a dedicated local Docker daemon, never in a shared cluster or against real data.
+Kind requires a privileged node, and the temporary tooling container has access to the Docker socket.
+Allow at least 8 GiB of Docker memory and 12 GiB of free Docker storage for cold caches.
+The driver uses a fresh kubeconfig inside the container, accepts no cluster or database target and publishes no registry images.
+
+```bash
+bash hack/phase4-lab.sh --disposable
+```
+
+The driver builds the broker and a protocol-only worker from the checkout, runs the following checks, then removes the cluster, temporary credentials, lab images, private network and database.
+It retains downloaded base images and named Go caches for reuse.
+Use `dist/phase4/lab.json` for the revision, working tree state, platform, image digests, timings and passed checks of that run.
+Use a successful exit and check the revision before relying on the file.
+
+| Local check | Pre-commit observation on Linux ARM64 |
+| --- | --- |
+| Kind 1.34.0 | Evaluation, standard and restricted broker deployments passed TLS and scoped health checks. The standard profile's in-cluster Service client completed 3 s after pod deletion. |
+| Dedicated pool | Both broker pods verified the issuer independently. An unapproved payload returned 403; an offline issuer returned 503 and left the queue empty. |
+| External Vault Transit 1.20.4 | A paused provider returned 503 on a credential write. The encrypted row retained its original version. The recovered provider accepted the write. |
+| Signed worker | A pod without a mounted Kubernetes token enrolled, claimed the approved job, verified synthetic credential delivery, sent a heartbeat and recorded success. It never executes the requested container. |
+| PostgreSQL 17.4 | A synchronous standby applied 100,001 jobs and 100,001 attempts. After fencing the primary, manual promotion and a write through the existing Service DNS took 3 s. |
+| Backup restore | A streamed logical dump restored into an empty database in 3 s including count and digest comparisons for jobs, attempts and encrypted credential rows. Both original brokers returned the acknowledged result without a restart. |
+
+The namespace and cluster guards on the inner scripts are mandatory. Do not invoke those scripts separately.
+The approval plan is synthetic and prepared before broker requests; it does not connect to an operator's trusted system of record.
+The lab uses a single Kind node, an in-memory development Vault with TLS, and isolated non-TLS PostgreSQL traffic inside the lab.
+It does not establish production key custody, CNI enforcement, automatic election, multi-zone availability, or a recovery objective on production data.
+The 100,000 additional history rows represent count, not the distribution or size of a real archive.
+For deployment approval, repeat the runbook with verified release images on the target topology and have a separate operator review the results.
 
 ## Lanes and their evidence
 
@@ -41,7 +95,7 @@ See [the performance baseline](phase1-baseline.md) for that harness.
 | `sh hack/phase4-recovery.sh` | Runs the recovery drill with two fleet handlers, two brokers and disposable PostgreSQL. |
 | `sh hack/phase4-pairs.sh` | Runs the current and previous peer combinations over peer operations for the server/broker and broker/runner pairs. |
 
-Both scripts use disposable containers, a private Docker network and no cluster credentials.
+Both scripts use disposable containers, a private Docker network and no cluster credentials. The deployment lab above separately creates a real disposable Kubernetes cluster.
 The lane guides document their arguments, reports and supported overrides.
 
 ## Container gates
@@ -51,7 +105,7 @@ Every Phase 4 change passes the repository's existing gates inside the pinned co
 | Command | What it covers |
 | --- | --- |
 | `sh hack/phase2-check.sh compatibility` | Builds the UI bundle, runs `make compatibility` and `make test-hack`, then the persistence tests and the disposable-database broker suite. |
-| `go test -run ForkContract ./...` in the Go container | The versioned fixtures for all seven fork surfaces, pinned to their current v1 wire behavior. |
+| `make fork-contract` in the Go container | Every supported fork version, including the extension wire examples and trusted Git base comparison when supplied. |
 | `go test ./persist/sqldb/...` in the Go container | Archive, offload and hydrator persistence, including any additive Phase 4 migration. |
 | `bash hack/test-broker-postgres.sh` | Every disposable-PostgreSQL broker case; confirm required cases ran instead of skipping. |
 | `sh hack/phase2-check.sh ui` | UI unit tests, ESLint and both TypeScript projects. |

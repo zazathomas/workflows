@@ -204,7 +204,6 @@ func TestRecoveryFleetFailover(t *testing.T) {
 	recoveryFleetMetric("fleet_failover_seconds", failover.Seconds(), "s")
 	recoveryFleetMetric("fleet_handlers", 2, "count")
 	recoveryFleetMetric("fleet_brokers", 2, "count")
-	recoveryFleetMetric("fleet_acknowledged_writes", 2, "count")
 
 	// A handler pointed at the stopped replica reports that pool offline
 	// rather than reusing a healthy cached snapshot.
@@ -246,6 +245,12 @@ func TestRecoveryFleetFailover(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	recoveryFleetMetric("fleet_restart_seconds", restart.Seconds(), "s")
+	expected := []string{"workflow.ack", "workflow.next"}
+	var recovered int
+	require.NoError(t, dbA2.QueryRowContext(ctx, "SELECT count(DISTINCT request->>'node') FROM runner_broker_jobs WHERE scope=$1 AND request->>'node' IN ($2,$3)", namespace+"/build", expected[0], expected[1]).Scan(&recovered))
+	recoveryFleetMetric("fleet_acknowledged_writes", float64(len(expected)), "count")
+	recoveryFleetMetric("fleet_recovered_writes", float64(recovered), "count")
+	require.Equal(t, len(expected), recovered)
 
 	// Revoke and delete the worker through the surviving handler and the
 	// broker's scoped admin API, then confirm the persisted cleanup.

@@ -442,10 +442,19 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	// Bound required-identity polling separately: an issuer outage must not
+	// crowd out worker heartbeats, logs or results.
+	slots := s.slots
+	if r.URL.Path == SubmitPath && s.identity != nil {
+		slots = s.identity.slots
+	}
 	select {
-	case s.slots <- struct{}{}:
-		defer func() { <-s.slots }()
+	case slots <- struct{}{}:
+		defer func() { <-slots }()
 	default:
+		if s.identity != nil && r.URL.Path == SubmitPath {
+			s.identity.stats.busy.Add(1)
+		}
 		http.Error(w, "broker busy", 429)
 		return
 	}

@@ -49,28 +49,32 @@ They execute the real HTTP handler, store, lease, audit and credential code agai
 
 ## Measured results
 
-Measured from `sh hack/phase4-recovery.sh` on the pinned base `f6a8350162ee09365a6639f39ad5dd6855c66b52`.
+Measured from `sh hack/phase4-recovery.sh` in the remediation working tree based on `664dfb51871a87387292892dbf1b680068bcafa6`, not the unmodified commit.
+The script writes `dist/phase4/recovery.json` and CI retains it as `phase4-recovery`.
+The report records the Git revision and tree state, source and harness digests, pinned Go and PostgreSQL images, platform, start and finish times, and measurements.
 The Go test binaries ran as Linux arm64 containers with PostgreSQL 17.4 and the repository's pinned Go image.
 Times vary with the host; the budgets do not.
 
 | Measurement | Result |
 | --- | ---: |
-| Concurrent migration | 0.029 s |
+| Concurrent migration | 0.039 s |
 | Broker failover through a persisted claim and result | 0.010 s |
 | Replica restart through a persisted claim and result | 0.011 s |
 | In-flight attempt accepted after the restart | 1 heartbeat and result |
-| Database outage held before recovery | 1.026 s |
-| Database reconnect | 0.012 s |
+| Database outage held before recovery | 1.014 s |
+| Database reconnect | 0.005 s |
 | Admin token reload | 0.001 s |
-| Credential key rotation | 0.004 s |
+| Credential key rotation | 0.002 s |
 | Runner Fleet failover | 0.003 s |
 | Runner Fleet offline detection | 0.000 s |
 | Runner Fleet restart | 0.008 s |
-| Backup size | 25,121 bytes |
+| Backup size | 27,999 bytes |
 | Restore start to persisted claim and result | 4 s |
 | Acknowledged writes lost | 0 |
 
-The drill also recorded one fenced stale lease, one visible uncertain outcome, one successful revocation and cleanup, two handlers, two brokers and two acknowledged writes.
+The drill also recorded one fenced stale lease, one visible uncertain outcome, one successful revocation and cleanup, two handlers and two brokers.
+The drill checks three acknowledged result IDs after reconnect and two acknowledged submissions after fleet restart.
+It rejects missing counts or mismatches and calculates missing writes from the five observations. It does not measure writes after the snapshot.
 
 ## Backup and key separation
 
@@ -80,7 +84,8 @@ The dump contains encrypted credential rows and no key material.
 Each run generates fresh key material, records it only on the key volume, and writes a second key with the same identifier for the negative check.
 A database backup alone therefore cannot reveal a credential, and the restored rows open only with the authorized keyring.
 
-The verifier writes a canonical digest over the restored jobs, credentials, attempts and audit events.
+The verifier hashes deterministic, full-column JSON rows for jobs, credentials, attempts, audit events, workers, tokens, worker proofs, issuer nonces, outputs and log chunks.
+All ten tables must have fixtures. The verifier checks a rotated and a revoked identity, a consumed nonce, an approved retry, an unapproved hold, a delayed job, the retained log and artifact bytes.
 It compares that digest with the digest recorded before the dump, so a partial restore fails even when the row counts match.
 It also checks that the completed job's result is present, the queued job is still queued before the claim and the ciphertext does not contain the plaintext value.
 
@@ -91,6 +96,7 @@ sh hack/phase4-recovery.sh
 ```
 
 The script needs Docker and fails rather than skipping a required case.
+Server and runner pull requests run this lane alongside the pair tests; schedules and manual dispatch still run it.
 It refuses to use an operator-supplied database; it always creates its own temporary PostgreSQL container.
 Set `PHASE4_RECOVERY_KEEP=1` to keep the containers, volumes and logs for inspection.
 Remove them by hand afterwards.
@@ -118,7 +124,10 @@ Do not restore a database backup with a different credential key set; the encryp
 
 ## Limitations
 
-This drill runs the real broker and Runner Fleet code, but not a multi-node cluster, a real Kubernetes API server, a real network partition or a real KMS.
+The [disposable deployment lab](phase4-verification.md#disposable-deployment-lab) complements the in-process drill with real pods, a separate Vault Transit process and synchronous PostgreSQL promotion.
+It measures manual recovery on one machine, not automated failover.
+
+The original in-process drill runs the real broker and Runner Fleet code, but not a multi-node cluster, a real Kubernetes API server, a real network partition or a real KMS.
 Caller authorization is simulated through the handler's review path, and broker replicas are separate server instances in one process.
 PostgreSQL 17.4 is the only database exercised.
 The local keyring replaces external KMS envelope encryption.

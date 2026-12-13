@@ -171,6 +171,8 @@ type IdentityVerifier struct {
 	timeout   time.Duration
 	client    *http.Client
 	keys      atomic.Pointer[IdentityKeys]
+	slots     chan struct{}
+	stats     identityStats
 
 	// newChallenge and now are test seams; production uses fresh random
 	// challenges and the wall clock.
@@ -283,6 +285,7 @@ func NewIdentityVerifier(cfg IdentityConfig) (*IdentityVerifier, error) {
 	}
 	transport.TLSClientConfig.MinVersion = tls.VersionTLS12
 	v := &IdentityVerifier{
+		slots:        make(chan struct{}, 32),
 		endpoint:     cfg.Issuer,
 		issuer:       cfg.Issuer,
 		audience:     cfg.Audience,
@@ -307,6 +310,7 @@ func (v *IdentityVerifier) ReloadKeys(keys *IdentityKeys) error {
 		return errors.New("identity key set is empty")
 	}
 	v.keys.Store(keys)
+	v.stats.reload.Store(time.Now().Unix())
 	return nil
 }
 
@@ -394,7 +398,11 @@ func (v *IdentityVerifier) verify(ctx context.Context, sub identitySubmission) (
 		Assertion string `json:"assertion"`
 	}
 	raw, err := io.ReadAll(io.LimitReader(res.Body, maxIdentityResponseBytes+1))
-	if err != nil || len(raw) > maxIdentityResponseBytes {
+	if err != nil {
+		// A connection reset or a timeout after headers is still a provider outage.
+		return identityGrant{}, errIdentityUnavailable
+	}
+	if len(raw) > maxIdentityResponseBytes {
 		return identityGrant{}, errIdentityRejected
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -422,7 +430,7 @@ func (v *IdentityVerifier) verify(ctx context.Context, sub identitySubmission) (
 		return identityGrant{}, errIdentityRejected
 	}
 	var claims identityClaims
-	if json.Unmarshal(payload, &claims) != nil {
+	if !exactIdentityJSON(payload, &claims, true) {
 		return identityGrant{}, errIdentityRejected
 	}
 	if err := v.checkClaims(claims, sub, challenge); err != nil {
@@ -465,10 +473,12 @@ func (v *IdentityVerifier) checkClaims(claims identityClaims, sub identitySubmis
 // verifyIdentity asks the external issuer about one validated submission and
 // consumes the single-use assertion nonce before the caller may queue it. A
 // server without a verifier keeps the legacy behaviour.
-func (s *Server) verifyIdentity(ctx context.Context, body []byte, in submission) error {
+func (s *Server) verifyIdentity(ctx context.Context, body []byte, in submission) (result error) {
 	if s.identity == nil {
 		return nil
 	}
+	start := time.Now()
+	defer func() { s.identity.stats.record(time.Since(start), result) }()
 	grant, err := s.identity.verify(ctx, identitySubmission{
 		Namespace:      s.namespace,
 		Pool:           s.pool,

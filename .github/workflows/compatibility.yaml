@@ -89,11 +89,16 @@ jobs:
       - name: Run the current and previous fork peer harness
         run: sh hack/phase4-pairs.sh
 
-  # The recovery drill is lab evidence, not a pull-request gate, so it runs on
-  # the schedule and on manual dispatch. It starts its own disposable
-  # PostgreSQL and waits for no image build or upstream release matrix.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: phase4-pairs
+          path: dist/phase4/pairs.json
+          if-no-files-found: error
+
+  # Run alongside the pair gate for server/runner PRs, independently of clusters.
   recovery:
     if: >-
+      (github.event_name == 'pull_request' && inputs.pair-tests) ||
       github.event_name == 'schedule' ||
       github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
@@ -102,6 +107,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Rehearse the recovery drill
         run: sh hack/phase4-recovery.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: phase4-recovery
+          path: dist/phase4/recovery.json
+          if-no-files-found: error
 
   # Each image has its own producer, so unrelated builds cannot delay a suite.
   server-image:

@@ -30,6 +30,14 @@ k -n database run postgres --image="$postgres" --restart=Never --port=5432 --ove
   }]}}'
 k -n database expose pod postgres --port=5432
 k -n database wait --for=condition=Ready pod/postgres --timeout=180s
+# Pod readiness can precede EndpointSlice and kube-proxy propagation. The
+# migration process only pings once, so first exercise its actual Service DNS.
+k -n database exec postgres -- sh -ec '
+  for i in $(seq 1 30); do
+    if pg_isready -t 2 -h postgres.database.svc -U postgres; then exit 0; fi
+    sleep 1
+  done
+  exit 1'
 k -n database run migrate --image="$image" --restart=Never --overrides='{
   "apiVersion":"v1", "spec":{"automountServiceAccountToken":false,"containers":[{
     "name":"migrate","image":"'"$image"'","imagePullPolicy":"Never","args":["migrate"],
@@ -50,6 +58,23 @@ k -n runner-system create secret generic runner-broker-database --from-file="$wo
 k -n runner-system create secret generic runner-broker-plugin --from-file="$work/token"
 k -n runner-system create secret generic runner-broker-credential-key --from-file="$work/key"
 k -n runner-system create secret generic runner-broker-admin --from-file="$work/tokens.json"
+
+# Use the real CLI inside builds, via ClusterIP and verified TLS (not a
+# port-forward bound to one pod). The Secret carries only the read token.
+printf '%s' "$admin" > "$work/read-token"
+k -n builds create secret generic profile-probe --from-file="$work/read-token" --from-file="$work/tls.crt"
+service_probe() {
+  local name="probe-$1"
+  k -n builds run "$name" --restart=Never --image="$image" --overrides='{
+    "apiVersion":"v1","spec":{"automountServiceAccountToken":false,
+    "volumes":[{"name":"probe","secret":{"secretName":"profile-probe"}}],
+    "containers":[{"name":"probe","image":"'"$image"'","imagePullPolicy":"Never",
+      "args":["tokens","list"],"volumeMounts":[{"name":"probe","mountPath":"/probe","readOnly":true}],
+      "env":[{"name":"BROKER_URL","value":"https://runner-broker.runner-system.svc:8443"},
+             {"name":"BROKER_CA_FILE","value":"/probe/tls.crt"},
+             {"name":"BROKER_ADMIN_TOKEN_FILE","value":"/probe/read-token"}]}]}}'
+  k -n builds wait --for=jsonpath='{.status.phase}'=Succeeded "pod/$name" --timeout=60s
+}
 
 for profile in evaluation standard restricted; do
   echo "Testing $profile broker deployment"
@@ -76,6 +101,20 @@ for profile in evaluation standard restricted; do
   kill "$forward" 2>/dev/null || :
   wait "$forward" || :
   forward=''
+  if [[ $profile == standard ]]; then
+    k -n runner-system scale deployment/runner-broker --replicas=2
+    k -n runner-system rollout status deployment/runner-broker --timeout=120s
+    service_probe before
+    victim=$(k -n runner-system get pods -l app=runner-broker -o jsonpath='{.items[0].metadata.name}')
+    start=$SECONDS
+    k -n runner-system delete pod "$victim" --wait=false
+    k -n runner-system wait --for=delete "pod/$victim" --timeout=45s
+    service_probe after
+    elapsed=$((SECONDS-start))
+    echo "ClusterIP client completed after broker replacement in ${elapsed}s"
+    (( elapsed <= 60 ))
+    k -n runner-system rollout status deployment/runner-broker --timeout=120s
+  fi
   k delete -f "$manifest" --wait=true --timeout=90s
   k -n runner-system wait --for=delete pod -l app=runner-broker --timeout=90s
   echo "PASS $profile: deployment, probes, TLS, scoped health, database and keyring"

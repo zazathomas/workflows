@@ -96,9 +96,17 @@ test('pair harness keeps the pinned fork history and recovery runs on schedule a
     const recovery = compatibility.jobs.recovery;
     assert.deepEqual(dependencies(recovery), []);
     assert.equal(recovery.if,
-        "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'");
+        "(github.event_name == 'pull_request' && inputs.pair-tests) || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'");
     assert.equal(recovery['timeout-minutes'], 45);
-    assert.doesNotMatch(recovery.if, /pull_request/);
+    const contracts = ci.jobs.server.steps.find(step => step.run?.includes('make fork-contract'));
+    assert.match(contracts.env.FORK_CONTRACT_BASE, /github.event.pull_request.base.sha/);
+    assert.equal(actionSteps(ci.jobs.server, 'actions/checkout')[0].with['fetch-depth'], 0);
+    for (const lane of ['pairs', 'recovery']) {
+        const evidence = actionSteps(compatibility.jobs[lane], 'actions/upload-artifact');
+        assert.equal(evidence.length, 1);
+        assert.equal(evidence[0].with.path, 'dist/phase4/' + lane + '.json');
+        assert.equal(evidence[0].with['if-no-files-found'], 'error');
+    }
     const recoveryCheckouts = actionSteps(recovery, 'actions/checkout');
     assert.equal(recoveryCheckouts.length, 1);
     // The drill builds from the working tree, so it needs no extra history.

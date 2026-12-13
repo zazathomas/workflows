@@ -51,6 +51,7 @@ type ComponentHealthReport struct {
 	Scope      string            `json:"scope"`
 	CheckedAt  time.Time         `json:"checkedAt"`
 	Components []ComponentHealth `json:"components"`
+	Identity   IdentityStatus    `json:"identity"`
 }
 
 // ComponentHealth checks this pool's database and credential provider. The
@@ -60,6 +61,13 @@ type ComponentHealthReport struct {
 // always a successful HTTP response: this route reports health, it is not a
 // readiness gate.
 func (s *Server) ComponentHealth(ctx context.Context) ComponentHealthReport {
+	report := s.probeReport(ctx)
+	// Runtime state must reflect key reloads even during the probe cache TTL.
+	report.Identity = s.identity.status()
+	return report
+}
+
+func (s *Server) probeReport(ctx context.Context) ComponentHealthReport {
 	if report, ok := s.cachedComponentHealth(); ok {
 		return report
 	}

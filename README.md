@@ -298,6 +298,7 @@ Pin images by digest and configure TLS, ingress access controls, RBAC, network p
 - [Architecture](docs/architecture.md)
 - [Local development](docs/running-locally.md)
 - [Workflow and broker performance baseline](docs/phase1-baseline.md)
+- [Phase 4 verification and rollout checklist](docs/phase4-verification.md)
 - [Workflow list and watch consistency](docs/workflow-watch.md)
 - [Enterprise roadmap](docs/enterprise-roadmap.md)
 

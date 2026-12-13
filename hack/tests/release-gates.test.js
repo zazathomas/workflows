@@ -7,10 +7,18 @@ const {mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync, readFileSync, 
 const {spawnSync} = require('node:child_process');
 const {tmpdir} = require('node:os');
 const path = require('node:path');
-const test = require('node:test');
+const nodeTest = require('node:test');
 
 const hack = path.resolve(__dirname, '..');
 const root = path.resolve(hack, '..');
+// The simulations spawn `bash` and call `jq` from the stubbed tool scripts.
+// The deterministic gate runs this file in node:24-alpine, which has neither;
+// the Ubuntu CI job has both, so nothing is skipped there.
+const missingSimulationTools = ['bash', 'jq']
+  .filter(tool => spawnSync('sh', ['-c', `command -v ${tool}`]).status !== 0);
+const test = missingSimulationTools.length === 0
+  ? nodeTest
+  : (name, _fn) => nodeTest(name, {skip: `requires ${missingSimulationTools.join(' and ')}`}, () => {});
 const image = 'ghcr.io/example/workflows';
 const identity = 'https://github.com/example/workflows/.github/workflows/release.yaml@refs/tags/4.1.6';
 const issuer = 'https://token.actions.githubusercontent.com';

@@ -1,4 +1,6 @@
-SHELL := bash
+# Use bash when it exists and the POSIX shell in the digest-pinned Alpine
+# images, which do not ship bash; every recipe below is POSIX.
+SHELL := $(shell command -v bash 2>/dev/null || echo /bin/sh)
 YARN ?= $(shell if command -v yarn >/dev/null 2>&1; then echo yarn; else echo 'corepack yarn'; fi)
 # The ignored local vendor directory can be stale; the release build uses modules.
 export GOFLAGS := $(GOFLAGS) -mod=mod -tags=kubernetes_protomessage_one_more_release

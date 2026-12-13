@@ -52,9 +52,9 @@ An edit that changes a fixture without a deliberate transition therefore fails i
 Use this procedure when a fork surface must change its wire shape.
 It keeps the current and previous peer versions testable while they coexist during a rolling upgrade.
 
-1. Add a `hack/fork-contracts/v2/` directory holding every surface's fixture, copying unchanged fixtures byte-for-byte.
-2. Add `hack/fork-contracts/baseline/v2.json` with the digests of the v2 fixtures.
-3. Bump `CurrentVersion` in `hack/fork-contracts/forkcontracts.go` in the same commit.
+1. Add `hack/fork-contracts/v2/` with every surface's fixture and set each fixture's `version` field to `2`.
+2. Add `hack/fork-contracts/baseline/v2.json` with the digests of the v2 fixture files.
+3. In `hack/fork-contracts/forkcontracts.go`, change the `//go:embed` directive from `v1/*.json` to `v2/*.json` and bump `CurrentVersion` to `2`, so `Raw` and the baseline loader read the v2 files.
 4. Update the server or broker implementation and its fixture checks in the same change.
 5. Keep the v1 fixtures and `baseline/v1.json` in the tree for the previous-release window.
 6. Run the focused command above and a current/previous peer test for any surface that runs on both sides of an upgrade.

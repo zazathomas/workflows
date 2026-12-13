@@ -31,7 +31,6 @@ import (
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/pkg/client/clientset/versioned"
 	"github.com/argoproj/argo-workflows/v4/server/auth"
-	"github.com/argoproj/argo-workflows/v4/server/parameter"
 	servertypes "github.com/argoproj/argo-workflows/v4/server/types"
 	sutils "github.com/argoproj/argo-workflows/v4/server/utils"
 	"github.com/argoproj/argo-workflows/v4/server/workflow/store"
@@ -126,13 +125,10 @@ func (s *workflowServer) CreateWorkflow(ctx context.Context, req *workflowpkg.Wo
 	s.instanceIDService.Label(req.Workflow)
 	creator.LabelCreator(ctx, req.Workflow)
 
-	// Per-Job concurrency (docs/job-concurrency.md): the author sets the Job
-	// control annotations on the manifest; validate them and inject the
-	// equivalent synchronization lock.
-	if err := parameter.ValidateContract(req.Workflow.Annotations, nil, req.Workflow.Spec.Arguments.Parameters); err != nil {
-		return nil, sutils.ToStatusError(err, codes.InvalidArgument)
-	}
-	if err := prepareJobRun(req.Workflow, nil); err != nil {
+	// Fork policy (docs/job-concurrency.md, docs/workflow-fork-hooks.md): the
+	// author sets the Job controls on the manifest; the boundary validates the
+	// parameter contract and injects the equivalent synchronization lock.
+	if err := createWorkflowPolicy.prepareRun(req.Workflow, nil, nil); err != nil {
 		return nil, sutils.ToStatusError(err, codes.InvalidArgument)
 	}
 
@@ -159,7 +155,7 @@ func (s *workflowServer) CreateWorkflow(ctx context.Context, req *workflowpkg.Wo
 	// on-conflict (docs/job-concurrency.md): reject refuses the run while
 	// another run of its Job is active; replace stops them once it exists.
 	// Dry runs return above, so they never touch an existing run.
-	if err := s.enforceOnConflictReject(ctx, wfClient, req.Workflow, newRun); err != nil {
+	if err := createWorkflowPolicy.rejectConflict(ctx, s, wfClient, req.Workflow); err != nil {
 		return nil, err
 	}
 
@@ -174,7 +170,7 @@ func (s *workflowServer) CreateWorkflow(ctx context.Context, req *workflowpkg.Wo
 		logger.WithError(err).Error(ctx, "Create request failed")
 		return nil, sutils.ToStatusError(err, codes.Internal)
 	}
-	s.enforceOnConflictReplace(ctx, wfClient, wf, newRun)
+	createWorkflowPolicy.replaceConflict(ctx, s, wfClient, wf)
 
 	return wf, nil
 }
@@ -854,7 +850,7 @@ func (s *workflowServer) RetryWorkflow(ctx context.Context, req *workflowpkg.Wor
 	// on-conflict=reject (docs/job-concurrency.md): a retry re-activates the
 	// run in place, so it is refused while another run of its Job is active.
 	// The check runs before any pod is deleted, so a refusal changes nothing.
-	if err := s.enforceOnConflictReject(ctx, wfClient, wf, reactivatedRun); err != nil {
+	if err := retryWorkflowPolicy.rejectConflict(ctx, s, wfClient, wf); err != nil {
 		return nil, err
 	}
 
@@ -890,7 +886,7 @@ func (s *workflowServer) RetryWorkflow(ctx context.Context, req *workflowpkg.Wor
 	}
 	// on-conflict=replace: now that the retry has taken effect, stop the
 	// other active runs of the Job.
-	s.enforceOnConflictReplace(ctx, wfClient, wf, reactivatedRun)
+	retryWorkflowPolicy.replaceConflict(ctx, s, wfClient, wf)
 
 	return wf, nil
 }
@@ -915,8 +911,9 @@ func (s *workflowServer) ResubmitWorkflow(ctx context.Context, req *workflowpkg.
 
 	// The resubmitted run carries the Job controls of the original (see
 	// util.FormulateResubmitWorkflow); validate them and make sure the lock
-	// is in place, exactly as a submission does.
-	if err := prepareJobRun(newWF, nil); err != nil {
+	// is in place, exactly as a submission does. Resubmit was validated when
+	// the original run was created, so it applies no parameter contract.
+	if err := resubmitWorkflowPolicy.prepareRun(newWF, nil, nil); err != nil {
 		return nil, sutils.ToStatusError(err, codes.InvalidArgument)
 	}
 	// on-conflict (docs/job-concurrency.md): reject refuses the resubmit
@@ -924,7 +921,7 @@ func (s *workflowServer) ResubmitWorkflow(ctx context.Context, req *workflowpkg.
 	// replace stops the previous runs once the new one exists. The formulated
 	// run has no namespace until it is created, so set it first.
 	newWF.Namespace = req.Namespace
-	if err := s.enforceOnConflictReject(ctx, wfClient, newWF, newRun); err != nil {
+	if err := resubmitWorkflowPolicy.rejectConflict(ctx, s, wfClient, newWF); err != nil {
 		return nil, err
 	}
 
@@ -932,7 +929,7 @@ func (s *workflowServer) ResubmitWorkflow(ctx context.Context, req *workflowpkg.
 	if err != nil {
 		return nil, sutils.ToStatusError(err, codes.Internal)
 	}
-	s.enforceOnConflictReplace(ctx, wfClient, created, newRun)
+	resubmitWorkflowPolicy.replaceConflict(ctx, s, wfClient, created)
 	return created, nil
 }
 
@@ -1270,19 +1267,12 @@ func (s *workflowServer) SubmitWorkflow(ctx context.Context, req *workflowpkg.Wo
 		wf.Labels[key] = value
 	}
 	s.instanceIDService.Label(wf)
-	// The Job's control annotations are authoritative: strip every
-	// job-control annotation the client supplied before copying the Job's
-	// own, so a submitter cannot turn on on-conflict=replace, or raise the
-	// concurrency cap, for a Job that omits it.
-	for key := range wf.Annotations {
-		if isJobControlAnnotation(key) {
-			delete(wf.Annotations, key)
-		}
-	}
-	if err := parameter.ValidateContract(jobAnnotations, defaults, wf.Spec.Arguments.Parameters); err != nil {
-		return nil, sutils.ToStatusError(err, codes.InvalidArgument)
-	}
-	if err := prepareJobRun(wf, jobAnnotations); err != nil {
+	// The Job's control annotations are authoritative: the boundary strips
+	// every job-control annotation the client supplied before copying the
+	// Job's own, so a submitter cannot turn on on-conflict=replace, or raise
+	// the concurrency cap, for a Job that omits it. It then validates the
+	// Job's parameter contract and injects the lock.
+	if err := submitWorkflowPolicy.prepareRun(wf, jobAnnotations, defaults); err != nil {
 		return nil, sutils.ToStatusError(err, codes.InvalidArgument)
 	}
 
@@ -1392,14 +1382,14 @@ func (s *workflowServer) SubmitWorkflow(ctx context.Context, req *workflowpkg.Wo
 	// on-conflict (docs/job-concurrency.md): reject refuses the submission
 	// while another run of the Job is active, before anything is created;
 	// replace stops the previous runs once the new one exists.
-	if err := s.enforceOnConflictReject(ctx, wfClient, wf, newRun); err != nil {
+	if err := submitWorkflowPolicy.rejectConflict(ctx, s, wfClient, wf); err != nil {
 		return nil, err
 	}
 	wf, err = wfClient.ArgoprojV1alpha1().Workflows(req.Namespace).Create(ctx, wf, metav1.CreateOptions{})
 	if err != nil {
 		return nil, sutils.ToStatusError(err, codes.InvalidArgument)
 	}
-	s.enforceOnConflictReplace(ctx, wfClient, wf, newRun)
+	submitWorkflowPolicy.replaceConflict(ctx, s, wfClient, wf)
 	return wf, nil
 }
 

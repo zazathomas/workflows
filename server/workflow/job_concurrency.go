@@ -70,6 +70,17 @@ func isJobControlAnnotation(key string) bool {
 	return false
 }
 
+// stripJobControlAnnotations removes the Job control annotations from a
+// workflow, so the submitted Job's own controls can be copied without a
+// caller-supplied value surviving on the run.
+func stripJobControlAnnotations(wf *wfv1.Workflow) {
+	for key := range wf.Annotations {
+		if isJobControlAnnotation(key) {
+			delete(wf.Annotations, key)
+		}
+	}
+}
+
 func copyJobAnnotations(wf *wfv1.Workflow, src map[string]string) {
 	if len(src) == 0 {
 		return

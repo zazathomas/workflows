@@ -88,6 +88,45 @@ class CiChangesTest(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertTrue(ci_changes.build_outputs("pull_request", [path])["ui"])
 
+    def test_fork_contract_changes_run_server_checks_only(self):
+        # Fork fixtures and their checks are fork-owned. They must never fetch
+        # or compare a pinned upstream release, so the contract flag stays off.
+        for path in (
+            "hack/fork-contracts/v1/parameter-options.json",
+            "hack/fork-contracts/v1/runner-worker.json",
+            "hack/fork-contracts/baseline/v1.json",
+            "hack/fork-contracts/forkcontracts.go",
+            "hack/fork-contracts/forkcontracts_test.go",
+            "hack/fork-contracts/route_registration_test.go",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(
+                    ci_changes.build_outputs("pull_request", [path]),
+                    {"server": True, "ui": False, "contract": False, "runner": False, "image": False},
+                )
+
+    def test_fork_harness_changes_run_server_checks_only(self):
+        # The pair and recovery harnesses compile the current tree.
+        for path in (
+            "hack/phase4-pairs.sh",
+            "hack/phase4-pairs/broker.go",
+            "hack/phase4-recovery.sh",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(
+                    ci_changes.build_outputs("pull_request", [path]),
+                    {"server": True, "ui": False, "contract": False, "runner": False, "image": False},
+                )
+
+    def test_upstream_contract_data_still_requests_the_contract_lane(self):
+        # The upstream lane stays separate from fork fixtures.
+        for path in ("hack/upstream-versions.json", "hack/verify-upstream-contract.py"):
+            with self.subTest(path=path):
+                self.assertEqual(
+                    ci_changes.build_outputs("pull_request", [path]),
+                    {"server": True, "ui": False, "contract": True, "runner": False, "image": False},
+                )
+
     def test_unrecognized_path_fails_safe_to_all_true(self):
         self.assertEqual(
             ci_changes.build_outputs("pull_request", ["new-subsystem/main.go"]),
@@ -106,6 +145,15 @@ class CiChangesTest(unittest.TestCase):
             outputs,
             {"server": "false", "ui": "true", "contract": "false", "runner": "false", "image": "true"},
         )
+
+    def test_cli_fails_without_an_event_name(self):
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), "ui/src/app.tsx"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("--event-name", result.stderr)
 
 
 if __name__ == "__main__":

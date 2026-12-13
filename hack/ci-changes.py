@@ -41,6 +41,22 @@ RUNNER_HACK_FILES = {
     "hack/test-runner-dind.sh",
 }
 
+# Fork contract fixtures and the checks that read them are fork-owned. They go
+# to the Go server checks and never request the upstream contract lane, which
+# reads pinned upstream releases and must stay independent of fork fixtures.
+FORK_CONTRACT_PREFIX = "hack/fork-contracts/"
+
+# The Phase 4 pair and recovery harnesses compile the server, broker and runner
+# from this tree, so they run with the server checks.
+FORK_HARNESS_FILES = {
+    "hack/phase4-pairs.sh",
+    "hack/phase4-recovery.sh",
+}
+FORK_HARNESS_PREFIXES = (
+    "hack/phase4-pairs/",
+    "hack/phase4-recovery/",
+)
+
 IMAGE_HACK_FILES = {
     "hack/nsswitch.conf",
     "hack/ssh_known_hosts",
@@ -99,6 +115,10 @@ def classify_file(path: str) -> set[str]:
         return {"server", "runner"}
     if path in IMAGE_HACK_FILES:
         return {"server", "image"}
+    if path.startswith(FORK_CONTRACT_PREFIX):
+        return {"server"}
+    if path in FORK_HARNESS_FILES or path.startswith(FORK_HARNESS_PREFIXES):
+        return {"server"}
     if path.startswith("hack/"):
         return {"server"}
 

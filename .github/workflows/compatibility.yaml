@@ -28,6 +28,10 @@ on:
         description: 'Run DinD and executor tests using the shared runner image'
         type: boolean
         default: false
+      pair-tests:
+        description: 'Run the current and previous fork peer harness'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -66,6 +70,38 @@ jobs:
         run: make upstream-versions
       - name: Compare every API contract
         run: make upstream-contract
+
+  # Fork peer compatibility: the current tree and the pinned previous fork
+  # commit are compiled separately, so the checkout keeps the full fork
+  # history for the harness' `git archive`. This lane is independent of the
+  # upstream contract job, which never reads fork fixtures or revisions.
+  pairs:
+    if: >-
+      inputs.pair-tests ||
+      (github.event_name != 'pull_request' && inputs.scope != 'contract')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # hack/phase4-pairs.sh archives the pinned previous fork revision.
+          fetch-depth: 0
+      - name: Run the current and previous fork peer harness
+        run: sh hack/phase4-pairs.sh
+
+  # The recovery drill is lab evidence, not a pull-request gate, so it runs on
+  # the schedule and on manual dispatch. It starts its own disposable
+  # PostgreSQL and waits for no image build or upstream release matrix.
+  recovery:
+    if: >-
+      github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Rehearse the recovery drill
+        run: sh hack/phase4-recovery.sh
 
   # Each image has its own producer, so unrelated builds cannot delay a suite.
   server-image:

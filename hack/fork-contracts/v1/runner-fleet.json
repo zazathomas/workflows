@@ -1,0 +1,99 @@
+{
+  "surface": "runner-fleet",
+  "version": 1,
+  "summary": "Runner Fleet proxy: GET-only fleet snapshots and read-only log/attempt routes; broker tokens never reach the response.",
+  "excludedSensitive": ["runner-admin-token-value", "\"authorization\""],
+  "cases": [
+    {
+      "name": "fleet",
+      "setup": "broker",
+      "method": "GET",
+      "target": "/api/v1/extensions/runner-fleet",
+      "status": 200,
+      "headers": {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store"
+      },
+      "response": "{\"configured\":true,\"pools\":[{\"namespace\":\"builds\",\"pool\":\"build\",\"concurrency\":4,\"health\":{\"status\":\"healthy\",\"enrolledWorkers\":1,\"onlineWorkers\":1,\"drainingWorkers\":0,\"revokedWorkers\":1,\"activeJobs\":0,\"queuedJobs\":0,\"concurrency\":4,\"effectiveCapacity\":4,\"queueAgeSeconds\":0},\"workers\":[{\"id\":\"r-11111111111111111111111111111111\",\"hostname\":\"linux-gpu-1\",\"labels\":[\"gpu\",\"linux\"],\"state\":\"online\",\"active\":true,\"draining\":false,\"enrolledAt\":\"2026-04-01T12:00:00Z\",\"lastHeartbeat\":\"2026-04-01T12:00:30Z\"}],\"activeJobs\":[{\"id\":\"job-1\",\"workflowUID\":\"uid-1\",\"workflowName\":\"run\",\"namespace\":\"builds\",\"nodeName\":\"run.step\",\"retry\":0,\"attempt\":1,\"workerID\":\"r-11111111111111111111111111111111\",\"createdAt\":\"2026-04-01T11:59:00Z\",\"deadline\":\"2026-04-01T12:30:00Z\",\"leaseUntil\":\"2026-04-01T12:01:00Z\",\"state\":\"running\"}],\"serverTime\":\"2026-04-01T12:00:30Z\",\"permissions\":{\"manageWorkers\":true,\"readCredentials\":true,\"writeCredentials\":true,\"manageEnrollment\":true}}]}",
+      "fields": [
+        {"path": "configured", "type": "boolean"},
+        {"path": "pools", "type": "array"},
+        {"path": "pools[].namespace", "type": "string"},
+        {"path": "pools[].pool", "type": "string"},
+        {"path": "pools[].concurrency", "type": "integer"},
+        {"path": "pools[].health.status", "type": "string"},
+        {"path": "pools[].health.enrolledWorkers", "type": "integer"},
+        {"path": "pools[].workers", "type": "array"},
+        {"path": "pools[].workers[].id", "type": "string"},
+        {"path": "pools[].workers[].labels", "type": "array"},
+        {"path": "pools[].workers[].state", "type": "string"},
+        {"path": "pools[].activeJobs", "type": "array"},
+        {"path": "pools[].permissions", "type": "object"},
+        {"path": "pools[].serverTime", "type": "string"}
+      ]
+    },
+    {
+      "name": "unmanaged-namespace",
+      "setup": "broker",
+      "method": "GET",
+      "target": "/api/v1/extensions/runner-fleet?namespace=other",
+      "status": 200,
+      "headers": {"Content-Type": "application/json"},
+      "response": "{\"configured\":true,\"pools\":[]}"
+    },
+    {
+      "name": "operator-forbidden",
+      "setup": "forbidden",
+      "method": "GET",
+      "target": "/api/v1/extensions/runner-fleet",
+      "status": 403,
+      "headers": {"Content-Type": "application/json"},
+      "contains": "operator permission required (get runnerpools)"
+    },
+    {
+      "name": "broker-offline",
+      "setup": "offline",
+      "method": "GET",
+      "target": "/api/v1/extensions/runner-fleet",
+      "status": 200,
+      "headers": {"Content-Type": "application/json"},
+      "contains": "broker returned status 500"
+    },
+    {
+      "name": "method-not-allowed",
+      "setup": "broker",
+      "method": "POST",
+      "target": "/api/v1/extensions/runner-fleet",
+      "status": 405,
+      "headers": {"Content-Type": "application/json"},
+      "contains": "method not allowed"
+    },
+    {
+      "name": "unknown-route",
+      "setup": "broker",
+      "method": "GET",
+      "target": "/api/v1/extensions/runner-fleet/missing",
+      "status": 404,
+      "headers": {"Content-Type": "application/json"},
+      "contains": "not found"
+    },
+    {
+      "name": "logs-requires-query",
+      "setup": "broker",
+      "method": "GET",
+      "target": "/api/v1/extensions/runner-fleet/logs",
+      "status": 400,
+      "headers": {"Content-Type": "application/json"},
+      "contains": "namespace, workflow, and nodeId are required"
+    },
+    {
+      "name": "invalid-worker-action",
+      "setup": "broker",
+      "method": "POST",
+      "target": "/api/v1/extensions/runner-fleet/pools/builds/build/workers/bad/drain",
+      "status": 400,
+      "headers": {"Content-Type": "application/json"},
+      "contains": "invalid worker action"
+    }
+  ]
+}

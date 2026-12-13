@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "fixtures": {
+    "broker-admin": "a48096eaad1dd5a1e8aa371f65c2e462aa041aa93f84b33e0f398ac84bc4d414",
+    "parameter-options": "15651bfc9ae7879af2eba7b89d29419743d716e2c03847e2cb9f22607bf47add",
+    "run-action-policy": "f9c5ec16d7ed2fb1bb8cdf8432567b998edfcb36d1d3577d472fdfe3ac2495d8",
+    "run-view-summary": "4908ee12c4c25b138765825a31fe6845abfafcf5cc21360605871fcc5c49d597",
+    "runner-fleet": "e0925efce706323bb7a5bf108089c1748f090505557171f8f202839f54ff1160",
+    "runner-plugin": "88c8005099058f591e222a17ea37e3b0628094b0b9f4c3d346ab64dcef39148e",
+    "runner-worker": "2aae825ab7e4c0bfd23675621ce67fea120c02922fbf62d526480bb72ec7756f"
+  }
+}

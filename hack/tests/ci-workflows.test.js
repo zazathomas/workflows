@@ -34,6 +34,7 @@ test('one CI invocation owns change filtering, contracts, runner checks, and mai
     assert.equal(compatibility.on.workflow_call.inputs.scope.default, 'full');
     assert.equal(compatibility.on.workflow_call.inputs.contract.default, true);
     assert.equal(compatibility.on.workflow_call.inputs['runner-tests'].default, false);
+    assert.equal(compatibility.on.workflow_call.inputs['pair-tests'].default, false);
     // Called workflows inherit github.workflow; distinct prefixes avoid
     // cancelling the caller when compatibility starts.
     assert.notEqual(compatibility.concurrency.group, ci.concurrency.group);
@@ -62,6 +63,54 @@ test('one contract job still fetches and checks every registered release', () =>
     assert.equal(contract.if, "github.event_name != 'workflow_call' || inputs.contract");
     assert.match(commands(contract), /^make upstream-versions$/m);
     assert.match(commands(contract), /^make upstream-contract$/m);
+});
+
+test('fork-only changes reach the pair gate without requesting upstream contracts', () => {
+    // A server-only change still calls the reusable workflow, otherwise the
+    // pair lane would be skipped together with the contract job.
+    assert.match(ci.jobs.compatibility.if, /needs\.changes\.outputs\.server == 'true'/);
+    assert.equal(ci.jobs.compatibility.with['pair-tests'],
+        "${{ needs.changes.outputs.server == 'true' || needs.changes.outputs.runner == 'true' }}");
+    assert.equal(ci.jobs.compatibility.with.contract, "${{ needs.changes.outputs.contract == 'true' }}");
+    assert.equal(ci.jobs.compatibility.with['runner-tests'], "${{ needs.changes.outputs.runner == 'true' }}");
+    // The aggregate required check consumes the called workflow, so a failing
+    // pair lane blocks a server-only change even when contract is skipped.
+    assert.ok(dependencies(ci.jobs['ci-gate']).includes('compatibility'));
+    const gate = ci.jobs['ci-gate'].steps[0];
+    assert.equal(gate.env.COMPAT_RESULT, '${{ needs.compatibility.result }}');
+    assert.match(gate.run, /"compatibility:\$COMPAT_RESULT"/);
+});
+
+test('pair harness keeps the pinned fork history and recovery runs on schedule and dispatch', () => {
+    const pairs = compatibility.jobs.pairs;
+    assert.deepEqual(dependencies(pairs), []);
+    assert.equal(pairs.if,
+        "inputs.pair-tests || (github.event_name != 'pull_request' && inputs.scope != 'contract')");
+    assert.equal(pairs['timeout-minutes'], 45);
+    const pairCheckouts = actionSteps(pairs, 'actions/checkout');
+    assert.equal(pairCheckouts.length, 1);
+    // hack/phase4-pairs.sh archives the pinned previous fork commit.
+    assert.equal(pairCheckouts[0].with['fetch-depth'], 0);
+    assert.match(commands(pairs), /^sh hack\/phase4-pairs\.sh$/m);
+
+    const recovery = compatibility.jobs.recovery;
+    assert.deepEqual(dependencies(recovery), []);
+    assert.equal(recovery.if,
+        "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'");
+    assert.equal(recovery['timeout-minutes'], 45);
+    assert.doesNotMatch(recovery.if, /pull_request/);
+    const recoveryCheckouts = actionSteps(recovery, 'actions/checkout');
+    assert.equal(recoveryCheckouts.length, 1);
+    // The drill builds from the working tree, so it needs no extra history.
+    assert.equal((recoveryCheckouts[0].with || {})['fetch-depth'], undefined);
+    assert.match(commands(recovery), /^sh hack\/phase4-recovery\.sh$/m);
+
+    // A harness failure fails the run: no step may swallow its exit status.
+    for (const job of [pairs, recovery]) {
+        assert.equal(job['continue-on-error'], undefined);
+        assert.ok(job.steps.every(step => step['continue-on-error'] === undefined));
+        assert.ok(job.steps.every(step => !String(step.run || '').includes('|| true')));
+    }
 });
 
 test('each image has one producer, gzip artifacts are not recompressed, and PRs do not write build cache', () => {

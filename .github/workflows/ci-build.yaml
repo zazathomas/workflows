@@ -158,17 +158,21 @@ jobs:
 
   # Keep image producers and consumers in the same run: main's DinD checks
   # and runner conformance share the same runner image build, never rebuild it.
+  # Fork-only changes (server code or contract fixtures) call this workflow for
+  # the pair gate without requesting the upstream contract or cluster jobs.
   compatibility:
     needs: changes
     if: >-
       github.event_name != 'pull_request' ||
       needs.changes.outputs.contract == 'true' ||
-      needs.changes.outputs.runner == 'true'
+      needs.changes.outputs.runner == 'true' ||
+      needs.changes.outputs.server == 'true'
     uses: ./.github/workflows/compatibility.yaml
     with:
       scope: ${{ github.event_name == 'push' && 'full' || 'contract' }}
       contract: ${{ needs.changes.outputs.contract == 'true' }}
       runner-tests: ${{ needs.changes.outputs.runner == 'true' }}
+      pair-tests: ${{ needs.changes.outputs.server == 'true' || needs.changes.outputs.runner == 'true' }}
 
   image:
     # `main` is covered by the compatibility matrix, which builds this image for

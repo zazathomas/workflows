@@ -19,6 +19,8 @@ The fixtures are embedded in a small package, so any package can load them and t
 ## What a fixture pins
 
 A fixture pins the method, route, status, response headers and exact JSON response of each case.
+Every case target uses the production absolute path, including the broker admin prefix `/v1/admin/` and the plugin route `/api/v1/template.execute`; the plugin's deliberate unknown-path rejection is the only exception.
+`TestForkContractServerRouteRegistrations` parses `server/apiserver/argoserver.go` to prove the server still mounts the parameter, run-view, run-action and fleet routes, because those handlers ignore `r.URL.Path`.
 It also pins JSON field paths and types, so a renamed or retyped field is drift even when its value is unchanged.
 Cases record invalid input and the rejection a caller must still receive.
 `excludedSensitive` lists literal strings that must not appear in a response, such as a secret value, an admin token or a credential value.

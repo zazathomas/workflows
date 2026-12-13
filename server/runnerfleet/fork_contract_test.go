@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	forkcontracts "github.com/argoproj/argo-workflows/v4/hack/fork-contracts"
@@ -50,18 +51,23 @@ func TestForkContractRunnerFleet(t *testing.T) {
 		ServerTime: heartbeat,
 	}
 
+	type fleetCall struct {
+		method, path, auth string
+		encodeErr          error
+	}
+
 	for _, tc := range doc.Cases {
 		t.Run(tc.Name, func(t *testing.T) {
+			calls := make(chan fleetCall, 1)
 			brokerServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				require.Equal(t, http.MethodGet, r.Method)
-				require.Equal(t, "/v1/admin/fleet", r.URL.Path)
-				require.Equal(t, "Bearer runner-admin-token-value", r.Header.Get("Authorization"))
+				call := fleetCall{method: r.Method, path: r.URL.Path, auth: r.Header.Get("Authorization")}
 				if tc.Setup == "offline" {
+					calls <- call
 					http.Error(w, "boom", http.StatusInternalServerError)
 					return
 				}
-				w.Header().Set("Content-Type", "application/json")
-				require.NoError(t, json.NewEncoder(w).Encode(snapshot))
+				call.encodeErr = json.NewEncoder(w).Encode(snapshot)
+				calls <- call
 			}))
 			t.Cleanup(brokerServer.Close)
 
@@ -80,6 +86,23 @@ func TestForkContractRunnerFleet(t *testing.T) {
 
 			recorder := httptest.NewRecorder()
 			handler.ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), tc.Method, tc.Target, nil))
+
+			var call fleetCall
+			contacted := false
+			select {
+			case call = <-calls:
+				contacted = true
+			default:
+			}
+			if tc.Name == "fleet" || tc.Name == "broker-offline" {
+				require.True(t, contacted, "the fleet case must reach the broker")
+			}
+			if contacted {
+				assert.Equal(t, http.MethodGet, call.method)
+				assert.Equal(t, "/v1/admin/fleet", call.path)
+				assert.Equal(t, "Bearer runner-admin-token-value", call.auth)
+				require.NoError(t, call.encodeErr)
+			}
 
 			observation := forkcontracts.Observation{Status: recorder.Code, Header: recorder.Header(), Body: recorder.Body.Bytes()}
 			require.NoError(t, tc.Check(observation))

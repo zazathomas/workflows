@@ -74,7 +74,8 @@ func TestForkContractBrokerAdmin(t *testing.T) {
 
 	for _, tc := range doc.Cases {
 		t.Run(tc.Name, func(t *testing.T) {
-			request := httptest.NewRequest(tc.Method, AdminPathPrefix+strings.TrimPrefix(tc.Target, "/"), strings.NewReader(tc.Body))
+			require.True(t, strings.HasPrefix(tc.Target, AdminPathPrefix), "%s targets %s, want the production admin prefix %s", tc.Name, tc.Target, AdminPathPrefix)
+			request := httptest.NewRequest(tc.Method, tc.Target, strings.NewReader(tc.Body))
 			if token := tokenFor(tc.Auth); token != "" {
 				request.Header.Set("Authorization", "Bearer "+token)
 			}

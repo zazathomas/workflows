@@ -8,7 +8,7 @@
       "name": "summary",
       "setup": "allowed",
       "method": "GET",
-      "target": "/?view=summary&namespace=team",
+      "target": "/api/v1/extensions/run-view?view=summary&namespace=team",
       "status": 200,
       "headers": {
         "Content-Type": "application/json",
@@ -28,7 +28,7 @@
       "name": "method-not-allowed",
       "setup": "allowed",
       "method": "POST",
-      "target": "/?view=summary&namespace=team",
+      "target": "/api/v1/extensions/run-view?view=summary&namespace=team",
       "status": 405,
       "contains": "GET required"
     },
@@ -36,7 +36,7 @@
       "name": "invalid-view",
       "setup": "allowed",
       "method": "GET",
-      "target": "/?view=full&namespace=team",
+      "target": "/api/v1/extensions/run-view?view=full&namespace=team",
       "status": 400,
       "contains": "invalid view"
     },
@@ -44,7 +44,7 @@
       "name": "invalid-cursor",
       "setup": "allowed",
       "method": "GET",
-      "target": "/?view=summary&namespace=team&continue=160",
+      "target": "/api/v1/extensions/run-view?view=summary&namespace=team&continue=160",
       "status": 400,
       "contains": "invalid cursor"
     },
@@ -52,7 +52,7 @@
       "name": "namespace-forbidden",
       "setup": "denied",
       "method": "GET",
-      "target": "/?view=summary&namespace=other",
+      "target": "/api/v1/extensions/run-view?view=summary&namespace=other",
       "status": 403,
       "contains": "forbidden"
     }

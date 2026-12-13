@@ -8,7 +8,7 @@
       "name": "configmap-options",
       "setup": "configmap",
       "method": "GET",
-      "target": "/?namespace=argo&templateKind=WorkflowTemplate&templateName=job&parameterName=region&configMapName=catalog&configMapKey=environments&itemsPath=items&labelPath=name&valuePath=id",
+      "target": "/api/v1/extensions/parameter-options?namespace=argo&templateKind=WorkflowTemplate&templateName=job&parameterName=region&configMapName=catalog&configMapKey=environments&itemsPath=items&labelPath=name&valuePath=id",
       "status": 200,
       "headers": {
         "Content-Type": "application/json",
@@ -25,7 +25,7 @@
       "name": "configmap-missing-mapping",
       "setup": "configmap-direct",
       "method": "GET",
-      "target": "/?configMapName=catalog&namespace=argo",
+      "target": "/api/v1/extensions/parameter-options?configMapName=catalog&namespace=argo",
       "status": 400,
       "headers": {"Content-Type": "application/json"},
       "contains": "namespace and configMapKey are required for a ConfigMap source"
@@ -34,7 +34,7 @@
       "name": "method-not-allowed",
       "setup": "configmap",
       "method": "POST",
-      "target": "/",
+      "target": "/api/v1/extensions/parameter-options",
       "status": 405,
       "headers": {"Content-Type": "application/json"},
       "contains": "only GET is supported"
@@ -43,7 +43,7 @@
       "name": "tampered-url-source",
       "setup": "url",
       "method": "GET",
-      "target": "/?namespace=argo&templateKind=WorkflowTemplate&templateName=job&parameterName=region&parameters=%7B%7D&url=https%3A%2F%2Fevil.example.com",
+      "target": "/api/v1/extensions/parameter-options?namespace=argo&templateKind=WorkflowTemplate&templateName=job&parameterName=region&parameters=%7B%7D&url=https%3A%2F%2Fevil.example.com",
       "status": 403,
       "headers": {"Content-Type": "application/json"},
       "contains": "URL source differs from the template"
@@ -52,7 +52,7 @@
       "name": "secret-requires-kubernetes-client",
       "setup": "secret",
       "method": "GET",
-      "target": "/?namespace=argo&templateKind=WorkflowTemplate&templateName=job&parameterName=region&parameters=%7B%7D&secretName=catalog-token&secretNamespace=argo&secretKey=token&header=Authorization",
+      "target": "/api/v1/extensions/parameter-options?namespace=argo&templateKind=WorkflowTemplate&templateName=job&parameterName=region&parameters=%7B%7D&secretName=catalog-token&secretNamespace=argo&secretKey=token&header=Authorization",
       "status": 403,
       "headers": {"Content-Type": "application/json"},
       "contains": "secret-backed parameter sources require an authenticated Kubernetes client"

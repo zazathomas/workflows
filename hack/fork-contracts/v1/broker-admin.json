@@ -9,7 +9,7 @@
       "setup": "disabled",
       "auth": "none",
       "method": "GET",
-      "target": "fleet",
+      "target": "/v1/admin/fleet",
       "status": 404,
       "contains": "404 page not found"
     },
@@ -18,7 +18,7 @@
       "setup": "legacy",
       "auth": "none",
       "method": "GET",
-      "target": "fleet",
+      "target": "/v1/admin/fleet",
       "status": 401,
       "headers": {"WWW-Authenticate": "Bearer"},
       "contains": "unauthorized"
@@ -28,7 +28,7 @@
       "setup": "legacy",
       "auth": "wrong",
       "method": "GET",
-      "target": "fleet",
+      "target": "/v1/admin/fleet",
       "status": 401,
       "headers": {"WWW-Authenticate": "Bearer"},
       "contains": "unauthorized"
@@ -38,7 +38,7 @@
       "setup": "scoped",
       "auth": "reader",
       "method": "PUT",
-      "target": "credentials/registry",
+      "target": "/v1/admin/credentials/registry",
       "body": "{\"entries\":[{\"name\":\"TOKEN\",\"value\":\"v\"}]}",
       "status": 403,
       "absentHeaders": ["WWW-Authenticate"],
@@ -49,7 +49,7 @@
       "setup": "scoped",
       "auth": "reader",
       "method": "GET",
-      "target": "logs",
+      "target": "/v1/admin/logs",
       "status": 400,
       "contains": "workflowUID and node are required"
     },
@@ -58,7 +58,7 @@
       "setup": "scoped",
       "auth": "reader",
       "method": "GET",
-      "target": "nothing",
+      "target": "/v1/admin/nothing",
       "status": 404,
       "contains": "404 page not found"
     },
@@ -67,7 +67,7 @@
       "setup": "scoped",
       "auth": "reader",
       "method": "GET",
-      "target": "workers/r-11111111111111111111111111111111/drain",
+      "target": "/v1/admin/workers/r-11111111111111111111111111111111/drain",
       "status": 405,
       "contains": "method not allowed"
     },
@@ -76,7 +76,7 @@
       "setup": "scoped",
       "auth": "writer",
       "method": "GET",
-      "target": "credentials",
+      "target": "/v1/admin/credentials",
       "status": 403,
       "absentHeaders": ["WWW-Authenticate"],
       "contains": "lacks the scope credentials:read"
@@ -86,7 +86,7 @@
       "setup": "scoped",
       "auth": "writer",
       "method": "POST",
-      "target": "workers/bad-id/drain",
+      "target": "/v1/admin/workers/bad-id/drain",
       "status": 404,
       "contains": "404 page not found"
     },
@@ -95,7 +95,7 @@
       "setup": "scoped",
       "auth": "writer",
       "method": "PUT",
-      "target": "credentials/registry",
+      "target": "/v1/admin/credentials/registry",
       "body": "{\"entries\":[{\"name\":\"TOKEN\",\"value\":\"v\",\"extra\":1}]}",
       "status": 400,
       "contains": "invalid credential request"
@@ -105,7 +105,7 @@
       "setup": "scoped",
       "auth": "writer",
       "method": "PUT",
-      "target": "credentials/Bad_Name",
+      "target": "/v1/admin/credentials/Bad_Name",
       "body": "{\"entries\":[{\"name\":\"TOKEN\",\"value\":\"v\"}]}",
       "status": 400,
       "contains": "not a DNS label"
@@ -115,7 +115,7 @@
       "setup": "scoped",
       "auth": "writer",
       "method": "POST",
-      "target": "credentials",
+      "target": "/v1/admin/credentials",
       "status": 405,
       "contains": "method not allowed"
     },
@@ -124,7 +124,7 @@
       "setup": "legacy",
       "auth": "legacy",
       "method": "GET",
-      "target": "credentials",
+      "target": "/v1/admin/credentials",
       "status": 503,
       "contains": "runner credentials are not configured on this broker"
     },
@@ -133,7 +133,7 @@
       "setup": "legacy",
       "auth": "legacy",
       "method": "POST",
-      "target": "fleet",
+      "target": "/v1/admin/fleet",
       "status": 405,
       "contains": "method not allowed"
     }

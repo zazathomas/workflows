@@ -8,13 +8,21 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	forkcontracts "github.com/argoproj/argo-workflows/v4/hack/fork-contracts"
 	"github.com/argoproj/argo-workflows/v4/pkg/runner/api"
 )
+
+type pluginCall struct {
+	path, auth string
+	in         submission
+	decodeErr  error
+}
 
 // TestForkContractRunnerPlugin pins the executor plugin surface: agent-token
 // auth, strict runner template decoding, broker forwarding and outcome
@@ -28,17 +36,24 @@ func TestForkContractRunnerPlugin(t *testing.T) {
 	argoTokenFile := filepath.Join(t.TempDir(), "token")
 	require.NoError(t, os.WriteFile(argoTokenFile, []byte(argoToken+"\n"), 0o600))
 
-	var forwarded submission
+	var (
+		mu    sync.Mutex
+		calls []pluginCall
+	)
 	brokerServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		require.Equal(t, SubmitPath, r.URL.Path)
-		require.Equal(t, "Bearer "+brokerToken, r.Header.Get("Authorization"))
-		var in submission
-		require.NoError(t, json.NewDecoder(r.Body).Decode(&in))
-		if in.Node == "other" {
+		call := pluginCall{path: r.URL.Path, auth: r.Header.Get("Authorization")}
+		call.decodeErr = json.NewDecoder(r.Body).Decode(&call.in)
+		mu.Lock()
+		calls = append(calls, call)
+		mu.Unlock()
+		if call.decodeErr != nil {
+			http.Error(w, "invalid submission", http.StatusBadRequest)
+			return
+		}
+		if call.in.Node == "other" {
 			http.Error(w, "node must be the workflow name or a child of it", http.StatusBadRequest)
 			return
 		}
-		forwarded = in
 		reply(w, http.StatusOK, outcome{Result: &api.Result{
 			Phase: api.PhaseSucceeded, Message: "done",
 			OutputParameters: []api.OutputParameter{{Name: "digest", Value: "sha256:abc"}},
@@ -46,12 +61,15 @@ func TestForkContractRunnerPlugin(t *testing.T) {
 	}))
 	t.Cleanup(brokerServer.Close)
 	ca := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: brokerServer.Certificate().Raw}))
-	caFile := filepath.Join(t.TempDir(), "ca.pem")
-	require.NoError(t, os.WriteFile(caFile, []byte(strings.Repeat(ca, 1+200000/len(ca))), 0o600))
-	t.Setenv("BROKER_CA_FILE", caFile)
 
-	plugin, err := NewPlugin(brokerServer.URL, brokerToken, argoTokenFile, "builds", "build")
+	plugin, err := NewPlugin(brokerServer.URL, brokerToken, argoTokenFile, "builds", "build", ca)
 	require.NoError(t, err)
+	for _, tc := range doc.Cases {
+		if tc.Name == "unknown-path" {
+			continue
+		}
+		require.Equal(t, PluginPath, tc.Target, "case %s must target the production plugin route", tc.Name)
+	}
 
 	for _, tc := range doc.Cases {
 		t.Run(tc.Name, func(t *testing.T) {
@@ -69,6 +87,21 @@ func TestForkContractRunnerPlugin(t *testing.T) {
 			require.NoError(t, forkcontracts.CheckExcluded(observation.Body, doc.ExcludedSensitive))
 		})
 	}
+
+	mu.Lock()
+	captured := append([]pluginCall(nil), calls...)
+	mu.Unlock()
+	require.NotEmpty(t, captured)
+	var forwarded *submission
+	for i := range captured {
+		assert.Equal(t, SubmitPath, captured[i].path)
+		assert.Equal(t, "Bearer "+brokerToken, captured[i].auth)
+		require.NoError(t, captured[i].decodeErr)
+		if captured[i].in.Node == "workflow.remote" {
+			forwarded = &captured[i].in
+		}
+	}
+	require.NotNil(t, forwarded, "the broker must receive the successful remote step")
 
 	success, err := doc.Case("runner-success")
 	require.NoError(t, err)

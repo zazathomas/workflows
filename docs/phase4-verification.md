@@ -12,7 +12,7 @@ Phase 4 starts from the approval checkpoint at `f6a8350`, which preserves the Ph
 | 4.1 Workload identity | Does an external issuer verify short-lived, scope- and request-bound assertions, and does the documented legacy mode still work? | [runner identity](runner-identity.md) | Rotation, expiry, wrong audience or pool, replay, issuer outage and rollback recorded on a dedicated pilot pool, with no Kubernetes credentials on workers. |
 | 4.2 Recovery | Do two fleet handlers and two brokers survive failover, database loss and restore without losing acknowledged writes or hiding uncertain outcomes? | [runner recovery](runner-recovery.md) | The drill stays within the agreed lab targets below on your topology, and an operator who did not write the change rehearses the runbook. |
 | 4.3 Integration points | Where does the server join upstream behavior, and does extracted policy keep the same semantics? | [workflow fork hooks](workflow-fork-hooks.md) | The inventory names every call site and review shows no semantic change outside the extracted interface. |
-| 4.3 Fork contract fixtures | Do the seven fork surfaces stay compatible across a version pair? | [fork contracts](fork-contracts.md) | Versioned fixtures exist for parameter options, Run Actions, Run View, fleet, broker admin, plugin and worker protocols, and CI fails on an incompatible change unless a deliberate transition is recorded. |
+| 4.3 Fork contract fixtures | Do the seven fork surfaces keep their current v1 wire behavior? | [fork contracts](fork-contracts.md) | Versioned fixtures pin the current v1 wire behavior of parameter options, Run Actions, Run View, fleet, broker admin, plugin and worker protocols, and CI fails on an incompatible change unless a deliberate transition is recorded. |
 | 4.3 Version skew | Which server/broker and broker/runner pairs are supported, and in what upgrade order? | [runner version skew](runner-version-skew.md) | The published current/previous combinations and upgrade order match the pair run, and the upstream compatibility lane is unchanged. |
 
 A lane result is lab evidence, not production approval.
@@ -25,9 +25,9 @@ Record the starting point of each lane before you change it, so the lane has a c
 
 | Area | Baseline at `f6a8350` |
 | --- | --- |
-| Identity | The broker trusts the identity the plugin forwards; the worker's own claim is not independently verified. See [the runner threat model](runner-threat-model.md). |
+| Identity | The broker trusts the identity the plugin forwards; no external issuer verifies it. See [the runner threat model](runner-threat-model.md). |
 | Availability | Broker tests already run two replicas against one disposable database for scheduling contention, but no drill covers failover during acknowledged writes. Multi-replica support stays provisional; see [2.6](phase2-verification.md#26-publish-deployment-profiles-and-component-diagnostics). |
-| Recovery | Migration, key rotation and restore cases run against disposable databases in the broker suite, not as a fleet outage; see [Phase 2](phase2-verification.md#what-was-run). |
+| Recovery | Migration and key-rotation cases run against disposable databases in the broker suite; no restore or fleet-outage drill exists. See [Phase 2](phase2-verification.md#what-was-run). |
 | Fork contracts | Only the upstream API contract is pinned; the fork surfaces have no versioned fixtures and no peer pair run. |
 | Version skew | No server/broker or broker/runner pair matrix is published. |
 
@@ -51,6 +51,7 @@ Every Phase 4 change passes the repository's existing gates inside the pinned co
 | Command | What it covers |
 | --- | --- |
 | `sh hack/phase2-check.sh compatibility` | Builds the UI bundle, runs `make compatibility` and `make test-hack`, then the persistence tests and the disposable-database broker suite. |
+| `go test -run ForkContract ./...` in the Go container | The versioned fixtures for all seven fork surfaces, pinned to their current v1 wire behavior. |
 | `go test ./persist/sqldb/...` in the Go container | Archive, offload and hydrator persistence, including any additive Phase 4 migration. |
 | `bash hack/test-broker-postgres.sh` | Every disposable-PostgreSQL broker case; confirm required cases ran instead of skipping. |
 | `sh hack/phase2-check.sh ui` | UI unit tests, ESLint and both TypeScript projects. |
@@ -67,7 +68,7 @@ Run the upstream lanes at the revision you intend to release, as [the release pr
 
 ## Agreed lab-only targets
 
-These targets were agreed with operations for the lab topology only; they are not production service levels.
+These targets are agreed for this lab only; they are not production service levels and carry no external sign-off.
 
 | Objective | Target | Scope |
 | --- | --- | --- |
@@ -89,7 +90,7 @@ A drill that misses a target is a result to publish, not a target to revise afte
 
 ## Rollback triggers
 
-- Assertion rejection or issuer latency that blocks claims beyond the agreed budget.
+- Assertion rejection or issuer latency that blocks claims beyond the budget recorded in the lane guide.
 - An acknowledged write that does not survive failover, or an uncertain outcome the fleet reports as success.
 - A peer pair that fails a supported operation, or an upgrade order the pair run does not support.
 - A restored protected record that decrypts without an authorized key, or one that stays unreadable with the authorized key.

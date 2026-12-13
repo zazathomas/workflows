@@ -1,0 +1,60 @@
+{
+  "surface": "run-view-summary",
+  "version": 1,
+  "summary": "Authorized run-view summary: GET only, opaque continuation cursors, and a projection that omits specs, node status, annotations and messages.",
+  "excludedSensitive": ["private-entrypoint", "private-message", "annotation-value", "\"nodes\""],
+  "cases": [
+    {
+      "name": "summary",
+      "setup": "allowed",
+      "method": "GET",
+      "target": "/api/v1/extensions/run-view?view=summary&namespace=team",
+      "status": 200,
+      "headers": {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store"
+      },
+      "response": "{\"metadata\":{},\"items\":[{\"metadata\":{\"name\":\"run\",\"namespace\":\"team\",\"uid\":\"uid-1\",\"labels\":{\"workflows.argoproj.io/workflow-template\":\"deploy\"}},\"spec\":{\"arguments\":{}},\"status\":{\"phase\":\"Running\",\"startedAt\":\"2026-04-01T12:00:00Z\",\"finishedAt\":null}}]}",
+      "fields": [
+        {"path": "items", "type": "array"},
+        {"path": "items[]", "type": "object"},
+        {"path": "items[].metadata.name", "type": "string"},
+        {"path": "items[].metadata.labels", "type": "object"},
+        {"path": "items[].status.phase", "type": "string"},
+        {"path": "items[].status.startedAt", "type": "string"}
+      ]
+    },
+    {
+      "name": "method-not-allowed",
+      "setup": "allowed",
+      "method": "POST",
+      "target": "/api/v1/extensions/run-view?view=summary&namespace=team",
+      "status": 405,
+      "contains": "GET required"
+    },
+    {
+      "name": "invalid-view",
+      "setup": "allowed",
+      "method": "GET",
+      "target": "/api/v1/extensions/run-view?view=full&namespace=team",
+      "status": 400,
+      "contains": "invalid view"
+    },
+    {
+      "name": "invalid-cursor",
+      "setup": "allowed",
+      "method": "GET",
+      "target": "/api/v1/extensions/run-view?view=summary&namespace=team&continue=160",
+      "status": 400,
+      "contains": "invalid cursor"
+    },
+    {
+      "name": "namespace-forbidden",
+      "setup": "denied",
+      "method": "GET",
+      "target": "/api/v1/extensions/run-view?view=summary&namespace=other",
+      "status": 403,
+      "contains": "forbidden"
+    }
+  ]
+}

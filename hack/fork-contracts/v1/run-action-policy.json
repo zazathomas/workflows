@@ -1,0 +1,33 @@
+{
+  "surface": "run-action-policy",
+  "version": 1,
+  "summary": "Run action policy endpoint: GET only, JSON allowedHosts, no-store and nosniff.",
+  "cases": [
+    {
+      "name": "policy",
+      "setup": "policy",
+      "method": "GET",
+      "target": "/api/v1/extensions/run-action-policy",
+      "status": 200,
+      "headers": {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "response": "{\"allowedHosts\":[\"github.com\",\"login.example.com\"]}",
+      "fields": [
+        {"path": "allowedHosts", "type": "array"},
+        {"path": "allowedHosts[]", "type": "string"}
+      ]
+    },
+    {
+      "name": "method-not-allowed",
+      "setup": "policy",
+      "method": "POST",
+      "target": "/api/v1/extensions/run-action-policy",
+      "status": 405,
+      "headers": {"Allow": "GET"},
+      "contains": "method not allowed"
+    }
+  ]
+}

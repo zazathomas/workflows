@@ -1,0 +1,101 @@
+{
+  "surface": "runner-plugin",
+  "version": 1,
+  "summary": "Runner executor plugin: POST-only, agent-token auth, strict runner template decoding, and broker outcome translation without leaking either token.",
+  "excludedSensitive": ["argo-secret", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "\"authorization\""],
+  "cases": [
+    {
+      "name": "wrong-token",
+      "setup": "plugin",
+      "auth": "wrong",
+      "method": "POST",
+      "target": "/api/v1/template.execute",
+      "body": "{}",
+      "status": 403,
+      "contains": "forbidden"
+    },
+    {
+      "name": "method-not-allowed",
+      "setup": "plugin",
+      "auth": "argo",
+      "method": "GET",
+      "target": "/api/v1/template.execute",
+      "status": 405,
+      "contains": "method not allowed"
+    },
+    {
+      "name": "unknown-path",
+      "setup": "plugin",
+      "auth": "argo",
+      "method": "POST",
+      "target": "/api/v1/template.other",
+      "body": "{}",
+      "status": 404,
+      "contains": "404 page not found"
+    },
+    {
+      "name": "missing-workflow",
+      "setup": "plugin",
+      "auth": "argo",
+      "method": "POST",
+      "target": "/api/v1/template.execute",
+      "body": "{}",
+      "status": 400,
+      "contains": "invalid execute request"
+    },
+    {
+      "name": "non-runner-plugin",
+      "setup": "plugin",
+      "auth": "argo",
+      "method": "POST",
+      "target": "/api/v1/template.execute",
+      "body": "{\"workflow\":{\"metadata\":{}},\"template\":{\"plugin\":{\"another\":{}}}}",
+      "status": 200,
+      "response": "{}"
+    },
+    {
+      "name": "runner-unknown-field",
+      "setup": "plugin",
+      "auth": "argo",
+      "method": "POST",
+      "target": "/api/v1/template.execute",
+      "body": "{\"workflow\":{\"metadata\":{\"namespace\":\"builds\",\"uid\":\"wf-uid\",\"name\":\"workflow\"}},\"template\":{\"plugin\":{\"runner\":{\"pool\":\"build\",\"image\":\"docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec\",\"node\":\"workflow.remote\",\"unknown\":true}}}}",
+      "status": 200,
+      "contains": "invalid runner plugin parameters"
+    },
+    {
+      "name": "runner-broker-rejection",
+      "setup": "plugin",
+      "auth": "argo",
+      "method": "POST",
+      "target": "/api/v1/template.execute",
+      "body": "{\"workflow\":{\"metadata\":{\"namespace\":\"builds\",\"uid\":\"wf-uid\",\"name\":\"workflow\"}},\"template\":{\"plugin\":{\"runner\":{\"pool\":\"build\",\"image\":\"docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec\",\"node\":\"other\"}}}}",
+      "status": 200,
+      "contains": "broker rejected the remote step: node must be the workflow name or a child of it"
+    },
+    {
+      "name": "runner-success",
+      "setup": "plugin",
+      "auth": "argo",
+      "method": "POST",
+      "target": "/api/v1/template.execute",
+      "body": "{\"workflow\":{\"metadata\":{\"namespace\":\"builds\",\"uid\":\"wf-uid\",\"name\":\"workflow\"}},\"template\":{\"plugin\":{\"runner\":{\"pool\":\"build\",\"image\":\"docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec\",\"node\":\"workflow.remote\"}}}}",
+      "status": 200,
+      "contains": "\"phase\":\"Succeeded\""
+    }
+  ],
+  "requests": [
+    {
+      "name": "broker-submission",
+      "json": "{\"workflow\":{\"uid\":\"wf-uid\",\"name\":\"workflow\",\"namespace\":\"builds\"},\"node\":\"workflow.remote\",\"retry\":0,\"task\":{\"image\":\"docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec\",\"inputs\":{},\"outputs\":{}},\"capabilities\":null,\"timeoutSeconds\":1800}",
+      "fields": [
+        {"path": "workflow.uid", "type": "string"},
+        {"path": "node", "type": "string"},
+        {"path": "retry", "type": "integer"},
+        {"path": "task.image", "type": "string"},
+        {"path": "timeoutSeconds", "type": "integer"}
+      ],
+      "excludedSensitive": ["\"token\"", "\"credentials\"", "\"secret\""]
+    }
+  ]
+}

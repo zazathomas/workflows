@@ -1,0 +1,102 @@
+{
+  "surface": "runner-worker",
+  "version": 1,
+  "summary": "Runner worker protocol: exact request/response encodings, proof and job-spec canonical strings, and rejection behaviour.",
+  "requests": [
+    {
+      "name": "enrol-request",
+      "json": "{\"joinToken\":\"ajt_0000000000000000000000000000000000000000000000000000000000000000\",\"publicKey\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\",\"hostname\":\"linux-gpu-1\",\"version\":\"1.0.0\",\"flavour\":\"runner\",\"labels\":[\"arm64\",\"gpu\"]}"
+    },
+    {
+      "name": "job-spec",
+      "json": "{\"id\":\"job-1\",\"pool\":\"build\",\"attempt\":1,\"deadline\":\"2026-04-01T13:00:00Z\",\"workflow\":{\"uid\":\"uid-1\",\"name\":\"run\",\"namespace\":\"builds\"},\"nodeID\":\"run.step\",\"task\":{\"image\":\"docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec\",\"command\":[\"sh\"],\"args\":[\"-c\",\"echo hi\"],\"env\":[{\"name\":\"GREETING\",\"value\":\"hello\"}],\"inputs\":{\"artifacts\":[{\"name\":\"input\",\"path\":\"/work/input\"}]},\"outputs\":{\"parameters\":[{\"name\":\"result\",\"path\":\"/work/result\"}],\"artifacts\":[{\"name\":\"main-logs\",\"path\":\"/work/main.log\"}]}},\"credentials\":[\"registry\"],\"runnerID\":\"r-11111111111111111111111111111111\",\"token\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"identityToken\":\"header.payload.signature\",\"specSignature\":\"compact.jws.signature\"}",
+      "fields": [
+        {"path": "id", "type": "string"},
+        {"path": "attempt", "type": "integer"},
+        {"path": "workflow.uid", "type": "string"},
+        {"path": "task.image", "type": "string"},
+        {"path": "task.outputs.parameters", "type": "array"},
+        {"path": "token", "type": "string"}
+      ],
+      "excludedSensitive": ["joinToken", "\"secretKeyRef\""]
+    },
+    {
+      "name": "heartbeat-request",
+      "json": "{\"jobID\":\"job-1\",\"token\":\"token-1\"}"
+    },
+    {
+      "name": "result-request",
+      "json": "{\"jobID\":\"job-1\",\"token\":\"token-1\",\"result\":{\"phase\":\"Succeeded\",\"message\":\"done\",\"outputParameters\":[{\"name\":\"result\",\"value\":\"42\"}]}}",
+      "fields": [
+        {"path": "result.phase", "type": "string"},
+        {"path": "result.outputParameters", "type": "array"}
+      ]
+    },
+    {
+      "name": "log-chunk-request",
+      "json": "{\"offset\":10,\"data\":\"aGVsbG8=\"}"
+    },
+    {
+      "name": "rotate-request",
+      "json": "{\"publicKey\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\",\"timestamp\":\"2026-04-01T12:00:00Z\",\"proof\":\"compact.jws.value\"}"
+    }
+  ],
+  "responses": [
+    {
+      "name": "enrol-response",
+      "json": "{\"runnerID\":\"r-11111111111111111111111111111111\",\"pool\":\"build\",\"heartbeatInterval\":\"10s\"}"
+    },
+    {
+      "name": "claim-response-empty",
+      "json": "{\"job\":null}"
+    },
+    {
+      "name": "heartbeat-response-continue",
+      "json": "{\"continue\":true}"
+    },
+    {
+      "name": "heartbeat-response-stop",
+      "json": "{\"continue\":false,\"reason\":\"job cancelled\"}"
+    }
+  ],
+  "canonical": [
+    {
+      "name": "request-proof",
+      "message": "argo-runner-proof-v1\nPOST\n/api/v1/extensions/runners/v1/claim\npool=build\n5041bf1f713df204784353e82f6a4a535931cb64f1f4b4a5aeaffcb720918b22\n2026-04-01T12:00:00Z\n00112233445566778899aabbccddeeff"
+    },
+    {
+      "name": "rotate-proof",
+      "message": "argo-runner-rotate-v1\nr-11111111111111111111111111111111\n0000000000000000000000000000000000000000000000000000000000000000\n2026-04-01T12:00:00Z"
+    },
+    {
+      "name": "job-spec-signature",
+      "message": "argo-runner-job-spec-v1\n{\"id\":\"job-1\",\"pool\":\"\",\"attempt\":0,\"deadline\":\"0001-01-01T00:00:00Z\",\"workflow\":{\"uid\":\"\",\"name\":\"\",\"namespace\":\"\"},\"nodeID\":\"\",\"task\":{\"image\":\"\",\"inputs\":{},\"outputs\":{}},\"token\":\"\"}"
+    }
+  ],
+  "rejections": [
+    {
+      "name": "invalid-public-key",
+      "error": "must be 32 bytes"
+    },
+    {
+      "name": "job-spec-wrong-key",
+      "error": "job spec signature did not verify"
+    },
+    {
+      "name": "job-spec-tampered",
+      "error": "job spec signature did not verify"
+    },
+    {
+      "name": "rotation-proof-other-key",
+      "error": "verifying proof signature"
+    },
+    {
+      "name": "result-invalid-phase",
+      "error": "result phase must be one of"
+    },
+    {
+      "name": "proof-wrong-canonical",
+      "error": "proof does not cover this request"
+    }
+  ]
+}

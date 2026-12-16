@@ -42,6 +42,22 @@ describe('parameter sources', () => {
         expect(parseParameterSources()).toEqual({});
     });
 
+    it('rejects non-array dependsOn declarations', () => {
+        expect(
+            parseParameterSources({
+                [PARAMETER_SOURCES_ANNOTATION]: JSON.stringify({
+                    repository: {url: 'https://example.test/repos', dependsOn: 'organization'},
+                    environment: {url: 'https://example.test/envs', dependsOn: ['organization', 1]}
+                })
+            })
+        ).toEqual({});
+        expect(
+            parseParameterSources({
+                [PARAMETER_SOURCES_ANNOTATION]: JSON.stringify({repository: {url: 'https://example.test/repos', dependsOn: ['organization']}})
+            })
+        ).toEqual({repository: {url: 'https://example.test/repos', dependsOn: ['organization']}});
+    });
+
     it('interpolates dependent values safely', () => {
         expect(interpolateParameterSource('https://example.test/repos/{{organization}}/${repo}', {organization: 'argo workflows', repo: 'argo/cd'})).toBe(
             'https://example.test/repos/argo%20workflows/argo%2Fcd'

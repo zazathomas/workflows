@@ -8,19 +8,22 @@ import {ArtifactsInput, ArtifactUploadResponse} from './artifacts-input';
 interface MockXHR {
     open: jest.Mock;
     send: jest.Mock;
+    abort: jest.Mock;
     upload: {addEventListener: jest.Mock; listeners: Record<string, (event: ProgressEvent) => void>};
     onload: (() => void) | null;
     onerror: (() => void) | null;
+    onabort: (() => void) | null;
     status: number;
     statusText: string;
     responseText: string;
 }
 
-function installMockXHR(): MockXHR {
+function createMockXHR(): MockXHR {
     const listeners: Record<string, (event: ProgressEvent) => void> = {};
-    const xhr: MockXHR = {
+    return {
         open: jest.fn(),
         send: jest.fn(),
+        abort: jest.fn(),
         upload: {
             addEventListener: jest.fn((event: string, cb: (event: ProgressEvent) => void) => {
                 listeners[event] = cb;
@@ -29,12 +32,22 @@ function installMockXHR(): MockXHR {
         },
         onload: null,
         onerror: null,
+        onabort: null,
         status: 200,
         statusText: 'OK',
         responseText: ''
     };
+}
+
+function installMockXHR(): MockXHR {
+    const xhr = createMockXHR();
     (window as unknown as {XMLHttpRequest: unknown}).XMLHttpRequest = jest.fn(() => xhr);
     return xhr;
+}
+
+function installMockXHRs(...xhrs: MockXHR[]) {
+    let index = 0;
+    (window as unknown as {XMLHttpRequest: unknown}).XMLHttpRequest = jest.fn(() => xhrs[Math.min(index++, xhrs.length - 1)]);
 }
 
 function makeFile(name = 'input.zip', contents = 'hello'): File {
@@ -42,8 +55,10 @@ function makeFile(name = 'input.zip', contents = 'hello'): File {
 }
 
 async function flush() {
-    // Let the queued promise inside uploadFile settle before assertions.
+    // Let the queued promises inside uploadFile settle before assertions.
     await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
         await Promise.resolve();
     });
 }
@@ -76,6 +91,7 @@ describe('ArtifactsInput', () => {
             '/upload-artifacts/team%2Fargo/my-template/input-artifact'
         );
         expect(xhr.send).toHaveBeenCalledTimes(1);
+        expect(fileInput.value).toBe('');
 
         // Simulate a successful upload response.
         xhr.status = 201;
@@ -141,6 +157,37 @@ describe('ArtifactsInput', () => {
         expect(screen.getByText(/Request Entity Too Large/)).toBeTruthy();
     });
 
+    it('includes the numeric status when statusText is empty', async () => {
+        const xhr = installMockXHR();
+        const onError = jest.fn();
+        render(<ArtifactsInput {...defaultProps} onError={onError} />);
+        fireEvent.change(document.querySelector('input[type="file"]') as HTMLInputElement, {target: {files: [makeFile()]}});
+        xhr.status = 500;
+        xhr.statusText = '';
+        act(() => {
+            xhr.onload?.();
+        });
+        await flush();
+        expect(onError).toHaveBeenCalledTimes(1);
+        expect(onError.mock.calls[0][0].message).toMatch(/500/);
+    });
+
+    it('handles 401 as an upload error', async () => {
+        const xhr = installMockXHR();
+        const onError = jest.fn();
+        render(<ArtifactsInput {...defaultProps} onError={onError} />);
+        fireEvent.change(document.querySelector('input[type="file"]') as HTMLInputElement, {target: {files: [makeFile()]}});
+        xhr.status = 401;
+        xhr.statusText = 'Unauthorized';
+        act(() => {
+            xhr.onload?.();
+        });
+        await flush();
+        expect(onError).toHaveBeenCalledTimes(1);
+        expect(onError.mock.calls[0][0].message).toMatch(/Unauthorized/);
+        expect(screen.getByText(/Unauthorized/)).toBeTruthy();
+    });
+
     it('surfaces JSON parse failure on a 2xx response as an error', async () => {
         const xhr = installMockXHR();
         const onError = jest.fn();
@@ -160,6 +207,25 @@ describe('ArtifactsInput', () => {
         expect(onUploadComplete).not.toHaveBeenCalled();
         expect(onError).toHaveBeenCalledTimes(1);
         expect(onError.mock.calls[0][0].message).toBe('Failed to parse response');
+    });
+
+    it('catches errors thrown by onUploadComplete', async () => {
+        const xhr = installMockXHR();
+        const onError = jest.fn();
+        const onUploadComplete = jest.fn(() => {
+            throw new Error('callback failed');
+        });
+        render(<ArtifactsInput {...defaultProps} onError={onError} onUploadComplete={onUploadComplete} />);
+        fireEvent.change(document.querySelector('input[type="file"]') as HTMLInputElement, {target: {files: [makeFile()]}});
+        xhr.status = 200;
+        xhr.responseText = JSON.stringify({name: 'input-artifact', key: 'key'});
+        act(() => {
+            xhr.onload?.();
+        });
+        await flush();
+        expect(onError).toHaveBeenCalledTimes(1);
+        expect(onError.mock.calls[0][0].message).toBe('callback failed');
+        expect(screen.getByText('callback failed')).toBeTruthy();
     });
 
     it('surfaces a network error as an error', async () => {
@@ -190,5 +256,19 @@ describe('ArtifactsInput', () => {
 
         expect(xhr.open).toHaveBeenCalledTimes(1);
         expect(xhr.send).toHaveBeenCalledTimes(1);
+    });
+
+    it('aborts an in-flight upload on unmount and before another upload', () => {
+        const first = createMockXHR();
+        const second = createMockXHR();
+        installMockXHRs(first, second);
+        const {unmount} = render(<ArtifactsInput {...defaultProps} />);
+        const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+        fireEvent.change(fileInput, {target: {files: [makeFile('one.zip')]}});
+        fireEvent.change(fileInput, {target: {files: [makeFile('two.zip')]}});
+        expect(first.abort).toHaveBeenCalledTimes(1);
+        expect(second.send).toHaveBeenCalledTimes(1);
+        unmount();
+        expect(second.abort).toHaveBeenCalledTimes(1);
     });
 });

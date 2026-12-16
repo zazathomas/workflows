@@ -1,6 +1,7 @@
 import * as React from 'react';
+import {useState} from 'react';
 
-import {SurveyQuestion, validateSurveyAnswer} from '../survey';
+import {formatMultiSelectAnswer, parseMultiSelectAnswer, SurveyQuestion, validateSurveyAnswer} from '../survey';
 
 import './survey-form.scss';
 
@@ -15,7 +16,14 @@ interface SurveyFormProps {
  * when the Job is run; the answers become workflow parameters.
  */
 export function SurveyForm({questions, answers, onChange}: SurveyFormProps) {
+    const [touched, setTouched] = useState<Record<string, boolean>>({});
+
+    function markTouched(name: string) {
+        setTouched(current => (current[name] ? current : {...current, [name]: true}));
+    }
+
     function setAnswer(question: SurveyQuestion, value: string) {
+        markTouched(question.name);
         onChange({...answers, [question.name]: value});
     }
 
@@ -27,8 +35,10 @@ export function SurveyForm({questions, answers, onChange}: SurveyFormProps) {
         const id = `survey-question-${question.name}`;
         const value = answers[question.name] ?? '';
         const error = errorFor(question);
+        const showAlert = !!error && !!touched[question.name];
         const describedBy = question.help ? `${id}-help` : undefined;
         const ariaDescribedBy = [describedBy, error ? `${id}-error` : undefined].filter(Boolean).join(' ') || undefined;
+        const onBlur = () => markTouched(question.name);
 
         let control: React.ReactNode;
         switch (question.type) {
@@ -39,6 +49,7 @@ export function SurveyForm({questions, answers, onChange}: SurveyFormProps) {
                         className='argo-field survey-form__textarea'
                         value={value}
                         onChange={event => setAnswer(question, event.target.value)}
+                        onBlur={onBlur}
                         aria-invalid={!!error}
                         aria-describedby={ariaDescribedBy}
                     />
@@ -52,6 +63,7 @@ export function SurveyForm({questions, answers, onChange}: SurveyFormProps) {
                         className='argo-field'
                         value={value}
                         onChange={event => setAnswer(question, event.target.value)}
+                        onBlur={onBlur}
                         aria-invalid={!!error}
                         aria-describedby={ariaDescribedBy}
                     />
@@ -65,6 +77,7 @@ export function SurveyForm({questions, answers, onChange}: SurveyFormProps) {
                         className='argo-field'
                         value={value}
                         onChange={event => setAnswer(question, event.target.value)}
+                        onBlur={onBlur}
                         autoComplete='new-password'
                         aria-invalid={!!error}
                         aria-describedby={ariaDescribedBy}
@@ -79,6 +92,7 @@ export function SurveyForm({questions, answers, onChange}: SurveyFormProps) {
                         className='argo-field'
                         value={value}
                         onChange={event => setAnswer(question, event.target.value)}
+                        onBlur={onBlur}
                         aria-invalid={!!error}
                         aria-describedby={ariaDescribedBy}>
                         <option value='' />
@@ -92,22 +106,30 @@ export function SurveyForm({questions, answers, onChange}: SurveyFormProps) {
                 break;
             }
             case 'multiselect': {
-                const selected = value ? value.split(',').filter(Boolean) : [];
+                const options = question.options || [];
+                const selected = parseMultiSelectAnswer(value, options);
                 control = (
-                    <div className='survey-form__options' role='group' aria-label={question.label || question.name}>
-                        {(question.options || []).map(option => (
-                            <label key={option}>
-                                <input
-                                    type='checkbox'
-                                    checked={selected.includes(option)}
-                                    onChange={event => {
-                                        const next = event.target.checked ? selected.concat(option) : selected.filter(item => item !== option);
-                                        setAnswer(question, next.join(','));
-                                    }}
-                                />{' '}
-                                {option}
-                            </label>
-                        ))}
+                    <div id={id} className='survey-form__options' role='group' aria-labelledby={`${id}-label`} aria-invalid={!!error} aria-describedby={ariaDescribedBy}>
+                        {options.map((option, index) => {
+                            const optionId = `${id}-option-${index}`;
+                            return (
+                                <label key={option} htmlFor={optionId}>
+                                    <input
+                                        id={optionId}
+                                        type='checkbox'
+                                        checked={selected.includes(option)}
+                                        onChange={event => {
+                                            const next = event.target.checked ? selected.concat(option) : selected.filter(item => item !== option);
+                                            setAnswer(question, formatMultiSelectAnswer(next, options));
+                                        }}
+                                        onBlur={onBlur}
+                                        aria-invalid={!!error}
+                                        aria-describedby={ariaDescribedBy}
+                                    />{' '}
+                                    {option}
+                                </label>
+                            );
+                        })}
                     </div>
                 );
                 break;
@@ -119,6 +141,7 @@ export function SurveyForm({questions, answers, onChange}: SurveyFormProps) {
                         type='checkbox'
                         checked={value === 'true'}
                         onChange={event => setAnswer(question, event.target.checked ? 'true' : 'false')}
+                        onBlur={onBlur}
                         aria-invalid={!!error}
                         aria-describedby={ariaDescribedBy}
                     />
@@ -132,6 +155,7 @@ export function SurveyForm({questions, answers, onChange}: SurveyFormProps) {
                         className='argo-field'
                         value={value}
                         onChange={event => setAnswer(question, event.target.value)}
+                        onBlur={onBlur}
                         aria-invalid={!!error}
                         aria-describedby={ariaDescribedBy}
                     />
@@ -140,7 +164,7 @@ export function SurveyForm({questions, answers, onChange}: SurveyFormProps) {
 
         const labelElement =
             question.type === 'multiselect' ? (
-                <span className='survey-form__label'>
+                <span id={`${id}-label`} className='survey-form__label'>
                     {question.label || question.name}
                     {question.required && (
                         <span className='survey-form__required' aria-hidden='true'>
@@ -171,7 +195,7 @@ export function SurveyForm({questions, answers, onChange}: SurveyFormProps) {
                 )}
                 {control}
                 {error && (
-                    <span id={`${id}-error`} className='survey-form__error' role='alert'>
+                    <span id={`${id}-error`} className='survey-form__error' role={showAlert ? 'alert' : undefined}>
                         {error}
                     </span>
                 )}

@@ -1,23 +1,19 @@
 import * as React from 'react';
 
-import {Arguments, Parameter, WorkflowSpec} from '../../models';
+import {Parameter, WorkflowSpec} from '../../models';
 import {KeyValueEditor} from './key-value-editor';
 
+type ParameterWithGlobalName = Parameter & {globalName?: string};
+
 export function WorkflowParametersEditor<T extends WorkflowSpec>(props: {value: T; onChange: (value: T) => void; onError: (error: Error) => void}) {
-    const originalParameters = props.value?.arguments?.parameters || [];
-    const parameterKeyValues =
-        props.value &&
-        props.value.arguments &&
-        props.value.arguments.parameters &&
-        props.value.arguments.parameters
-            .map(param => [param.name, param.value])
-            .reduce(
-                (obj, [key, val]) => {
-                    obj[key] = val;
-                    return obj;
-                },
-                {} as {[key: string]: string}
-            );
+    const originalParameters: ParameterWithGlobalName[] = props.value?.arguments?.parameters || [];
+    const parameterKeyValues = originalParameters.reduce(
+        (obj, param) => {
+            obj[param.name] = param.value as string;
+            return obj;
+        },
+        {} as {[key: string]: string}
+    );
 
     return (
         <>
@@ -26,22 +22,24 @@ export function WorkflowParametersEditor<T extends WorkflowSpec>(props: {value: 
                 <KeyValueEditor
                     keyValues={parameterKeyValues}
                     onChange={parameters => {
-                        if (!props.value.arguments) {
-                            props.value.arguments = {parameters: []} as Arguments;
-                        }
-                        props.value.arguments.parameters = Object.entries(parameters).map(([k, v]) => {
-                            const originalParam = originalParameters.find(param => param.name == k);
-                            const newParam: Parameter = {
-                                name: k,
-                                value: v
-                            };
-
-                            if (originalParam?.valueFrom) {
-                                newParam.valueFrom = originalParam.valueFrom;
+                        const nextParameters: ParameterWithGlobalName[] = Object.entries(parameters).map(([k, v]) => {
+                            const originalParam = originalParameters.find(param => param.name === k);
+                            const nextParam: ParameterWithGlobalName = originalParam ? {...originalParam, name: k} : {name: k};
+                            if (v !== undefined || originalParam?.value !== undefined) {
+                                nextParam.value = v;
                             }
-                            return newParam;
+                            if (originalParam?.valueFrom) {
+                                nextParam.valueFrom = originalParam.valueFrom;
+                            }
+                            return nextParam;
                         });
-                        props.onChange(props.value);
+                        props.onChange({
+                            ...props.value,
+                            arguments: {
+                                ...(props.value?.arguments || {}),
+                                parameters: nextParameters
+                            }
+                        });
                     }}
                     source={'parameters'}
                 />

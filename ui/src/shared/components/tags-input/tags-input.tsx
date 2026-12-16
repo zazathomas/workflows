@@ -20,45 +20,40 @@ interface TagsInputProps {
 export function TagsInput(props: TagsInputProps) {
     const inputRef = useRef<HTMLInputElement>(null);
     const autoCompleteRef = useRef<AutocompleteApi>(null);
-    // The keyup after an IME commit no longer reports the composition, so the
-    // keydown records it for the keyup to skip.
-    const composingEnter = useRef(false);
+    const selectDuringKeyDown = useRef(false);
+    const sublistRequest = useRef(0);
+    const tags = props.tags || [];
 
     const [input, setInput] = useState('');
     const [focused, setFocused] = useState(false);
     const [subTags, setSubTags] = useState<string[]>([]);
     const [subTagsActive, setSubTagsActive] = useState(false);
 
-    function setTags(tags: string[]) {
-        props.onChange(tags);
+    function setTags(nextTags: string[]) {
+        props.onChange(nextTags);
         setTimeout(() => autoCompleteRef.current?.refresh());
     }
 
-    function onInputKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+    function onInputKeyDown(e: React.KeyboardEvent<HTMLInputElement>, selectionHandled: boolean) {
         const composing = isComposing(e);
-        if (e.key === 'Enter') {
-            composingEnter.current = composing;
+        if (e.key === 'Backspace' && !composing && tags.length > 0 && input === '') {
+            setTags(tags.slice(0, tags.length - 1));
         }
-        if (e.key === 'Backspace' && !composing && props.tags.length > 0 && input === '') {
-            setTags(props.tags.slice(0, props.tags.length - 1));
-        }
-    }
-
-    // Free text becomes a tag on keyup, after the autocomplete's own keydown
-    // handling has had the chance to pick a highlighted suggestion instead.
-    function onInputKeyUp(e: React.KeyboardEvent<HTMLInputElement>) {
-        const committedIme = composingEnter.current;
-        composingEnter.current = false;
-        if (e.key === 'Enter' && !committedIme && input && props.tags.indexOf(input) === -1) {
-            setInput('');
-            setTags(props.tags.concat(input));
+        if (e.key === 'Enter' && !composing && !selectionHandled) {
+            if (input && tags.indexOf(input) === -1) {
+                e.preventDefault();
+                setInput('');
+                setSubTags([]);
+                setSubTagsActive(false);
+                setTags(tags.concat(input));
+            }
         }
     }
 
     return (
         <div className={classNames('tags-input argo-field', {'tags-input--focused': focused || !!input})} onClick={() => inputRef.current?.focus()}>
-            {props.tags ? (
-                props.tags.map((tag, i) => (
+            {tags.length > 0 ? (
+                tags.map((tag, i) => (
                     <span className='tags-input__tag' key={tag} title={tag}>
                         {tag}{' '}
                         <button
@@ -66,7 +61,7 @@ export function TagsInput(props: TagsInputProps) {
                             className='tags-input__remove'
                             aria-label={`Remove ${tag}`}
                             onClick={e => {
-                                setTags([...props.tags.slice(0, i), ...props.tags.slice(i + 1)]);
+                                setTags([...tags.slice(0, i), ...tags.slice(i + 1)]);
                                 e.stopPropagation();
                             }}>
                             <i className='fa fa-times' aria-hidden='true' />
@@ -81,17 +76,34 @@ export function TagsInput(props: TagsInputProps) {
                 autoCompleteRef={ref => (autoCompleteRef.current = ref)}
                 value={input}
                 items={subTagsActive ? subTags : props.autocomplete}
-                onChange={e => setInput(e.target.value)}
+                onChange={e => {
+                    sublistRequest.current++;
+                    setInput(e.target.value);
+                }}
                 onSelect={async value => {
+                    selectDuringKeyDown.current = true;
                     if (props.sublistQuery != null && !subTagsActive) {
+                        const requestId = ++sublistRequest.current;
+                        setInput('');
                         setSubTagsActive(true);
-                        const newSubTags = await props.sublistQuery(value);
-                        setSubTags(newSubTags || []);
+                        try {
+                            const newSubTags = await props.sublistQuery(value);
+                            if (requestId !== sublistRequest.current) {
+                                return;
+                            }
+                            setSubTags(newSubTags || []);
+                        } catch {
+                            if (requestId === sublistRequest.current) {
+                                setSubTagsActive(false);
+                                setSubTags([]);
+                            }
+                        }
                     } else {
-                        if (props.tags.indexOf(value) === -1) {
+                        sublistRequest.current++;
+                        if (tags.indexOf(value) === -1) {
                             setInput('');
                             setSubTags([]);
-                            setTags(props.tags.concat(value));
+                            setTags(tags.concat(value));
                         }
                         setSubTagsActive(false);
                     }
@@ -113,16 +125,16 @@ export function TagsInput(props: TagsInputProps) {
                             setFocused(true);
                         }}
                         onBlur={e => {
+                            sublistRequest.current++;
                             inputProps.onBlur?.(e);
                             setFocused(false);
                         }}
                         onKeyDown={e => {
-                            onInputKeyDown(e);
+                            selectDuringKeyDown.current = false;
                             inputProps.onKeyDown?.(e);
-                        }}
-                        onKeyUp={e => {
-                            onInputKeyUp(e);
-                            inputProps.onKeyUp?.(e);
+                            const selectionHandled = selectDuringKeyDown.current;
+                            selectDuringKeyDown.current = false;
+                            onInputKeyDown(e, selectionHandled);
                         }}
                     />
                 )}

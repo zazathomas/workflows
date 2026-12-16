@@ -308,7 +308,7 @@ func TestArchivedWorkflowLabelValuesRequiresListOptions(t *testing.T) {
 
 func TestArchivedWorkflowUIDOperationsUseWorkflowNamespace(t *testing.T) {
 	allowAll := func(kube *kubefake.Clientset) {
-		kube.AddReactor("create", "selfsubjectaccessreviews", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		kube.PrependReactor("create", "selfsubjectaccessreviews", func(action k8stesting.Action) (bool, runtime.Object, error) {
 			return true, &authorizationv1.SelfSubjectAccessReview{
 				Status: authorizationv1.SubjectAccessReviewStatus{Allowed: true},
 			}, nil
@@ -334,7 +334,7 @@ func TestArchivedWorkflowUIDOperationsUseWorkflowNamespace(t *testing.T) {
 		allowAll(kube)
 		wfClient := argofake.NewClientset()
 		var createdNamespace, createdObjectNamespace string
-		wfClient.AddReactor("create", "workflows", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		wfClient.PrependReactor("create", "workflows", func(action k8stesting.Action) (bool, runtime.Object, error) {
 			create := action.(k8stesting.CreateAction)
 			obj := create.GetObject().(*v1alpha1.Workflow)
 			createdNamespace = create.GetNamespace()
@@ -373,7 +373,7 @@ func TestArchivedWorkflowUIDOperationsUseWorkflowNamespace(t *testing.T) {
 		allowAll(kube)
 		wfClient := argofake.NewClientset()
 		var createdNamespace, createdObjectNamespace string
-		wfClient.AddReactor("create", "workflows", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		wfClient.PrependReactor("create", "workflows", func(action k8stesting.Action) (bool, runtime.Object, error) {
 			create := action.(k8stesting.CreateAction)
 			obj := create.GetObject().(*v1alpha1.Workflow)
 			createdNamespace = create.GetNamespace()

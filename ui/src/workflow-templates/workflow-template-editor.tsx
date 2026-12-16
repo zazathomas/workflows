@@ -32,6 +32,9 @@ export function WorkflowTemplateEditor({
     /** Show the managedFields-derived change history (details pages only). */
     showChanges?: boolean;
 }) {
+    const safeTemplate = template || ({} as WorkflowTemplate);
+    const spec = safeTemplate.spec || ({} as WorkflowTemplate['spec']);
+    const metadata = safeTemplate.metadata || {};
     return (
         <Tabs
             key='tabs'
@@ -45,7 +48,7 @@ export function WorkflowTemplateEditor({
                     content: (
                         <ObjectEditor
                             type='io.argoproj.workflow.v1alpha1.WorkflowTemplate'
-                            value={template}
+                            value={safeTemplate}
                             text={serialization}
                             lang={lang}
                             onLangChange={onLangChange}
@@ -56,34 +59,34 @@ export function WorkflowTemplateEditor({
                 {
                     key: 'spec',
                     title: 'Spec',
-                    content: <WorkflowParametersEditor value={template.spec} onChange={spec => onChange({...template, spec})} onError={onError} />
+                    content: <WorkflowParametersEditor value={spec} onChange={newSpec => onChange({...safeTemplate, spec: newSpec})} onError={onError} />
                 },
                 {
                     key: 'metadata',
                     title: 'MetaData',
-                    content: <MetadataEditor value={template.metadata} onChange={metadata => onChange({...template, metadata})} />
+                    content: <MetadataEditor value={metadata} onChange={newMetadata => onChange({...safeTemplate, metadata: newMetadata})} />
                 },
                 {
                     key: 'workflow-metadata',
                     title: 'Workflow MetaData',
                     content: (
                         <LabelsAndAnnotationsEditor
-                            value={template.spec.workflowMetadata}
-                            onChange={workflowMetadata => onChange({...template, spec: {...template.spec, workflowMetadata}})}
+                            value={spec.workflowMetadata}
+                            onChange={workflowMetadata => onChange({...safeTemplate, spec: {...spec, workflowMetadata}})}
                         />
                     )
                 },
                 {
                     key: 'graph',
                     title: 'Graph',
-                    content: <GraphViewer workflowDefinition={template} />
+                    content: <GraphViewer workflowDefinition={{...safeTemplate, metadata, spec: {...spec, templates: spec.templates || []}}} />
                 },
                 ...(showChanges
                     ? [
                           {
                               key: 'changes',
                               title: 'Changes',
-                              content: <JobChanges object={template} />
+                              content: <JobChanges object={safeTemplate} />
                           }
                       ]
                     : [])

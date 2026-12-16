@@ -27,26 +27,93 @@ import {CronWorkflowEditor} from './cron-workflow-editor';
 
 import '../workflows/components/workflow-details/workflow-details.scss';
 
+function mergeEditableMap(server?: Record<string, string>, original?: Record<string, string>, edited?: Record<string, string>): Record<string, string> | undefined {
+    if (server === undefined && edited === undefined && original === undefined) return undefined;
+    const base = {...(server || {})};
+    const before = original || {};
+    const after = edited || {};
+    for (const key of Object.keys(before)) {
+        if (!(key in after)) delete base[key];
+    }
+    for (const key of Object.keys(after)) {
+        if (after[key] !== before[key]) base[key] = after[key];
+    }
+    return base;
+}
+
+function mergeCronMetadata(
+    latest: CronWorkflow['metadata'] | undefined,
+    edited: CronWorkflow['metadata'] | undefined,
+    original: CronWorkflow['metadata'] | undefined,
+    routeName: string,
+    routeNamespace: string
+): CronWorkflow['metadata'] {
+    const server = latest || {};
+    const user = edited || {};
+    const before = original || {};
+    const metadata: CronWorkflow['metadata'] = {
+        ...server,
+        name: routeName || user.name || server.name,
+        namespace: routeNamespace || user.namespace || server.namespace
+    };
+    if (user.generateName !== before.generateName) {
+        metadata.generateName = user.generateName;
+    }
+    const labels = mergeEditableMap(server.labels, before.labels, user.labels);
+    if (labels === undefined) delete metadata.labels;
+    else metadata.labels = labels;
+    const annotations = mergeEditableMap(server.annotations, before.annotations, user.annotations);
+    if (annotations === undefined) delete metadata.annotations;
+    else metadata.annotations = annotations;
+    return metadata;
+}
+
+function upcomingRuns(cronWorkflow: CronWorkflow | undefined): Date[] {
+    if (!cronWorkflow || cronWorkflow.spec?.suspend) return [];
+    try {
+        const timezone = cronWorkflow.spec?.timezone;
+        return (cronWorkflow.spec?.schedules || [])
+            .flatMap(schedule => {
+                try {
+                    return getNextScheduledTimes(schedule, timezone, 3);
+                } catch {
+                    return [];
+                }
+            })
+            .filter(run => Number.isFinite(run.getTime()));
+    } catch {
+        return [];
+    }
+}
+
 export function CronWorkflowDetails({match, location, history}: RouteComponentProps<any>) {
     // boiler-plate
     const {navigation, notifications, popup} = useContext(Context);
     const queryParams = new URLSearchParams(location.search);
 
     const isFirstRender = useRef(true);
-    const [namespace] = useState(match.params.namespace);
-    const [name] = useState(match.params.name);
-    const [sidePanel, setSidePanel] = useState(queryParams.get('sidePanel'));
-    const [tab, setTab] = useState(queryParams.get('tab'));
+    const namespace = match.params.namespace;
+    const name = match.params.name;
+    const [sidePanel, setSidePanel] = useState<string | undefined>(queryParams.get('sidePanel') || undefined);
+    const [tab, setTab] = useState<string | undefined>(queryParams.get('tab') || undefined);
     const [workflows, setWorkflows] = useState<Workflow[]>([]);
     const [columns, setColumns] = useState<models.Column[]>([]);
+    const [refreshToken, setRefreshToken] = useState(0);
 
     const {object: cronWorkflow, setObject: setCronWorkflow, resetObject: resetCronWorkflow, serialization, edited, lang, setLang} = useEditableObject<CronWorkflow>();
+    const loadedMetadata = useRef<CronWorkflow['metadata']>();
+    const templateRequest = useRef(0);
+    const runsRequest = useRef(0);
+    const [loadError, setLoadError] = useState<Error>();
     const [error, setError] = useState<Error>();
+    const [updating, setUpdating] = useState(false);
+    const [deleting, setDeleting] = useState(false);
+    const [suspendBusy, setSuspendBusy] = useState(false);
 
     useEffect(
         useQueryParams(history, p => {
-            setSidePanel(p.get('sidePanel'));
-            setTab(p.get('tab'));
+            setSidePanel(p.get('sidePanel') || undefined);
+            setTab(p.get('tab') || undefined);
         }),
         [history]
     );
@@ -67,102 +134,155 @@ export function CronWorkflowDetails({match, location, history}: RouteComponentPr
     }, [namespace, name, sidePanel, tab]);
 
     useEffect(() => {
+        const seq = ++templateRequest.current;
+        resetCronWorkflow(undefined as unknown as CronWorkflow);
+        loadedMetadata.current = undefined;
+        setLoadError(undefined);
+        setError(undefined);
         services.cronWorkflows
             .get(name, namespace)
-            .then(resetCronWorkflow)
-            .then(() => setError(null))
-            .catch(setError);
+            .then(fetched => {
+                if (seq !== templateRequest.current) return;
+                loadedMetadata.current = fetched?.metadata;
+                resetCronWorkflow(fetched);
+                setLoadError(undefined);
+            })
+            .catch(err => {
+                if (seq !== templateRequest.current) return;
+                setLoadError(err);
+            });
+        return () => {
+            if (templateRequest.current === seq) templateRequest.current++;
+        };
     }, [namespace, name]);
 
     useEffect(() => {
+        const seq = ++runsRequest.current;
+        let cancelled = false;
+        setWorkflows([]);
+        setColumns([]);
         (async () => {
-            const workflowList = await services.workflows.list(namespace, null, [`${models.labels.cronWorkflow}=${name}`], {limit: 50});
-            const workflowsInfo = await services.info.getInfo();
-
-            setWorkflows(workflowList.items);
-            setColumns(workflowsInfo.columns);
+            try {
+                const workflowList = await services.workflows.list(namespace, null, [`${models.labels.cronWorkflow}=${name}`], {limit: 50});
+                if (cancelled || seq !== runsRequest.current) return;
+                setWorkflows(workflowList?.items || []);
+                const workflowsInfo = await services.info.getInfo();
+                if (!cancelled && seq === runsRequest.current) {
+                    setColumns(workflowsInfo?.columns || []);
+                }
+            } catch (err) {
+                if (!cancelled && seq === runsRequest.current) setError(err);
+            }
         })();
-    }, []);
+        return () => {
+            cancelled = true;
+        };
+    }, [namespace, name, refreshToken]);
 
     useCollectEvent('openedCronWorkflowDetails');
 
-    const suspendButton =
-        cronWorkflow && !cronWorkflow.spec.suspend
-            ? {
-                  title: 'Suspend',
-                  iconClassName: 'fa fa-pause',
-                  action: () =>
-                      services.cronWorkflows
-                          .suspend(name, namespace)
-                          .then(resetCronWorkflow)
-                          .then(() => setError(null))
-                          .catch(setError),
-                  disabled: !cronWorkflow || edited
-              }
-            : {
-                  title: 'Resume',
-                  iconClassName: 'fa fa-play',
-                  action: () =>
-                      services.cronWorkflows
-                          .resume(name, namespace)
-                          .then(resetCronWorkflow)
-                          .then(() => setError(null))
-                          .catch(setError),
-                  disabled: !cronWorkflow || !cronWorkflow.spec.suspend || edited
-              };
+    const refreshWorkflows = () => setRefreshToken(token => token + 1);
+
+    const toggleSuspend = (operation: () => Promise<CronWorkflow>) => {
+        if (!cronWorkflow || suspendBusy || updating || deleting) return;
+        setSuspendBusy(true);
+        setError(undefined);
+        operation()
+            .then(updated => {
+                if (updated) {
+                    loadedMetadata.current = updated.metadata;
+                    resetCronWorkflow(updated);
+                }
+                refreshWorkflows();
+                setError(undefined);
+            })
+            .catch(setError)
+            .finally(() => setSuspendBusy(false));
+    };
+
+    const suspendButton = cronWorkflow?.spec?.suspend
+        ? {
+              title: 'Resume',
+              iconClassName: 'fa fa-play',
+              action: () => toggleSuspend(() => services.cronWorkflows.resume(name, namespace)),
+              disabled: !cronWorkflow || edited || updating || deleting || suspendBusy
+          }
+        : {
+              title: 'Suspend',
+              iconClassName: 'fa fa-pause',
+              action: () => toggleSuspend(() => services.cronWorkflows.suspend(name, namespace)),
+              disabled: !cronWorkflow || edited || updating || deleting || suspendBusy
+          };
 
     const getItems = () => {
         const items = [
             {
                 title: 'Submit',
                 iconClassName: 'fa fa-plus',
-                disabled: edited,
+                disabled: edited || !cronWorkflow || updating || deleting || suspendBusy,
                 action: () =>
                     services.workflows
                         .submit('cronwf', name, namespace)
-                        .then(wf => navigation.goto(uiUrl(`workflows/${wf.metadata.namespace}/${wf.metadata.name}`)))
-                        .then(() => setError(null))
+                        .then(wf => {
+                            refreshWorkflows();
+                            navigation.goto(uiUrl(`workflows/${wf.metadata.namespace}/${wf.metadata.name}`));
+                        })
+                        .then(() => setError(undefined))
                         .catch(setError)
             },
             {
                 title: 'Update',
                 iconClassName: 'fa fa-save',
-                disabled: !edited,
+                disabled: !edited || !cronWorkflow || updating || deleting || suspendBusy,
                 action: () => {
-                    // magic - we get the latest from the server and then apply the changes from the rendered version to this
+                    if (!cronWorkflow || updating) return;
+                    setUpdating(true);
+                    setError(undefined);
+                    // Get the latest from the server and apply only the user's edits on top,
+                    // keeping server-maintained metadata intact.
                     return services.cronWorkflows
                         .get(name, namespace)
-                        .then(latest =>
-                            services.cronWorkflows.update(
+                        .then(latest => {
+                            const metadata = mergeCronMetadata(latest?.metadata, cronWorkflow.metadata, loadedMetadata.current, name, namespace);
+                            return services.cronWorkflows.update(
                                 {
                                     ...latest,
-                                    spec: cronWorkflow.spec,
-                                    metadata: {...cronWorkflow.metadata, resourceVersion: latest.metadata.resourceVersion}
+                                    spec: cronWorkflow.spec ?? latest?.spec,
+                                    metadata
                                 },
-                                cronWorkflow.metadata.name,
-                                cronWorkflow.metadata.namespace
-                            )
-                        )
-                        .then(resetCronWorkflow)
-                        .then(() => notifications.show({content: 'Updated', type: NotificationType.Success}))
-                        .then(() => setError(null))
-                        .catch(setError);
+                                name,
+                                namespace
+                            );
+                        })
+                        .then(updated => {
+                            if (updated) {
+                                loadedMetadata.current = updated.metadata;
+                                resetCronWorkflow(updated);
+                            }
+                            refreshWorkflows();
+                            notifications.show({content: 'Updated', type: NotificationType.Success});
+                        })
+                        .then(() => setError(undefined))
+                        .catch(setError)
+                        .finally(() => setUpdating(false));
                 }
             },
             suspendButton,
             {
                 title: 'Delete',
                 iconClassName: 'fa fa-trash',
-                disabled: edited,
+                disabled: updating || deleting || suspendBusy,
                 action: () => {
                     popup.confirm('confirm', 'Are you sure you want to delete this cron workflow? (This also deletes all Workflows it spawned)').then(yes => {
-                        if (yes) {
-                            services.cronWorkflows
-                                .delete(name, namespace)
-                                .then(() => navigation.goto(uiUrl('cron-workflows/' + namespace)))
-                                .then(() => setError(null))
-                                .catch(setError);
-                        }
+                        if (!yes) return;
+                        setDeleting(true);
+                        setError(undefined);
+                        services.cronWorkflows
+                            .delete(name, namespace)
+                            .then(() => navigation.goto(uiUrl('cron-workflows/' + namespace)))
+                            .then(() => setError(undefined))
+                            .catch(setError)
+                            .finally(() => setDeleting(false));
                     });
                 }
             },
@@ -176,7 +296,9 @@ export function CronWorkflowDetails({match, location, history}: RouteComponentPr
         if (cronWorkflow?.spec?.workflowSpec?.workflowTemplateRef) {
             const templateName = cronWorkflow.spec.workflowSpec.workflowTemplateRef.name;
             const clusterScope = cronWorkflow.spec.workflowSpec.workflowTemplateRef.clusterScope;
-            const url: string = clusterScope ? uiUrl(`cluster-workflow-templates/${templateName}`) : uiUrl(`workflow-templates/${cronWorkflow.metadata.namespace}/${templateName}`);
+            const url: string = clusterScope
+                ? uiUrl(`cluster-workflow-templates/${templateName}`)
+                : uiUrl(`workflow-templates/${cronWorkflow.metadata?.namespace || namespace}/${templateName}`);
             const icon: string = clusterScope ? 'fa fa-window-restore' : 'fa fa-window-maximize';
 
             const templateLink: Link = {
@@ -196,9 +318,7 @@ export function CronWorkflowDetails({match, location, history}: RouteComponentPr
     };
 
     // Upcoming runs: the next executions of each schedule, soonest first.
-    const upcoming: Date[] = (cronWorkflow && !cronWorkflow.spec.suspend ? cronWorkflow.spec.schedules || [] : []).flatMap(schedule =>
-        getNextScheduledTimes(schedule, cronWorkflow.spec.timezone, 3)
-    );
+    const upcoming = upcomingRuns(cronWorkflow);
     upcoming.sort((a, b) => a.getTime() - b.getTime());
     const nextRuns = upcoming.slice(0, 5);
 
@@ -217,14 +337,14 @@ export function CronWorkflowDetails({match, location, history}: RouteComponentPr
             }}
         >
             <>
-                <ErrorNotice error={error} />
-                {cronWorkflow && <JobOperations namespace={namespace} kind='CronWorkflow' name={name} />}
+                <ErrorNotice error={loadError || error} />
+                {cronWorkflow && <JobOperations key={`${namespace}/${name}`} namespace={namespace} kind='CronWorkflow' name={name} />}
                 {cronWorkflow && nextRuns.length > 0 && (
                     <div className='cron-workflow-details__upcoming'>
                         <h2>Upcoming runs</h2>
                         <p>
                             The next {nextRuns.length} execution{nextRuns.length === 1 ? '' : 's'} of this schedule
-                            {cronWorkflow.spec.timezone ? ` (${cronWorkflow.spec.timezone})` : ' (UTC, estimated)'}:
+                            {cronWorkflow.spec?.timezone ? ` (${cronWorkflow.spec.timezone})` : ' (UTC, estimated)'}:
                         </p>
                         <ul className='cron-workflow-details__upcoming-list'>
                             {nextRuns.map(run => (
@@ -236,7 +356,7 @@ export function CronWorkflowDetails({match, location, history}: RouteComponentPr
                     </div>
                 )}
                 {!cronWorkflow ? (
-                    <Loading />
+                    !loadError && !error && <Loading />
                 ) : (
                     <CronWorkflowEditor
                         cronWorkflow={cronWorkflow}
@@ -257,13 +377,11 @@ export function CronWorkflowDetails({match, location, history}: RouteComponentPr
                     eyebrow='Share'
                     title='Widget gallery'
                     closeLabel='Close share panel'
-                    onClose={() => setSidePanel(null)}
-                >
+                    onClose={() => setSidePanel(undefined)}>
                     {sidePanel === 'share' && <WidgetGallery namespace={namespace} label={'workflows.argoproj.io/cron-workflow=' + name} />}
                 </AccessibleSlidingPanel>
                 <>
-                    <ErrorNotice error={error} />
-                    {!workflows ? (
+                    {workflows.length === 0 ? (
                         <ZeroState title='No completed cron workflows'>
                             <p> You can create new cron workflows here or using the CLI. </p>
                         </ZeroState>

@@ -1,7 +1,6 @@
 import * as React from 'react';
-import {useState} from 'react';
+import {useEffect, useState} from 'react';
 
-import {Button} from '../shared/components/button';
 import {ErrorNotice} from '../shared/components/error-notice';
 import {ExampleManifests} from '../shared/components/example-manifests';
 import {UploadButton} from '../shared/components/upload-button';
@@ -13,26 +12,57 @@ import {useEditableObject} from '../shared/use-editable-object';
 import {WorkflowTemplateEditor} from './workflow-template-editor';
 
 export function WorkflowTemplateCreator({namespace, onCreate}: {namespace: string; onCreate: (workflow: WorkflowTemplate) => void}) {
-    const {object: template, setObject: setTemplate, serialization, lang, setLang} = useEditableObject(exampleWorkflowTemplate(nsUtils.getNamespaceWithDefault(namespace)));
+    const {object: template, setObject: setTemplate, resetObject: resetTemplate, edited, serialization, lang, setLang} = useEditableObject(
+        exampleWorkflowTemplate(nsUtils.getNamespaceWithDefault(namespace))
+    );
     const [error, setError] = useState<Error>();
+    const [isSubmitting, setIsSubmitting] = useState(false);
+    const targetNamespace = nsUtils.getNamespaceWithDefault(template?.metadata?.namespace || namespace);
+
+    useEffect(() => {
+        if (edited || !namespace || !template) return;
+        const nextNamespace = nsUtils.getNamespaceWithDefault(namespace);
+        if (template.metadata?.namespace !== nextNamespace) {
+            resetTemplate({...template, metadata: {...(template.metadata || {}), namespace: nextNamespace}});
+        }
+    }, [namespace]);
+
     return (
         <>
             <div className='console-creator-bar'>
-                <span className='console-form__pill console-form__pill--mono'>ns/{nsUtils.getNamespaceWithDefault(template.metadata.namespace)}</span>
+                <span className='console-form__pill console-form__pill--mono'>ns/{targetNamespace}</span>
                 <div className='console-creator-bar__actions'>
                     <UploadButton onUpload={setTemplate} onError={setError} />
-                    <Button
-                        icon='plus'
+                    <button
+                        type='button'
+                        className='argo-button argo-button--base'
+                        style={{marginBottom: 2, marginRight: 2}}
+                        disabled={isSubmitting}
+                        aria-busy={isSubmitting}
                         onClick={async () => {
+                            if (isSubmitting) return;
+                            const name = template?.metadata?.name?.trim();
+                            if (!name) {
+                                setError(new Error('Workflow template name is required'));
+                                return;
+                            }
+                            setIsSubmitting(true);
+                            setError(undefined);
                             try {
-                                const newTemplate = await services.workflowTemplate.create(template, nsUtils.getNamespaceWithDefault(template.metadata.namespace));
+                                const createNamespace = nsUtils.getNamespaceWithDefault(template?.metadata?.namespace || namespace);
+                                const newTemplate = await services.workflowTemplate.create(
+                                    {...template, metadata: {...(template?.metadata || {}), name, namespace: template?.metadata?.namespace || createNamespace}},
+                                    createNamespace
+                                );
                                 onCreate(newTemplate);
                             } catch (err) {
                                 setError(err);
+                            } finally {
+                                setIsSubmitting(false);
                             }
                         }}>
-                        Create
-                    </Button>
+                        <i className='fa fa-plus' aria-hidden='true' /> Create
+                    </button>
                 </div>
             </div>
             <ErrorNotice error={error} />

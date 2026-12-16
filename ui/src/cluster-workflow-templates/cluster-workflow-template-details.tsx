@@ -209,7 +209,7 @@ export function ClusterWorkflowTemplateDetails({history, location, match}: Route
                     isMiddle={true}
                     closeLabel='Close job panel'>
                     {sidePanel === 'trigger' && <TriggerPanel kind='ClusterWorkflowTemplate' namespace={namespace || ''} name={name} />}
-                    {sidePanel === 'submit' && (
+                    {(sidePanel === 'submit' || sidePanel === 'true') && (
                         <SubmitWorkflowPanel
                             kind='ClusterWorkflowTemplate'
                             namespace={namespace || ''}

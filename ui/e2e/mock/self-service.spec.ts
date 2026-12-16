@@ -44,6 +44,7 @@ async function mockApi(
         let json: unknown = {};
         let status = 200;
         if (path.endsWith('/extensions/run-action-policy')) json = {allowedHosts: []};
+        else if (path.endsWith('/extensions/jobs/preview')) json = {policy: 'replace', requested: 0, capacity: 1, active: 0};
         else if (path.endsWith('/info')) json = {managedNamespace: '', columns: [], links: [], modals: {}};
         else if (path.endsWith('/userinfo')) json = {subject: 'test-user', serviceAccountNamespace: 'argo'};
         else if (path.endsWith('/version')) json = {version: 'test'};

@@ -40,26 +40,35 @@ export function ArtifactPanel({
 
     const tgz = !input && !artifact.archive?.none; // the key can be wrong about the file type
     const supported = !tgz && (isDir || ['gif', 'jpg', 'jpeg', 'json', 'html', 'png', 'txt'].includes(ext));
-    useEffect(() => setShow(supported), [downloadUrl, ext]);
+    useEffect(() => setShow(supported), [downloadUrl, ext, supported]);
 
     useEffect(() => {
+        let cancelled = false;
         setObject(null);
         setError(null);
         if (ext === 'json') {
             requests
                 .get(services.workflows.artifactPath(workflow, artifact.nodeId, artifact.name, archived, input))
                 .then(r => r.text)
-                .then(setObject)
-                .catch(setError);
+                .then(text => {
+                    if (!cancelled) setObject(text);
+                })
+                .catch(err => {
+                    if (!cancelled) setError(err);
+                });
         }
-    }, [downloadUrl]);
+        return () => {
+            cancelled = true;
+        };
+    }, [downloadUrl, ext]);
     useCollectEvent('openedArtifactPanel');
 
-    const spec = execSpec(workflow);
-    const artifacts = spec.templates.find(t => t.name === workflow.status.nodes[artifact.nodeId].templateName)?.outputs?.artifacts;
+    const spec = workflow.status ? execSpec(workflow) : workflow.spec;
+    const templateName = workflow.status?.nodes?.[artifact.nodeId]?.templateName;
+    const artifacts = templateName ? spec?.templates?.find(t => t.name === templateName)?.outputs?.artifacts : undefined;
     let artifactGCStrategy = '';
     if (artifacts !== undefined) {
-        artifactGCStrategy = artifacts.find(a => a.name === artifact.name)?.artifactGC?.strategy || spec.artifactGC?.strategy;
+        artifactGCStrategy = artifacts.find(a => a.name === artifact.name)?.artifactGC?.strategy || spec?.artifactGC?.strategy || '';
     }
 
     return (

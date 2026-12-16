@@ -15,7 +15,14 @@ interface WorkflowsToolbarProps {
     selectedWorkflows: Map<string, Workflow>;
     disabledActions: Actions.OperationDisabled;
     clearSelection: () => void;
+    removeWorkflows?: (uids: string[]) => void;
     loadWorkflows: () => void;
+}
+
+interface WorkflowsOperationResult {
+    succeeded: string[];
+    failed: string[];
+    skipped: string[];
 }
 
 interface WorkflowsOperation extends WorkflowOperation {
@@ -71,50 +78,99 @@ export function WorkflowsToolbar(props: WorkflowsToolbarProps) {
                         }
                     }
 
-                    await performActionOnSelectedWorkflows(action.title, action.action, deleteArchived);
+                    const result = await performActionOnSelectedWorkflows(action.title, action.action, deleteArchived);
+                    const succeeded = result.succeeded.length;
+                    const failed = result.failed.length;
+                    const skipped = result.skipped.length;
 
-                    props.clearSelection();
-                    notifications.show({
-                        content: `Performed '${action.title}' on selected workflows.`,
-                        type: NotificationType.Success
-                    });
+                    if (props.removeWorkflows) {
+                        if (succeeded > 0) {
+                            props.removeWorkflows(result.succeeded);
+                        }
+                    } else {
+                        props.clearSelection();
+                    }
+
+                    if (succeeded > 0) {
+                        if (failed === 0 && skipped === 0) {
+                            notifications.show({
+                                content: `Performed '${action.title}' on selected workflows.`,
+                                type: NotificationType.Success
+                            });
+                        } else {
+                            const details = [failed > 0 ? `${failed} failed` : '', skipped > 0 ? `${skipped} skipped` : ''].filter(Boolean).join(', ');
+                            notifications.show({
+                                content: `Performed '${action.title}' on ${succeeded} of ${props.selectedWorkflows.size} selected workflows (${details}).`,
+                                type: NotificationType.Warning
+                            });
+                        }
+                    }
                     props.loadWorkflows();
                 },
                 disabled: () => false
             } as WorkflowsOperation;
         });
-    }, [props.selectedWorkflows]);
+    }, [props.selectedWorkflows, props.disabledActions, props.clearSelection, props.removeWorkflows, props.loadWorkflows, popup, notifications]);
 
-    async function performActionOnSelectedWorkflows(title: string, action: WorkflowOperationAction, deleteArchived: boolean): Promise<any> {
-        const promises: Promise<any>[] = [];
+    async function performActionOnSelectedWorkflows(title: string, action: WorkflowOperationAction, deleteArchived: boolean): Promise<WorkflowsOperationResult> {
+        const succeeded: string[] = [];
+        const failed: string[] = [];
+        const skipped: string[] = [];
+        const tasks: Promise<void>[] = [];
         props.selectedWorkflows.forEach((wf: Workflow) => {
+            const workflowId = wf.metadata.uid || wf.metadata.name;
             if (title === 'DELETE') {
+                const deletes: Promise<void>[] = [];
+                let failedForWorkflow = false;
                 // The ones without archivalStatus label or with 'Archived' labels are the live workflows.
                 if (isWorkflowInCluster(wf)) {
-                    promises.push(
-                        services.workflows.delete(wf.metadata.name, wf.metadata.namespace).catch(reason =>
-                            notifications.show({
-                                content: `Unable to delete workflow ${wf.metadata.name} in the cluster: ${describeFailure(reason)}`,
-                                type: NotificationType.Error
-                            })
+                    deletes.push(
+                        services.workflows.delete(wf.metadata.name, wf.metadata.namespace).then(
+                            (): void => undefined,
+                            reason => {
+                                failedForWorkflow = true;
+                                notifications.show({
+                                    content: `Unable to delete workflow ${wf.metadata.name} in the cluster: ${describeFailure(reason)}`,
+                                    type: NotificationType.Error
+                                });
+                            }
                         )
                     );
                 }
                 if (deleteArchived && isArchivedWorkflow(wf)) {
-                    promises.push(
-                        services.workflows.deleteArchived(wf.metadata.uid, wf.metadata.namespace).catch(reason =>
-                            notifications.show({
-                                content: `Unable to delete workflow ${wf.metadata.name} in database: ${describeFailure(reason)}`,
-                                type: NotificationType.Error
-                            })
+                    deletes.push(
+                        services.workflows.deleteArchived(wf.metadata.uid, wf.metadata.namespace).then(
+                            (): void => undefined,
+                            reason => {
+                                failedForWorkflow = true;
+                                notifications.show({
+                                    content: `Unable to delete workflow ${wf.metadata.name} in database: ${describeFailure(reason)}`,
+                                    type: NotificationType.Error
+                                });
+                            }
                         )
                     );
                 }
+                tasks.push(
+                    Promise.all(deletes).then(() => {
+                        if (deletes.length === 0) {
+                            skipped.push(workflowId);
+                        } else if (failedForWorkflow) {
+                            failed.push(workflowId);
+                        } else {
+                            succeeded.push(workflowId);
+                        }
+                    })
+                );
             } else {
-                promises.push(
+                tasks.push(
                     action(wf)
-                        .then(result => showReplaceWarning(notifications, result))
+                        .then(result => {
+                            showReplaceWarning(notifications, result);
+                            succeeded.push(workflowId);
+                        })
                         .catch(reason => {
+                            failed.push(workflowId);
                             notifications.show({
                                 content: `Unable to ${title} workflow: ${describeFailure(reason)}`,
                                 type: NotificationType.Error
@@ -123,7 +179,8 @@ export function WorkflowsToolbar(props: WorkflowsToolbarProps) {
                 );
             }
         });
-        return Promise.all(promises);
+        await Promise.all(tasks);
+        return {succeeded, failed, skipped};
     }
 
     return (

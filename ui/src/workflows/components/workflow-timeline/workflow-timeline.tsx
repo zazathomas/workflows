@@ -65,16 +65,17 @@ export function WorkflowTimeline(props: WorkflowTimelineProps) {
         }
     }
 
-    if (!props.workflow.status.nodes) {
+    const workflowNodes = props.workflow.status?.nodes;
+    if (!workflowNodes) {
         return <p>No nodes</p>;
     }
 
-    const nodes = Object.keys(props.workflow.status.nodes)
+    const nowISO = now.toISOString();
+    const nodes = Object.keys(workflowNodes)
         .map(id => {
-            const node = props.workflow.status.nodes[id];
-            node.finishedAt = node.finishedAt || now.toISOString();
-            node.startedAt = node.startedAt || now.toISOString();
-            return node;
+            const node = workflowNodes[id];
+            // Never mutate workflow status while deriving live display timestamps.
+            return {...node, finishedAt: node.finishedAt || nowISO, startedAt: node.startedAt || nowISO};
         })
         .filter(node => node.startedAt && node.type === 'Pod')
         .sort((first, second) => {
@@ -91,9 +92,13 @@ export function WorkflowTimeline(props: WorkflowTimelineProps) {
 
     const timelineStart = new Date(nodes[0].startedAt).valueOf();
     const timelineEnd = nodes.map(node => new Date(node.finishedAt).valueOf()).reduce((first, second) => Math.max(first, second), new Date(timelineStart).valueOf());
+    const timelineSpan = timelineEnd - timelineStart;
 
     function timeToLeft(time: number) {
-        return ((time - timelineStart) / (timelineEnd - timelineStart)) * Math.max(parentWidth, MIN_WIDTH) + NODE_NAME_WIDTH;
+        if (!Number.isFinite(timelineSpan) || timelineSpan <= 0) {
+            return NODE_NAME_WIDTH;
+        }
+        return ((time - timelineStart) / timelineSpan) * Math.max(parentWidth, MIN_WIDTH) + NODE_NAME_WIDTH;
     }
 
     const groups = nodes.map(node => ({
@@ -133,7 +138,10 @@ export function WorkflowTimeline(props: WorkflowTimelineProps) {
                         <div className='workflow-timeline__node-name'>
                             <span title={shortNodeName(node)}>{shortNodeName(node)}</span>
                         </div>
-                        <div style={{left: node.left, width: node.width}} className={`workflow-timeline__node workflow-timeline__node--${node.phase.toLocaleLowerCase()}`} />
+                        <div
+                            style={{left: node.left, width: node.width}}
+                            className={`workflow-timeline__node workflow-timeline__node--${(node.phase || '').toLocaleLowerCase()}`}
+                        />
                     </div>
                 ))
             ])}

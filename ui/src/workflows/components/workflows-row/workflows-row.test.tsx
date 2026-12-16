@@ -17,11 +17,12 @@ const workflow = {
 function renderRow(confirmed: boolean, overrides: Partial<Workflow> = {}) {
     const confirm = jest.fn().mockResolvedValue(confirmed);
     const show = jest.fn();
+    const status = 'status' in overrides ? (overrides.status === undefined ? undefined : {...workflow.status, ...overrides.status}) : workflow.status;
     const rendered = render(
         <MemoryRouter>
             <Context.Provider value={{popup: {confirm}, notifications: {show}, navigation: {goto: jest.fn()}} as any}>
                 <WorkflowsRow
-                    workflow={{...workflow, ...overrides, status: {...workflow.status, ...overrides.status}}}
+                    workflow={{...workflow, ...overrides, status}}
                     onChange={jest.fn()}
                     select={jest.fn()}
                     checked={false}
@@ -107,4 +108,21 @@ test('a failed delete is reported instead of being dropped', async () => {
     fireEvent.click(screen.getByRole('button', {name: 'Delete run nightly-build-abc'}));
 
     await waitFor(() => expect(show).toHaveBeenCalledWith({content: expect.stringContaining('forbidden'), type: NotificationType.Error}));
+});
+
+test('a failed quick stop is reported instead of being silently dropped', async () => {
+    jest.spyOn(services.workflows, 'stop').mockRejectedValue(new Error('permission denied'));
+    const {show} = renderRow(false, {status: {phase: 'Running'} as Workflow['status']});
+
+    fireEvent.click(screen.getByRole('button', {name: 'Stop run nightly-build-abc'}));
+
+    await waitFor(() => expect(show).toHaveBeenCalledWith({content: expect.stringContaining('permission denied'), type: NotificationType.Error}));
+});
+
+test('renders safely when the workflow has no status yet', () => {
+    renderRow(false, {status: undefined});
+
+    const chips = screen.getAllByText('Unknown').filter(element => element.classList.contains('phase-chip'));
+    expect(chips).toHaveLength(2);
+    expect(screen.getAllByText('-').length).toBeGreaterThan(0);
 });

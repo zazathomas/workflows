@@ -56,3 +56,24 @@ describe('workflow dag hide-healthy filter', () => {
         expect(graph.nodes.has('only-step')).toBe(false);
     });
 });
+
+describe('workflow dag storage and progress guards', () => {
+    const nodes: {[nodeId: string]: NodeStatus} = {
+        'test-wf': node('test-wf', 'Running', ['step-a']),
+        'step-a': node('step-a', 'Running')
+    };
+
+    it('constructs even when browser storage is unavailable', () => {
+        const getItem = jest.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+            throw new Error('storage blocked');
+        });
+        expect(() => new WorkflowDag({workflowName, nodes})).not.toThrow();
+        getItem.mockRestore();
+    });
+
+    it('does not report NaN progress when a running node has no startedAt', () => {
+        const dag = new WorkflowDag({workflowName, nodes});
+        const label = (dag as any).nodeLabel({id: 'step-a', name: 'step-a', type: 'Pod', phase: 'Running', estimatedDuration: 30});
+        expect(label.progress).toBeNull();
+    });
+});

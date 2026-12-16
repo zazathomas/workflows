@@ -1,4 +1,4 @@
-import React, {useContext, useState} from 'react';
+import React, {useContext, useRef, useState} from 'react';
 
 import {ErrorNotice} from '../../shared/components/error-notice';
 import {getValueFromParameter, ParametersInput} from '../../shared/components/parameters-input';
@@ -20,17 +20,22 @@ export function RetryWorkflowNode(props: Props) {
     const {notifications} = useContext(Context);
     const [overrideParameters, setOverrideParameters] = useState(false);
     const [restartSuccessful, setRestartSuccessful] = useState(false);
-    const [workflowParameters, setWorkflowParameters] = useState<Parameter[]>(structuredClone(props.workflow.spec.arguments.parameters || []));
+    const [workflowParameters, setWorkflowParameters] = useState<Parameter[]>(structuredClone(props.workflow.spec?.arguments?.parameters || []));
     const [error, setError] = useState<Error>();
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const submittingRef = useRef(false);
 
     async function submit() {
-        if (isSubmitting) {
+        if (submittingRef.current) {
             return;
         }
+        submittingRef.current = true;
         setIsSubmitting(true);
         const parameters: RetryOpts['parameters'] = overrideParameters
-            ? [...workflowParameters.filter(p => getValueFromParameter(p) !== undefined).map(p => p.name + '=' + getValueFromParameter(p))]
+            ? workflowParameters
+                  .map(p => ({name: p.name, value: getValueFromParameter(p)}))
+                  .filter(({value}) => value !== undefined && value !== null && String(value) !== '')
+                  .map(({name, value}) => `${name}=${value}`)
             : [];
         const opts: RetryOpts = {
             parameters,
@@ -46,6 +51,7 @@ export function RetryWorkflowNode(props: Props) {
             showReplaceWarning(notifications, retried);
             props.onRetrySuccess();
         } catch (err) {
+            submittingRef.current = false;
             setError(err);
             setIsSubmitting(false);
         }

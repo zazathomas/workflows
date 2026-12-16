@@ -1,4 +1,4 @@
-import {fireEvent, render, waitFor} from '@testing-library/react';
+import {fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {createMemoryHistory} from 'history';
 import React from 'react';
 
@@ -137,6 +137,95 @@ describe('WorkflowsList', () => {
 
         // The queued-only toggle reflects the active filter.
         expect(history.location.search).toContain('synchronization=waiting');
+    });
+
+    it('parses createdAfter and finishedBefore date filters from the URL', async () => {
+        const history = createMemoryHistory();
+        history.push('/workflows?namespace=argo&createdAfter=2025-01-02T00:00:00.000Z&finishedBefore=2025-01-03T00:00:00.000Z');
+
+        render(<App history={history} />);
+
+        await waitFor(() => {
+            const params = new URLSearchParams(history.location.search);
+            expect(params.get('createdAfter')).toBe('2025-01-02T00:00:00.000Z');
+            expect(params.get('finishedBefore')).toBe('2025-01-03T00:00:00.000Z');
+        });
+    });
+
+    it('keeps every selected row when selecting multiple workflows in sequence', async () => {
+        const makeWorkflow = (name: string, uid: string): Workflow => ({
+            metadata: {name, namespace: 'argo', uid, creationTimestamp: '2025-01-01T00:00:00Z'},
+            spec: {entrypoint: 'main', templates: []},
+            status: {
+                phase: 'Succeeded',
+                startedAt: '2025-01-01T00:00:00Z',
+                finishedAt: '2025-01-01T00:01:00Z',
+                message: '',
+                nodes: {},
+                persistentVolumeClaims: [],
+                compressedNodes: '',
+                storedTemplates: {}
+            }
+        });
+        jest.spyOn(requests, 'get').mockImplementation(((url: string) => {
+            if (url.startsWith('api/v1/workflows')) {
+                return Promise.resolve({body: {metadata: {resourceVersion: '1'}, items: [makeWorkflow('first-run', 'uid-1'), makeWorkflow('second-run', 'uid-2')]}} as any);
+            }
+            return Promise.resolve({body: {}} as any);
+        }) as any);
+
+        const history = createMemoryHistory();
+        history.push('/workflows?namespace=argo');
+        render(<App history={history} />);
+
+        await waitFor(() => expect(document.querySelectorAll('[data-workflow-name="first-run"]').length).toBeGreaterThan(0));
+        await new Promise(resolve => setTimeout(resolve, 0));
+        const checkbox = (name: string) => document.querySelector(`[data-workflow-name="${name}"] input[type="checkbox"]`) as HTMLInputElement;
+
+        fireEvent.click(checkbox('first-run'));
+        await waitFor(() => expect(checkbox('first-run')).toBeChecked());
+        fireEvent.click(checkbox('second-run'));
+        await waitFor(() => expect(checkbox('second-run')).toBeChecked());
+        expect(checkbox('first-run')).toBeChecked();
+    });
+
+    it('clears selected workflows when pagination changes', async () => {
+        const item: Workflow = {
+            metadata: {name: 'paged-run', namespace: 'argo', uid: 'uid-paged', creationTimestamp: '2025-01-01T00:00:00Z'},
+            spec: {entrypoint: 'main', templates: []},
+            status: {
+                phase: 'Succeeded',
+                startedAt: '2025-01-01T00:00:00Z',
+                finishedAt: '2025-01-01T00:01:00Z',
+                message: '',
+                nodes: {},
+                persistentVolumeClaims: [],
+                compressedNodes: '',
+                storedTemplates: {}
+            }
+        };
+        jest.spyOn(requests, 'get').mockImplementation(((url: string) => {
+            if (url.startsWith('api/v1/workflows')) {
+                return Promise.resolve({body: {metadata: {resourceVersion: '1'}, items: [item]}} as any);
+            }
+            return Promise.resolve({body: {}} as any);
+        }) as any);
+
+        const history = createMemoryHistory();
+        history.push('/workflows?namespace=argo&limit=50');
+        render(<App history={history} />);
+
+        await waitFor(() => expect(document.querySelectorAll('[data-workflow-name="paged-run"]').length).toBeGreaterThan(0));
+        const checkbox = () => document.querySelector('[data-workflow-name="paged-run"] input[type="checkbox"]') as HTMLInputElement;
+        fireEvent.click(checkbox());
+        await waitFor(() => expect(checkbox()).toBeChecked());
+
+        fireEvent.change(screen.getByLabelText('Results per page'), {target: {value: '5'}});
+        await waitFor(() => {
+            const current = checkbox();
+            expect(current).not.toBeNull();
+            expect(current).not.toBeChecked();
+        });
     });
 
     it('the queued-only toggle filters the list', async () => {

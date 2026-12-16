@@ -59,16 +59,19 @@ function WorkflowsRowImpl(props: WorkflowsRowProps) {
     }
 
     function renderDuration() {
+        const status = wf.status;
+        const duration = status ? wfDuration(status) : 0;
         // Only tick live runs; completed/archived runs have an immutable duration.
-        if (wf.status?.phase === 'Running' || wf.status?.phase === 'Pending') {
-            return <Ticker>{() => <DurationPanel phase={wf.status.phase} duration={wfDuration(wf.status)} estimatedDuration={wf.status.estimatedDuration} />}</Ticker>;
+        if (status?.phase === 'Running' || status?.phase === 'Pending') {
+            return <Ticker>{() => <DurationPanel phase={status.phase} duration={duration} estimatedDuration={status.estimatedDuration} />}</Ticker>;
         }
-        return <DurationPanel phase={wf.status.phase} duration={wfDuration(wf.status)} estimatedDuration={wf.status.estimatedDuration} />;
+        return <DurationPanel phase={status?.phase} duration={duration} estimatedDuration={status?.estimatedDuration} />;
     }
 
     // A run without a phase yet reads as unknown rather than as an empty chip.
     function renderPhase() {
-        return <PhaseChip phase={wf.status.phase} label={wf.status.phase || 'Unknown'} className='workflows-row__phase' />;
+        const phase = wf.status?.phase;
+        return <PhaseChip phase={phase} label={phase || 'Unknown'} className='workflows-row__phase' />;
     }
 
     async function copyUrl() {
@@ -80,10 +83,12 @@ function WorkflowsRowImpl(props: WorkflowsRowProps) {
         copyResetTimer.current = window.setTimeout(() => setCopyState('idle'), 2000);
     }
 
-    function stopRun() {
-        services.workflows.stop(wf.metadata.name, wf.metadata.namespace).catch(() => {
-            // Stop failures surface on the run's detail page; the row stays as-is.
-        });
+    async function stopRun() {
+        try {
+            await services.workflows.stop(wf.metadata.name, wf.metadata.namespace);
+        } catch (err) {
+            notifications.show({content: `Could not stop run ${wf.metadata.name}: ${err?.message || err}`, type: NotificationType.Error});
+        }
     }
 
     // Deleting cannot be undone, so the row asks first, the same way the run's
@@ -177,7 +182,7 @@ function WorkflowsRowImpl(props: WorkflowsRowProps) {
                         onClick={e => e.stopPropagation()}
                         onChange={() => props.select(props.workflow)}
                     />
-                    <PhaseIcon value={wf.status.phase} />
+                    <PhaseIcon value={wf.status?.phase} />
                 </div>
                 <div className='small-11 row'>
                     <Link to={workflowUrl} className='columns small-2' role='rowheader'>
@@ -193,12 +198,12 @@ function WorkflowsRowImpl(props: WorkflowsRowProps) {
                     )}
                     {show('started') && (
                         <div className='columns small-1 workflows-list__timestamp workflows-row__mono' role='cell'>
-                            <Timestamp date={wf.status.startedAt} displayISOFormat={props.displayISOFormatStart} compact />
+                            <Timestamp date={wf.status?.startedAt} displayISOFormat={props.displayISOFormatStart} compact />
                         </div>
                     )}
                     {show('finished') && (
                         <div className='columns small-1 workflows-list__timestamp workflows-row__mono' role='cell'>
-                            <Timestamp date={wf.status.finishedAt} displayISOFormat={props.displayISOFormatFinished} compact />
+                            <Timestamp date={wf.status?.finishedAt} displayISOFormat={props.displayISOFormatFinished} compact />
                         </div>
                     )}
                     {show('duration') && (
@@ -208,12 +213,12 @@ function WorkflowsRowImpl(props: WorkflowsRowProps) {
                     )}
                     {show('progress') && (
                         <div className='columns small-1' role='cell'>
-                            <WorkflowProgress progress={wf.status.progress} />
+                            <WorkflowProgress progress={wf.status?.progress} />
                         </div>
                     )}
                     {show('message') && (
-                        <div className='columns small-2' role='cell' title={wf.status.message || undefined}>
-                            {wf.status.message || '-'}
+                        <div className='columns small-2' role='cell' title={wf.status?.message || undefined}>
+                            {wf.status?.message || '-'}
                         </div>
                     )}
                     {show('details') && (
@@ -254,18 +259,18 @@ function WorkflowsRowImpl(props: WorkflowsRowProps) {
                 </div>
             </div>
 
-            <article className='workflows-row__mobile-card' aria-label={`${wf.metadata.name}, ${wf.status.phase || 'Unknown'}`}>
+            <article className='workflows-row__mobile-card' aria-label={`${wf.metadata.name}, ${wf.status?.phase || 'Unknown'}`}>
                 <div className='workflows-row__mobile-header'>
                     <div className='workflows-row__mobile-heading'>
                         <div className='workflows-row__mobile-title'>
-                            <PhaseIcon value={wf.status.phase} />
+                            <PhaseIcon value={wf.status?.phase} />
                             <Link to={workflowUrl}>{wf.metadata.name}</Link>
                         </div>
                         {renderPhase()}
                     </div>
                     <input type='checkbox' aria-label={`Select workflow ${wf.metadata.name}`} checked={props.checked} onChange={() => props.select(props.workflow)} />
                 </div>
-                <p className='workflows-row__mobile-message'>{wf.status.message || 'No status message'}</p>
+                <p className='workflows-row__mobile-message'>{wf.status?.message || 'No status message'}</p>
                 <dl className='workflows-row__mobile-metadata'>
                     <div>
                         <dt>Namespace</dt>
@@ -274,7 +279,7 @@ function WorkflowsRowImpl(props: WorkflowsRowProps) {
                     <div>
                         <dt>Started</dt>
                         <dd className='workflows-row__mono'>
-                            <Timestamp date={wf.status.startedAt} displayISOFormat={props.displayISOFormatStart} compact />
+                            <Timestamp date={wf.status?.startedAt} displayISOFormat={props.displayISOFormatStart} compact />
                         </dd>
                     </div>
                     <div>
@@ -284,7 +289,7 @@ function WorkflowsRowImpl(props: WorkflowsRowProps) {
                     <div>
                         <dt>Progress</dt>
                         <dd>
-                            <WorkflowProgress progress={wf.status.progress} />
+                            <WorkflowProgress progress={wf.status?.progress} />
                         </dd>
                     </div>
                     <div>

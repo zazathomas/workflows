@@ -62,11 +62,8 @@ const INITIAL_SIDE_PANEL_WIDTH = 570;
 const ANIMATION_MS = 200;
 const ANIMATION_BUFFER_MS = 20;
 
-// This is used instead of React state since the state update is async and there's a delay for parent
-// component to render with the updated state.
-let globalDeleteArchived = false;
-// The choice made in the stop dialog (graceful vs force), used the same way as
-// globalDeleteArchived: popup content state is async relative to the promise.
+// The choice made in the stop dialog (graceful vs force), used the same way:
+// popup content state is async relative to the promise.
 let globalStopChoice: 'stop' | 'terminate' = 'stop';
 
 function StopCheck(props: {workflowName: string}) {
@@ -90,7 +87,7 @@ function StopCheck(props: {workflowName: string}) {
     );
 }
 
-function DeleteCheck(props: {isWfInDB: boolean; isWfInCluster: boolean; workflowName: string}) {
+function DeleteCheck(props: {isWfInDB: boolean; isWfInCluster: boolean; workflowName: string; onDeleteArchivedChange: (value: boolean) => void}) {
     // The local states are created intentionally so that the checkbox works as expected
     const [da, sda] = useState(false);
     if (props.isWfInDB && props.isWfInCluster) {
@@ -103,8 +100,9 @@ function DeleteCheck(props: {isWfInDB: boolean; isWfInCluster: boolean; workflow
                         className='workflows-list__status--checkbox'
                         checked={da}
                         onClick={() => {
-                            sda(!da);
-                            globalDeleteArchived = !globalDeleteArchived;
+                            const next = !da;
+                            sda(next);
+                            props.onDeleteArchivedChange(next);
                         }}
                         id='delete-check'
                     />
@@ -132,6 +130,7 @@ export function WorkflowDetails({history, location, match}: RouteComponentProps<
     const isFirstRender = useRef(true);
     const [tab, setTab] = useState(queryParams.get('tab') || 'summary');
     const [uid, setUid] = useState(queryParams.get('uid') || '');
+    const loadedWorkflowRef = useRef<{namespace: string; name: string; requestedUid: string; resolvedUid: string}>();
     const [nodeId, setNodeId] = useState(queryParams.get('nodeId'));
     const [nodePanelView, setNodePanelView] = useState(queryParams.get('nodePanelView'));
     const [sidePanel, setSidePanel] = useState(queryParams.get('sidePanel'));
@@ -186,12 +185,13 @@ export function WorkflowDetails({history, location, match}: RouteComponentProps<
         // otherwise we use the central one for the Workflow configured in workflow.status.artifactRepositoryRef.artifactRepository
         // (Note that individual Artifacts may also override whatever this gets set to)
         if (workflow?.status?.nodes && selectedArtifact) {
-            const template = getResolvedTemplates(workflow, workflow.status.nodes[selectedArtifact.nodeId]);
+            const artifactNode = workflow.status.nodes[selectedArtifact.nodeId];
+            const template = artifactNode ? getResolvedTemplates(workflow, artifactNode) : undefined;
             const artifactRepo = template?.archiveLocation;
             if (artifactRepo && artifactRepoHasLocation(artifactRepo)) {
                 setSelectedTemplateArtifactRepo(artifactRepo);
             } else {
-                setSelectedTemplateArtifactRepo(workflow.status.artifactRepositoryRef.artifactRepository);
+                setSelectedTemplateArtifactRepo(workflow.status?.artifactRepositoryRef?.artifactRepository);
             }
         }
     }, [workflow, selectedArtifact]);
@@ -261,8 +261,9 @@ export function WorkflowDetails({history, location, match}: RouteComponentProps<
 
     function getItems() {
         const workflowOperationsMap: WorkflowOperations = Operations.WorkflowOperationsMap;
+        const operationWorkflow = workflow && !workflow.status ? ({...workflow, status: {}} as Workflow) : workflow;
         const items = Object.keys(workflowOperationsMap)
-            .filter(actionName => !workflowOperationsMap[actionName].disabled(workflow))
+            .filter(actionName => !workflowOperationsMap[actionName].disabled(operationWorkflow))
             .map(actionName => {
                 const workflowOperation = workflowOperationsMap[actionName];
                 const operationTitle = workflowOperation.title.toLowerCase();
@@ -271,22 +272,41 @@ export function WorkflowDetails({history, location, match}: RouteComponentProps<
                     iconClassName: workflowOperation.iconClassName,
                     action: () => {
                         if (workflowOperation.title === 'DELETE') {
+                            let deleteArchived = false;
                             popup
                                 .confirm('Confirm workflow deletion', () => (
-                                    <DeleteCheck isWfInDB={isArchivedWorkflow(workflow)} isWfInCluster={isWorkflowInCluster(workflow)} workflowName={workflow.metadata.name} />
+                                    <DeleteCheck
+                                        isWfInDB={isArchivedWorkflow(workflow)}
+                                        isWfInCluster={isWorkflowInCluster(workflow)}
+                                        workflowName={workflow.metadata.name}
+                                        onDeleteArchivedChange={value => {
+                                            deleteArchived = value;
+                                        }}
+                                    />
                                 ))
                                 .then(async yes => {
                                     if (!yes) return;
 
+                                    let failed = false;
                                     const allPromises = [];
                                     if (isWorkflowInCluster(workflow)) {
-                                        allPromises.push(services.workflows.delete(workflow.metadata.name, workflow.metadata.namespace).catch(setError));
+                                        allPromises.push(
+                                            services.workflows.delete(workflow.metadata.name, workflow.metadata.namespace).catch(err => {
+                                                failed = true;
+                                                setError(err);
+                                            })
+                                        );
                                     }
-                                    if (isArchivedWorkflow(workflow) && (globalDeleteArchived || !isWorkflowInCluster(workflow))) {
-                                        allPromises.push(services.workflows.deleteArchived(workflow.metadata.uid, workflow.metadata.namespace).catch(setError));
+                                    if (isArchivedWorkflow(workflow) && (deleteArchived || !isWorkflowInCluster(workflow))) {
+                                        allPromises.push(
+                                            services.workflows.deleteArchived(workflow.metadata.uid, workflow.metadata.namespace).catch(err => {
+                                                failed = true;
+                                                setError(err);
+                                            })
+                                        );
                                     }
                                     await Promise.all(allPromises);
-                                    if (error !== null) {
+                                    if (failed) {
                                         return;
                                     }
 
@@ -369,7 +389,7 @@ export function WorkflowDetails({history, location, match}: RouteComponentProps<
                 items.push({
                     title: 'Previous Runs',
                     iconClassName: 'fa fa-search',
-                    action: () => navigation.goto(uiUrl(`workflows/${workflow.metadata.namespace}?label=${k}=${v}`))
+                    action: () => navigation.goto(uiUrl(`workflows/${workflow.metadata.namespace}?label=${encodeURIComponent(`${k}=${v}`)}`))
                 });
                 break; // only add one item
             }
@@ -397,21 +417,26 @@ export function WorkflowDetails({history, location, match}: RouteComponentProps<
         return items;
     }
 
+    function effectiveSpec() {
+        return workflow?.status ? execSpec(workflow) : workflow?.spec;
+    }
+
     function renderSecurityNudge() {
-        if (!execSpec(workflow).securityContext) {
+        if (!effectiveSpec()?.securityContext) {
             return <SecurityNudge>This workflow does not have security context set. It maybe possible to set this to run it more securely.</SecurityNudge>;
         }
     }
 
     function renderCostOptimisations() {
         const recommendations: string[] = [];
-        if (!execSpec(workflow).activeDeadlineSeconds) {
+        const spec = effectiveSpec();
+        if (!spec?.activeDeadlineSeconds) {
             recommendations.push('activeDeadlineSeconds');
         }
-        if (!execSpec(workflow).ttlStrategy) {
+        if (!spec?.ttlStrategy) {
             recommendations.push('ttlStrategy');
         }
-        if (!execSpec(workflow).podGC) {
+        if (!spec?.podGC) {
             recommendations.push('podGC');
         }
         if (recommendations.length === 0) {
@@ -433,12 +458,12 @@ export function WorkflowDetails({history, location, match}: RouteComponentProps<
                     <div className='workflow-details__container'>
                         <div className='argo-container'>
                             <div className='workflow-details__content'>
-                                <WorkflowSummaryPanel workflow={workflow} />
-                                {(workflow.status.phase === 'Failed' || workflow.status.phase === 'Error') && (
+                                <WorkflowSummaryPanel workflow={workflow.status ? workflow : ({...workflow, status: {}} as Workflow)} />
+                                {(workflow.status?.phase === 'Failed' || workflow.status?.phase === 'Error') && (
                                     <section className='white-box' aria-label='Run failure'>
                                         <h5>Run failed</h5>
                                         <FailureInvestigation workflow={workflow} key={workflow.metadata.uid} />
-                                        <p>{workflow.status.message || 'Check the steps and logs for more information.'}</p>
+                                        <p>{workflow.status?.message || 'Check the steps and logs for more information.'}</p>
                                         <button type='button' className='argo-button argo-button--base-o' onClick={() => setTab('workflow')}>
                                             View steps
                                         </button>
@@ -524,31 +549,49 @@ export function WorkflowDetails({history, location, match}: RouteComponentProps<
 
     // Get workflow
     useEffect(() => {
+        const requestedUid = uid || '';
+        const loaded = loadedWorkflowRef.current;
+        // Resolving the workflow's own uid updates state and used to trigger a
+        // second identical GET; skip when this is the run we already loaded.
+        if (loaded && loaded.namespace === namespace && loaded.name === name && (requestedUid === loaded.requestedUid || requestedUid === loaded.resolvedUid)) {
+            return;
+        }
+        let disposed = false;
+        const remember = (wf: Workflow) => {
+            const resolvedUid = wf.metadata?.uid || requestedUid;
+            loadedWorkflowRef.current = {namespace, name, requestedUid, resolvedUid};
+            return resolvedUid;
+        };
         (async () => {
             try {
                 // Pass uid if available from URL query params
                 const wf = await services.workflows.get(namespace, name, uid || undefined);
-                setUid(wf.metadata.uid);
+                if (disposed) return;
+                setUid(remember(wf));
                 setWorkflow(wf);
                 setLastUpdatedAt(new Date());
                 setIsWatching(false);
                 setError(null);
                 return;
             } catch (err) {
-                if (err.status !== 404 && uid === '') {
+                if (disposed) return;
+                if (err?.status !== 404) {
                     setError(err);
                     return;
                 }
 
                 try {
                     const archivedWf = await services.workflows.getArchived(namespace, uid);
+                    if (disposed) return;
+                    remember(archivedWf);
                     setWorkflow(archivedWf);
                     setIsWatching(false);
                     setLastUpdatedAt(new Date());
                     setError(null);
                     return;
                 } catch (archiveErr) {
-                    if (archiveErr.status === 500 && archiveErr.response.body.message === 'getting archived workflows not supported') {
+                    if (disposed) return;
+                    if (archiveErr?.status === 500 && archiveErr?.response?.body?.message === 'getting archived workflows not supported') {
                         setError(err);
                         return;
                     }
@@ -557,6 +600,9 @@ export function WorkflowDetails({history, location, match}: RouteComponentProps<
                 }
             }
         })();
+        return () => {
+            disposed = true;
+        };
     }, [namespace, name, uid]);
 
     function openLink(link: Link) {
@@ -567,8 +613,8 @@ export function WorkflowDetails({history, location, match}: RouteComponentProps<
             },
             workflow,
             status: {
-                startedAt: workflow.status.startedAt,
-                finishedAt: workflow.status.finishedAt
+                startedAt: workflow.status?.startedAt,
+                finishedAt: workflow.status?.finishedAt
             }
         };
         openLinkWithKey(processURL(link.url, object), link.target);
@@ -578,7 +624,7 @@ export function WorkflowDetails({history, location, match}: RouteComponentProps<
         setParameters(previous => {
             return previous?.map(parameter => {
                 if (parameter.name === key) {
-                    parameter.value = value;
+                    return {...parameter, value};
                 }
                 return parameter;
             });
@@ -719,7 +765,7 @@ export function WorkflowDetails({history, location, match}: RouteComponentProps<
                             title='Summary'>
                             <i className='fa fa-columns' aria-hidden='true' />
                             <span>Overview</span>
-                            {workflow && workflow.status.conditions && hasWarningConditionBadge(workflow.status.conditions) && <span className='badge' />}
+                            {workflow && workflow.status?.conditions && hasWarningConditionBadge(workflow.status.conditions) && <span className='badge' />}
                         </button>
                         <button
                             type='button'
@@ -780,7 +826,7 @@ export function WorkflowDetails({history, location, match}: RouteComponentProps<
                             (workflow && (
                                 <div className='workflow-details__graph-container-wrapper'>
                                     <div className='workflow-details__graph-container'>
-                                        {(tab === 'workflow' && (
+                                        {(tab === 'workflow' && workflow.status && (
                                             <WorkflowPanel workflowMetadata={workflow.metadata} workflowStatus={workflow.status} selectedNodeId={nodeId} nodeClicked={setNodeId} />
                                         )) ||
                                             (tab === 'events' && <EventsPanel namespace={workflow.metadata.namespace} kind='Workflow' name={workflow.metadata.name} />) || (
@@ -854,10 +900,11 @@ export function WorkflowDetails({history, location, match}: RouteComponentProps<
                         isMiddle={['resubmit', 'retry'].includes(parsedSidePanel.type)}>
                         {parsedSidePanel.type === 'logs' && (
                             <WorkflowLogsViewer
+                                key={`${parsedSidePanel.nodeId || ''}:${parsedSidePanel.container || ''}`}
                                 workflow={workflow}
                                 initialPodName={podName}
                                 initialNodeId={parsedSidePanel.nodeId}
-                                container={parsedSidePanel.container || getMainContainerNames(workflow, workflow.status.nodes[parsedSidePanel.nodeId])[0]}
+                                container={parsedSidePanel.container || getMainContainerNames(workflow, workflow.status?.nodes?.[parsedSidePanel.nodeId])[0] || 'main'}
                                 archived={isArchivedWorkflow(workflow)}
                             />
                         )}
@@ -866,7 +913,12 @@ export function WorkflowDetails({history, location, match}: RouteComponentProps<
                         {parsedSidePanel.type === 'compare' && <CompareRunsPanel workflow={workflow} />}
                         {parsedSidePanel.type === 'yaml' && <WorkflowYamlViewer workflow={workflow} selectedNode={selectedNode} />}
                         {parsedSidePanel.type === 'resubmit' && (
-                            <ResubmitWorkflowPanel workflow={workflow} isArchived={isArchivedWorkflow(workflow)} onCancel={() => setSidePanel(null)} />
+                            <ResubmitWorkflowPanel
+                                workflow={workflow}
+                                isArchived={isArchivedWorkflow(workflow)}
+                                isWorkflowInCluster={isWorkflowInCluster(workflow)}
+                                onCancel={() => setSidePanel(null)}
+                            />
                         )}
                         {parsedSidePanel.type === 'retry' && (
                             <RetryWorkflowPanel

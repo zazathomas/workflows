@@ -62,12 +62,12 @@ describe('SurveyForm', () => {
         expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     });
 
-    it('marks invalid number answers as alerts after interaction', () => {
-        const questions: SurveyQuestion[] = [{name: 'replicas', type: 'number'}];
+    it('marks invalid patterned answers as alerts after interaction', () => {
+        const questions: SurveyQuestion[] = [{name: 'identifier', type: 'text', pattern: '^[a-z]+$'}];
         render(<Controlled questions={questions} />);
-        const input = screen.getByLabelText('replicas');
-        fireEvent.change(input, {target: {value: '0x10'}});
-        expect(screen.getByRole('alert')).toHaveTextContent('replicas must be a number');
+        const input = screen.getByLabelText('identifier');
+        fireEvent.change(input, {target: {value: 'ABC'}});
+        expect(screen.getByRole('alert')).toHaveTextContent('identifier must match ^[a-z]+$');
         expect(input).toHaveAttribute('aria-invalid', 'true');
     });
 });

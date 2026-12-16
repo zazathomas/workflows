@@ -118,7 +118,7 @@ describe('DynamicParametersInput', () => {
         const {getByRole, queryByRole, rerender} = render(<DynamicParametersInput {...props} />);
         await waitFor(() => expect(getByRole('option', {name: 'First'})).toBeInTheDocument());
         fireEvent.click(getByRole('button', {name: /Refresh options/}));
-        expect(getByRole('combobox', {name: 'repository'})).toBeDisabled();
+        expect(getByRole('combobox', {name: /repository/})).toBeDisabled();
         expect(getByRole('option', {name: 'First'})).toBeInTheDocument();
         rerender(<DynamicParametersInput {...props} sources={{}} />);
         expect(queryByRole('option', {name: 'First'})).not.toBeInTheDocument();

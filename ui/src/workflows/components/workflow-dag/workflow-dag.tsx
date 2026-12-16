@@ -34,10 +34,24 @@ export function isHealthyNode(n: NodeStatus, workflowRootId: string): boolean {
 }
 
 function progress(n: NodeStatus) {
-    if (!n || !n.estimatedDuration) {
+    if (!n || !n.estimatedDuration || !n.startedAt) {
         return null;
     }
-    return (new Date().getTime() - new Date(n.startedAt).getTime()) / 1000 / n.estimatedDuration;
+    const started = new Date(n.startedAt).getTime();
+    if (!Number.isFinite(started)) {
+        return null;
+    }
+    const value = (new Date().getTime() - started) / 1000 / n.estimatedDuration;
+    return Number.isFinite(value) ? value : null;
+}
+
+function readBooleanOption(key: string, defaultValue: boolean): boolean {
+    try {
+        const value = localStorage.getItem(key);
+        return value === null ? defaultValue : value === 'true';
+    } catch {
+        return defaultValue;
+    }
 }
 
 function getNodeLabelTemplateName(n: NodeStatus): string {
@@ -72,10 +86,10 @@ export class WorkflowDag extends React.Component<WorkflowDagProps, WorkflowDagRe
         super(props);
         this.state = {
             expandNodes: new Set(),
-            showArtifacts: localStorage.getItem('showArtifacts') !== 'false',
-            showInvokingTemplateName: localStorage.getItem('showInvokingTemplateName') === 'true',
-            showTemplateRefsGrouping: localStorage.getItem('showTemplateRefsGrouping') === 'true',
-            hideHealthyNodes: localStorage.getItem('hideHealthyNodes') === 'true'
+            showArtifacts: readBooleanOption('showArtifacts', true),
+            showInvokingTemplateName: readBooleanOption('showInvokingTemplateName', false),
+            showTemplateRefsGrouping: readBooleanOption('showTemplateRefsGrouping', false),
+            hideHealthyNodes: readBooleanOption('hideHealthyNodes', false)
         };
     }
 
@@ -160,10 +174,14 @@ export class WorkflowDag extends React.Component<WorkflowDagProps, WorkflowDagRe
     }
 
     private saveOptions(newChanges: WorkflowDagRenderOptions) {
-        localStorage.setItem('showArtifacts', newChanges.showArtifacts ? 'true' : 'false');
-        localStorage.setItem('showInvokingTemplateName', newChanges.showInvokingTemplateName ? 'true' : 'false');
-        localStorage.setItem('showTemplateRefsGrouping', newChanges.showTemplateRefsGrouping ? 'true' : 'false');
-        localStorage.setItem('hideHealthyNodes', newChanges.hideHealthyNodes ? 'true' : 'false');
+        try {
+            localStorage.setItem('showArtifacts', newChanges.showArtifacts ? 'true' : 'false');
+            localStorage.setItem('showInvokingTemplateName', newChanges.showInvokingTemplateName ? 'true' : 'false');
+            localStorage.setItem('showTemplateRefsGrouping', newChanges.showTemplateRefsGrouping ? 'true' : 'false');
+            localStorage.setItem('hideHealthyNodes', newChanges.hideHealthyNodes ? 'true' : 'false');
+        } catch {
+            // The graph still works for this view when browser storage is blocked.
+        }
         this.setState(newChanges);
     }
 

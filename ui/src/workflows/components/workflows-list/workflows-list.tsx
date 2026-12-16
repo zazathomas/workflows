@@ -66,6 +66,14 @@ const allBatchActionsEnabled: Actions.OperationDisabled = {
 const storage = new ScopedLocalStorage('ListOptions');
 const viewsStorage = new ScopedLocalStorage('WorkflowsListViews');
 
+function parseDateParam(value: string | null): Date | undefined {
+    if (!value) {
+        return undefined;
+    }
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? undefined : date;
+}
+
 // built-in saved views, shown as chips above the filters (Temporal pattern)
 const BUILT_IN_VIEWS: SavedView[] = [
     {name: 'Running', builtIn: true, filters: {phases: ['Running']}},
@@ -105,8 +113,8 @@ export function WorkflowsList({match, location, history}: RouteComponentProps<an
         const labelQueryParam = queryParams.getAll('label');
         return labelQueryParam.length > 0 ? labelQueryParam : savedLabels;
     });
-    const [createdAfter, setCreatedAfter] = useState<Date>();
-    const [finishedBefore, setFinishedBefore] = useState<Date>();
+    const [createdAfter, setCreatedAfter] = useState<Date | undefined>(() => parseDateParam(queryParams.get('createdAfter')));
+    const [finishedBefore, setFinishedBefore] = useState<Date | undefined>(() => parseDateParam(queryParams.get('finishedBefore')));
     const [archiveFilter, setArchiveFilter] = useState<ArchiveFilter>(() => {
         const queryValue = queryParams.get('archive');
         return ARCHIVE_FILTERS.some(item => item.id === queryValue) ? (queryValue as ArchiveFilter) : 'all';
@@ -160,6 +168,22 @@ export function WorkflowsList({match, location, history}: RouteComponentProps<an
 
     function clearSelectedWorkflows() {
         setSelectedWorkflows(new Map<string, models.Workflow>());
+    }
+
+    function removeSelectedWorkflows(uids: string[]) {
+        if (uids.length === 0) {
+            return;
+        }
+        setSelectedWorkflows(previous => {
+            const next = new Map(previous);
+            uids.forEach(uid => next.delete(uid));
+            return next;
+        });
+    }
+
+    function changePagination(next: Pagination) {
+        clearSelectedWorkflows();
+        setPagination(next);
     }
 
     function resetFilteredList() {
@@ -489,6 +513,7 @@ export function WorkflowsList({match, location, history}: RouteComponentProps<an
             <WorkflowsToolbar
                 selectedWorkflows={selectedWorkflows}
                 clearSelection={clearSelectedWorkflows}
+                removeWorkflows={removeSelectedWorkflows}
                 disabledActions={batchActionDisabled}
                 loadWorkflows={clearSelectedWorkflows}
             />
@@ -517,6 +542,7 @@ export function WorkflowsList({match, location, history}: RouteComponentProps<an
                         createdAfter={createdAfter}
                         finishedBefore={finishedBefore}
                         archiveFilter={archiveFilter}
+                        synchronization={synchronization}
                         setArchiveFilter={value => {
                             setArchiveFilter(value);
                             resetFilteredList();
@@ -666,14 +692,16 @@ export function WorkflowsList({match, location, history}: RouteComponentProps<an
                                                     e.stopPropagation();
                                                 }}
                                                 onChange={() => {
-                                                    const newSelections = new Map<string, models.Workflow>();
-                                                    // Not all workflows are selected, select them all
-                                                    if (!visibleWorkflows.every(wf => !!wf.metadata.uid && selectedWorkflows.has(wf.metadata.uid))) {
-                                                        visibleWorkflows.forEach(wf => {
-                                                            if (wf.metadata.uid) newSelections.set(wf.metadata.uid, wf);
-                                                        });
-                                                    }
-                                                    setSelectedWorkflows(newSelections);
+                                                    setSelectedWorkflows(current => {
+                                                        const newSelections = new Map<string, models.Workflow>();
+                                                        // Not all workflows are selected, select them all
+                                                        if (!visibleWorkflows.every(wf => !!wf.metadata.uid && current.has(wf.metadata.uid))) {
+                                                            visibleWorkflows.forEach(wf => {
+                                                                if (wf.metadata.uid) newSelections.set(wf.metadata.uid, wf);
+                                                            });
+                                                        }
+                                                        return newSelections;
+                                                    });
                                                 }}
                                             />
                                         </div>
@@ -752,30 +780,27 @@ export function WorkflowsList({match, location, history}: RouteComponentProps<an
                                                 columns={columns}
                                                 visibleColumns={visibleColumns}
                                                 onChange={key => {
-                                                    const value = `${key}=${wf.metadata?.labels[key]}`;
-                                                    let newLabels: string[];
-                                                    // add or remove the label if it is selected
-                                                    if (!labels.includes(value)) {
-                                                        newLabels = labels.concat(value);
-                                                    } else {
-                                                        newLabels = labels.filter(tag => tag !== value);
-                                                    }
-                                                    setLabels(newLabels);
+                                                    const value = `${key}=${wf.metadata?.labels?.[key]}`;
+                                                    setLabels(previous => {
+                                                        // add or remove the label if it is selected
+                                                        return previous.includes(value) ? previous.filter(tag => tag !== value) : previous.concat(value);
+                                                    });
                                                 }}
                                                 select={() => {
                                                     const wfUID = wf.metadata.uid;
                                                     if (!wfUID) {
                                                         return;
                                                     }
-                                                    const newSelections = new Map<string, models.Workflow>();
-                                                    selectedWorkflows.forEach((v, k) => newSelections.set(k, v)); // clone the Map
-                                                    // add or delete it in the new Map
-                                                    if (!newSelections.has(wfUID)) {
-                                                        newSelections.set(wfUID, wf);
-                                                    } else {
-                                                        newSelections.delete(wfUID);
-                                                    }
-                                                    setSelectedWorkflows(newSelections);
+                                                    setSelectedWorkflows(previous => {
+                                                        const newSelections = new Map(previous);
+                                                        // add or delete it in the new Map
+                                                        if (!newSelections.has(wfUID)) {
+                                                            newSelections.set(wfUID, wf);
+                                                        } else {
+                                                            newSelections.delete(wfUID);
+                                                        }
+                                                        return newSelections;
+                                                    });
                                                 }}
                                                 displayISOFormatStart={storedDisplayISOFormatStart}
                                                 displayISOFormatFinished={storedDisplayISOFormatFinished}
@@ -786,7 +811,7 @@ export function WorkflowsList({match, location, history}: RouteComponentProps<an
                             </div>
                         </>
                     )}
-                    {workflows && <PaginationPanel onChange={setPagination} pagination={pagination} numRecords={visibleWorkflows.length} />}
+                    {workflows && <PaginationPanel onChange={changePagination} pagination={pagination} numRecords={visibleWorkflows.length} />}
                 </div>
             </div>
             <AccessibleSlidingPanel isShown={!!sidePanel} variant='modal' size='lg' closeLabel='Close run job panel' onClose={() => setSidePanel('')}>

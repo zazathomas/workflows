@@ -148,3 +148,47 @@ test('streams live logs for remote runner plugin steps in the Logs panel', async
     expect(getLogs).toHaveBeenCalledWith(remoteWorkflow, 'mixed-1.remote', 'node-remote', 'main', '', false);
     getLogs.mockRestore();
 });
+
+test('renders logs for a freshly submitted workflow without status or nodes', async () => {
+    const fresh = {
+        metadata: {uid: 'fresh-1', name: 'fresh-1', namespace: 'argo'},
+        spec: {templates: []}
+    } as any;
+    const getLogs = jest.spyOn(services.workflows, 'getContainerLogs').mockReturnValue(of({podName: '', content: 'waiting for pod'}));
+
+    render(viewerFor(fresh, '', undefined, 'main'));
+
+    await waitFor(() => expect(screen.getByTestId('log-lines')).toHaveTextContent('waiting for pod'));
+    expect(getLogs).toHaveBeenCalledWith(fresh, '', undefined, 'main', '', false);
+    getLogs.mockRestore();
+});
+
+test('re-targets the log stream when the selected node and container change', async () => {
+    const multi = {
+        metadata: {uid: 'multi-1', name: 'multi-1', namespace: 'argo'},
+        spec: {templates: []},
+        status: {
+            nodes: {
+                'multi-1-a': {id: 'multi-1-a', name: 'multi-1.a', displayName: 'a', type: 'Pod', phase: 'Succeeded'},
+                'multi-1-b': {id: 'multi-1-b', name: 'multi-1.b', displayName: 'b', type: 'Pod', phase: 'Succeeded'}
+            }
+        }
+    } as any;
+    const getLogs = jest.spyOn(services.workflows, 'getContainerLogs').mockReturnValue(of({podName: 'pod', content: 'line'}));
+    const tree = (podName: string, nodeId: string, container: string) => viewerFor(multi, podName, nodeId, container);
+
+    const {rerender} = render(tree('multi-1-a', 'multi-1-a', 'main'));
+    await waitFor(() => expect(getLogs).toHaveBeenCalledWith(multi, 'multi-1-a', 'multi-1-a', 'main', '', false));
+
+    rerender(tree('multi-1-b', 'multi-1-b', 'sidecar'));
+    await waitFor(() => expect(getLogs).toHaveBeenCalledWith(multi, 'multi-1-b', 'multi-1-b', 'sidecar', '', false));
+    getLogs.mockRestore();
+});
+
+function viewerFor(workflow: any, podName: string, nodeId: string | undefined, container: string) {
+    return (
+        <Context.Provider value={{popup: {}, navigation: {goto: jest.fn()}} as any}>
+            <WorkflowLogsViewer workflow={workflow} initialPodName={podName} initialNodeId={nodeId} container={container} archived={false} />
+        </Context.Provider>
+    );
+}

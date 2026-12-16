@@ -1,5 +1,6 @@
 import * as React from 'react';
 import {useEffect, useState} from 'react';
+import {Link} from 'react-router-dom';
 
 import {uiUrl} from '../../shared/base';
 import {ErrorNotice} from '../../shared/components/error-notice';
@@ -28,26 +29,29 @@ export function CompareRunsPanel({workflow}: {workflow: Workflow}) {
 
     const labels = workflow?.metadata?.labels || {};
     const templateLabelKey = [labelKeys.workflowTemplate, labelKeys.clusterWorkflowTemplate, labelKeys.cronWorkflow].find(key => labels[key]);
+    const templateLabelValue = templateLabelKey ? labels[templateLabelKey] : undefined;
+    const namespace = workflow.metadata.namespace;
+    const startedAt = workflow.status?.startedAt;
 
     useEffect(() => {
         let disposed = false;
         setLoaded(false);
         setError(undefined);
         setPrevious(undefined);
-        if (!templateLabelKey || !workflow.metadata.namespace) {
+        if (!templateLabelKey || !templateLabelValue || !namespace) {
             setLoaded(true);
             return;
         }
         services.workflows
-            .list(workflow.metadata.namespace, [], [`${templateLabelKey}=${labels[templateLabelKey]}`], {limit: 100})
+            .list(namespace, [], [`${templateLabelKey}=${templateLabelValue}`], {limit: 100})
             .then(list => {
                 if (disposed) {
                     return;
                 }
-                const startedAt = workflow.status?.startedAt ? new Date(workflow.status.startedAt).getTime() : Date.now();
+                const currentStartedAt = startedAt ? new Date(startedAt).getTime() : Date.now();
                 const earlier = (list.items || [])
                     .filter(item => item.metadata.uid !== workflow.metadata.uid)
-                    .filter(item => item.status?.startedAt && new Date(item.status.startedAt).getTime() <= startedAt)
+                    .filter(item => item.status?.startedAt && new Date(item.status.startedAt).getTime() <= currentStartedAt)
                     .sort((a, b) => new Date(b.status.startedAt).getTime() - new Date(a.status.startedAt).getTime());
                 setPrevious(earlier[0]);
                 setLoaded(true);
@@ -61,7 +65,7 @@ export function CompareRunsPanel({workflow}: {workflow: Workflow}) {
         return () => {
             disposed = true;
         };
-    }, [workflow.metadata.uid]);
+    }, [workflow.metadata.uid, templateLabelKey, templateLabelValue, namespace, startedAt]);
 
     const currentParameters = parametersByName(workflow);
 
@@ -83,7 +87,10 @@ export function CompareRunsPanel({workflow}: {workflow: Workflow}) {
                                 <th />
                                 <th>
                                     Previous run{' '}
-                                    <a href={uiUrl(`workflows/${previous.metadata.namespace}/${previous.metadata.name}?uid=${previous.metadata.uid}`)}>{previous.metadata.name}</a>
+                                    <Link
+                                        to={`${uiUrl(`workflows/${previous.metadata.namespace}/${previous.metadata.name}`)}?uid=${encodeURIComponent(previous.metadata.uid || '')}`}>
+                                        {previous.metadata.name}
+                                    </Link>
                                 </th>
                                 <th>This run</th>
                             </tr>

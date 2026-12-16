@@ -48,6 +48,7 @@ interface WorkflowFilterProps {
     createdAfter?: Date;
     finishedBefore?: Date;
     archiveFilter: ArchiveFilter;
+    synchronization?: '' | 'waiting';
     setArchiveFilter: (archiveFilter: ArchiveFilter) => void;
     setNamespace: (namespace: string) => void;
     setPhases: (phases: WorkflowPhase[]) => void;
@@ -70,7 +71,8 @@ export function WorkflowFilters(props: WorkflowFilterProps) {
         props.phases.length > 0,
         props.createdAfter,
         props.finishedBefore,
-        props.archiveFilter !== 'all'
+        props.archiveFilter !== 'all',
+        props.synchronization === 'waiting'
     ].filter(Boolean).length;
     const advancedFilterCount = [props.phases.length > 0, props.createdAfter, props.finishedBefore].filter(Boolean).length;
     const [showAdvancedFilters, setShowAdvancedFilters] = useState(advancedFilterCount > 0);
@@ -102,7 +104,7 @@ export function WorkflowFilters(props: WorkflowFilterProps) {
     const phaseItems = useMemo(() => {
         const phasesMap = new Map<string, number>();
         props.phaseItems.forEach(value => phasesMap.set(value, 0));
-        props.workflows.filter(wf => wf.status.phase).forEach(wf => phasesMap.set(wf.status.phase, (phasesMap.get(wf.status.phase) || 0) + 1));
+        props.workflows.filter(wf => wf.status?.phase).forEach(wf => phasesMap.set(wf.status.phase, (phasesMap.get(wf.status.phase) || 0) + 1));
         return Array.from(phasesMap).map(([name, count]) => ({name, count}));
     }, [props.workflows, props.phaseItems]);
 

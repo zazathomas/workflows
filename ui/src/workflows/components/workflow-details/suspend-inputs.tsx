@@ -1,5 +1,5 @@
 import * as React from 'react';
-import {useState} from 'react';
+import {useEffect, useState} from 'react';
 
 import {Select} from '../../../shared/components/accessible-select';
 import {Parameter} from '../../../shared/models';
@@ -13,15 +13,14 @@ interface SuspendInputProps {
 export function SuspendInputs(props: SuspendInputProps) {
     const [parameters, setParameters] = useState(props.parameters);
 
+    useEffect(() => {
+        setParameters(props.parameters);
+    }, [props.parameters]);
+
     function setParameter(key: string, value: string) {
         props.setParameter(key, value);
         setParameters(previous => {
-            return previous.map(param => {
-                if (param.name === key) {
-                    param.value = value;
-                }
-                return param;
-            });
+            return previous.map(param => (param.name === key ? {...param, value} : param));
         });
     }
 
@@ -34,7 +33,7 @@ export function SuspendInputs(props: SuspendInputProps) {
                 {parameter.description && <small style={{display: 'block', marginTop: 2, color: '#607086'}}>{parameter.description}</small>}
                 <Select
                     id={id}
-                    value={parameter.value || parameter.default}
+                    value={parameter.value ?? parameter.default ?? ''}
                     options={parameter.enum.map(value => ({
                         value,
                         title: value
@@ -52,13 +51,13 @@ export function SuspendInputs(props: SuspendInputProps) {
                 <br />
                 <label htmlFor={id}>{parameter.name}</label>
                 {parameter.description && <small style={{display: 'block', marginTop: 2, color: '#607086'}}>{parameter.description}</small>}
-                <input id={id} className='argo-field' defaultValue={parameter.value || parameter.default} onChange={event => setParameter(parameter.name, event.target.value)} />
+                <input id={id} className='argo-field' value={parameter.value ?? parameter.default ?? ''} onChange={event => setParameter(parameter.name, event.target.value)} />
             </React.Fragment>
         );
     }
 
     function renderFields(parameter: Parameter) {
-        if (parameter.enum) {
+        if (parameter.enum && parameter.enum.length > 0) {
             return renderSelectField(parameter);
         }
         return renderInputField(parameter);

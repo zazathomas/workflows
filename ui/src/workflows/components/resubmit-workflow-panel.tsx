@@ -1,4 +1,4 @@
-import React, {useContext, useState} from 'react';
+import React, {useContext, useRef, useState} from 'react';
 
 import {uiUrl} from '../../shared/base';
 import {ErrorNotice} from '../../shared/components/error-notice';
@@ -11,24 +11,30 @@ import {showReplaceWarning} from './submit-workflow-panel';
 interface Props {
     workflow: Workflow;
     isArchived: boolean;
+    isWorkflowInCluster?: boolean;
     onCancel?: () => void;
 }
 
 export function ResubmitWorkflowPanel(props: Props) {
     const {navigation, notifications} = useContext(Context);
     const [overrideParameters, setOverrideParameters] = useState(false);
-    const [workflowParameters, setWorkflowParameters] = useState<Parameter[]>(structuredClone(props.workflow.spec.arguments.parameters || []));
+    const [workflowParameters, setWorkflowParameters] = useState<Parameter[]>(structuredClone(props.workflow.spec?.arguments?.parameters || []));
     const [memoized, setMemoized] = useState(false);
     const [error, setError] = useState<Error>();
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const submittingRef = useRef(false);
 
     async function submit() {
-        if (isSubmitting) {
+        if (submittingRef.current) {
             return;
         }
+        submittingRef.current = true;
         setIsSubmitting(true);
         const parameters: ResubmitOpts['parameters'] = overrideParameters
-            ? [...workflowParameters.filter(p => getValueFromParameter(p) !== undefined).map(p => p.name + '=' + getValueFromParameter(p))]
+            ? workflowParameters
+                  .map(p => ({name: p.name, value: getValueFromParameter(p)}))
+                  .filter(({value}) => value !== undefined && value !== null && String(value) !== '')
+                  .map(({name, value}) => `${name}=${value}`)
             : [];
         const opts: ResubmitOpts = {
             parameters,
@@ -36,12 +42,14 @@ export function ResubmitWorkflowPanel(props: Props) {
         };
 
         try {
-            const submitted = props.isArchived
-                ? await services.workflows.resubmitArchived(props.workflow.metadata.uid, props.workflow.metadata.namespace, opts)
-                : await services.workflows.resubmit(props.workflow.metadata.name, props.workflow.metadata.namespace, opts);
+            const submitted =
+                props.isArchived && !props.isWorkflowInCluster
+                    ? await services.workflows.resubmitArchived(props.workflow.metadata.uid, props.workflow.metadata.namespace, opts)
+                    : await services.workflows.resubmit(props.workflow.metadata.name, props.workflow.metadata.namespace, opts);
             showReplaceWarning(notifications, submitted);
             navigation.goto(uiUrl(`workflows/${submitted.metadata.namespace}/${submitted.metadata.name}`));
         } catch (err) {
+            submittingRef.current = false;
             setError(err);
             setIsSubmitting(false);
         }

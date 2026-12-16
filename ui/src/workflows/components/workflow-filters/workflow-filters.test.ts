@@ -87,6 +87,23 @@ describe('WorkflowFilters', () => {
         expect(getByRole('button', {name: /Fewer filters/})).toHaveClass('argo-button', 'argo-button--sm');
     });
 
+    it('counts the queued-only synchronization filter as active', () => {
+        const {getByText} = render(React.createElement(WorkflowFilters, {...props, synchronization: 'waiting'}));
+
+        expect(getByText('1 active')).toHaveClass('wf-filters-container__count');
+    });
+
+    it('renders phase counts when a workflow has no status yet', () => {
+        const {getByRole} = render(
+            React.createElement(WorkflowFilters, {
+                ...props,
+                phases: ['Running'] as models.WorkflowPhase[],
+                workflows: [{metadata: {name: 'pending-status'}, spec: {}} as models.Workflow]
+            })
+        );
+        expect(getByRole('region', {name: 'Narrow the list'})).toBeInTheDocument();
+    });
+
     it('keeps advanced filters collapsed until requested', () => {
         const {getByRole, queryByLabelText} = render(React.createElement(WorkflowFilters, props));
 

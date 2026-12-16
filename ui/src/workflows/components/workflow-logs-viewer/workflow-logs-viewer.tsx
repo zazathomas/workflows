@@ -150,9 +150,15 @@ export function WorkflowLogsViewer({workflow, initialNodeId, initialPodName, con
     const storage = new ScopedLocalStorage('workflow-logs-viewer');
 
     const {popup} = useContext(Context);
-    const initialNode = initialNodeId ? workflow.status.nodes?.[initialNodeId] : undefined;
+    const initialNode = initialNodeId ? workflow.status?.nodes?.[initialNodeId] : undefined;
     const initialSelection = initialPodName || (isRunnerNode(workflow, initialNode) ? initialNode.name : '');
     const [podName, setPodName] = useState(initialSelection);
+
+    // Follow the parent when it switches nodes/containers while the drawer stays open.
+    useEffect(() => {
+        const nextNode = initialNodeId ? workflow.status?.nodes?.[initialNodeId] : undefined;
+        setPodName(initialPodName || (isRunnerNode(workflow, nextNode) ? nextNode.name : ''));
+    }, [initialNodeId, initialPodName]);
     const [selectedContainer, setContainer] = useState(container);
     const [grep, setGrep] = useState('');
     const [error, setError] = useState<Error>();
@@ -201,7 +207,7 @@ export function WorkflowLogsViewer({workflow, initialNodeId, initialPodName, con
     // node can change as a newly submitted Run reports its pods or remote steps.
     const podNamesToNodeIDs = new Map<string, string>();
     const podNames = [{value: '', label: 'All'}].concat(
-        Object.values(workflow.status.nodes || {})
+        Object.values(workflow.status?.nodes || {})
             .filter(x => x.type === 'Pod' || isRunnerNode(workflow, x))
             .map(targetNode => {
                 const {name, id, displayName} = targetNode;
@@ -215,7 +221,7 @@ export function WorkflowLogsViewer({workflow, initialNodeId, initialPodName, con
             })
     );
     const nodeId = podNamesToNodeIDs.get(podName) || (podName === initialSelection ? initialNodeId : undefined);
-    const node = workflow.status.nodes?.[nodeId];
+    const node = workflow.status?.nodes?.[nodeId];
     const remoteStep = isRunnerNode(workflow, node);
 
     useEffect(() => {
@@ -313,7 +319,8 @@ export function WorkflowLogsViewer({workflow, initialNodeId, initialPodName, con
         fetchTemplate();
     }, [node, workflow.metadata.namespace]);
 
-    let templates = (execSpec(workflow).templates || []).filter(t => !node || t.name === getTemplateNameFromNode(node));
+    const workflowSpec = workflow.status ? execSpec(workflow) : workflow.spec;
+    let templates = (workflowSpec?.templates || []).filter(t => !node || t.name === getTemplateNameFromNode(node));
 
     if (templates.length === 0 && node && node.templateRef && templateFromRef) {
         templates = [templateFromRef];
@@ -330,6 +337,10 @@ export function WorkflowLogsViewer({workflow, initialNodeId, initialPodName, con
         )
     ];
     const [candidateContainer, setCandidateContainer] = useState(container);
+    useEffect(() => {
+        setContainer(container);
+        setCandidateContainer(container);
+    }, [container]);
     const filteredTimezones = timezones.filter(tz => tz.startsWith(uiTimezone) || uiTimezone === '');
 
     async function popupJsonFieldSelector() {
@@ -509,10 +520,10 @@ export function WorkflowLogsViewer({workflow, initialNodeId, initialPodName, con
                         .
                     </>
                 )}
-                {execSpec(workflow).podGC && (
+                {workflowSpec?.podGC && (
                     <>
                         <WarningIcon /> Your pod GC settings will delete pods{' '}
-                        {execSpec(workflow).podGC.deleteDelayDuration ? `after ${execSpec(workflow).podGC.deleteDelayDuration}` : 'immediately'} on completion.
+                        {workflowSpec.podGC.deleteDelayDuration ? `after ${workflowSpec.podGC.deleteDelayDuration}` : 'immediately'} on completion.
                     </>
                 )}{' '}
                 Logs may not appear for pods that are deleted unless you have{' '}
@@ -529,8 +540,8 @@ export function WorkflowLogsViewer({workflow, initialNodeId, initialPodName, con
                             },
                             workflow,
                             status: {
-                                startedAt: workflow.status.startedAt,
-                                finishedAt: workflow.status.finishedAt
+                                startedAt: workflow.status?.startedAt,
+                                finishedAt: workflow.status?.finishedAt
                             }
                         }}
                         scope='pod-logs'

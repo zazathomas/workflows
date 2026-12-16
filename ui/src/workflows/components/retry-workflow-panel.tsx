@@ -1,4 +1,4 @@
-import React, {useContext, useState} from 'react';
+import React, {useContext, useRef, useState} from 'react';
 
 import {uiUrl} from '../../shared/base';
 import {ErrorNotice} from '../../shared/components/error-notice';
@@ -19,23 +19,28 @@ export function RetryWorkflowPanel(props: Props) {
     const {navigation, notifications} = useContext(Context);
     const [overrideParameters, setOverrideParameters] = useState(false);
     const [restartSuccessful, setRestartSuccessful] = useState(false);
-    const [workflowParameters, setWorkflowParameters] = useState<Parameter[]>(structuredClone(props.workflow.spec.arguments.parameters || []));
+    const [workflowParameters, setWorkflowParameters] = useState<Parameter[]>(structuredClone(props.workflow.spec?.arguments?.parameters || []));
     const [nodeFieldSelector, setNodeFieldSelector] = useState('');
     const [error, setError] = useState<Error>();
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const submittingRef = useRef(false);
 
     async function submit() {
-        if (isSubmitting) {
+        if (submittingRef.current) {
             return;
         }
+        submittingRef.current = true;
         setIsSubmitting(true);
         const parameters: RetryOpts['parameters'] = overrideParameters
-            ? [...workflowParameters.filter(p => getValueFromParameter(p) !== undefined).map(p => p.name + '=' + getValueFromParameter(p))]
+            ? workflowParameters
+                  .map(p => ({name: p.name, value: getValueFromParameter(p)}))
+                  .filter(({value}) => value !== undefined && value !== null && String(value) !== '')
+                  .map(({name, value}) => `${name}=${value}`)
             : [];
         const opts: RetryOpts = {
             parameters,
             restartSuccessful,
-            nodeFieldSelector
+            nodeFieldSelector: nodeFieldSelector.trim()
         };
 
         try {
@@ -46,6 +51,7 @@ export function RetryWorkflowPanel(props: Props) {
             showReplaceWarning(notifications, submitted);
             navigation.goto(uiUrl(`workflows/${submitted.metadata.namespace}/${submitted.metadata.name}#`));
         } catch (err) {
+            submittingRef.current = false;
             setError(err);
             setIsSubmitting(false);
         }

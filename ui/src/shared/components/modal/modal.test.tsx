@@ -64,12 +64,12 @@ describe('Modal', () => {
         const dialog = screen.getByRole('dialog');
         dialog.getBoundingClientRect = () => ({left: 0, top: 0, right: 100, bottom: 100, width: 100, height: 100, x: 0, y: 0, toJSON: () => ({})}) as DOMRect;
 
-        fireEvent.pointerDown(dialog, {clientX: 200, clientY: 200, button: 0});
-        fireEvent.pointerUp(document, {clientX: 200, clientY: 200});
+        fireEvent(dialog, new MouseEvent('pointerdown', {bubbles: true, clientX: 200, clientY: 200, button: 0}));
+        fireEvent(document, new MouseEvent('pointerup', {bubbles: true, clientX: 200, clientY: 200}));
         expect(dismiss).toHaveBeenCalledTimes(1);
 
-        fireEvent.pointerDown(dialog, {clientX: 200, clientY: 200, button: 0});
-        fireEvent.pointerUp(document, {clientX: 200, clientY: 200});
+        fireEvent(dialog, new MouseEvent('pointerdown', {bubbles: true, clientX: 200, clientY: 200, button: 0}));
+        fireEvent(document, new MouseEvent('pointerup', {bubbles: true, clientX: 200, clientY: 200}));
         expect(dismiss).toHaveBeenCalledTimes(1);
     });
 

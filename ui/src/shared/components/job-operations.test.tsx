@@ -7,6 +7,7 @@ import {JobOperations} from './job-operations';
 jest.mock('../services/requests');
 
 afterEach(() => {
+    jest.clearAllMocks();
     jest.restoreAllMocks();
 });
 

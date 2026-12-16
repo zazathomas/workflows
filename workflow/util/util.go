@@ -284,7 +284,7 @@ func ApplySubmitOpts(wf *wfv1.Workflow, opts *wfv1.SubmitOpts) error {
 	if opts.Annotations != "" {
 		passedAnnotations, err := cmdutil.ParseLabels(opts.Annotations)
 		if err != nil {
-			return fmt.Errorf("expected Annotations of the form: NAME1=VALUE2,NAME2=VALUE2. Received: %s: %w", opts.Labels, err)
+			return fmt.Errorf("expected Annotations of the form: NAME1=VALUE2,NAME2=VALUE2. Received: %s: %w", opts.Annotations, err)
 		}
 		maps.Copy(wfAnnotations, passedAnnotations)
 	}

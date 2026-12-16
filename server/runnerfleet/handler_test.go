@@ -933,6 +933,58 @@ func TestStreamRemoteLogsCapsStreams(t *testing.T) {
 	assert.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 }
 
+func TestLogHubUnsubscribeIsIdempotent(t *testing.T) {
+	b := newLogBroker("line\n", 64, 0)
+	b.block = make(chan struct{})
+	defer close(b.block)
+	ep := logEndpoint(t, b)
+	hub := newRemoteLogHub()
+	s1, unsub1 := hub.subscribe(ep, "wf-uid-1", "mixed.remote", 0, false, 5*time.Millisecond, 5*time.Millisecond)
+	s2, unsub2 := hub.subscribe(ep, "wf-uid-1", "mixed.remote", 0, false, 5*time.Millisecond, 5*time.Millisecond)
+	require.Same(t, s1, s2)
+
+	unsub1()
+	unsub1()
+	s1.mu.Lock()
+	viewers := s1.viewers
+	closed := s1.closed
+	s1.mu.Unlock()
+	assert.Equal(t, 1, viewers, "a second unsubscribe must not decrement another viewer")
+	assert.False(t, closed, "the remaining viewer's stream must stay open")
+
+	unsub2()
+	s1.mu.Lock()
+	viewers = s1.viewers
+	closed = s1.closed
+	s1.mu.Unlock()
+	assert.Equal(t, 0, viewers)
+	assert.True(t, closed)
+}
+
+func TestLogHubBoundsBufferedData(t *testing.T) {
+	s := &sharedLogStream{notify: make(chan struct{})}
+	old := strings.Repeat("a", 100)
+	chunk := strings.Repeat("b", maxLogBufferBytes-50)
+	s.mu.Lock()
+	s.appendDataLocked([]byte(old))
+	s.appendDataLocked([]byte(chunk))
+	s.mu.Unlock()
+	require.Len(t, s.data, maxLogBufferBytes)
+	assert.EqualValues(t, 1, s.generation)
+	assert.Equal(t, old[50:]+chunk, string(s.data))
+	_, _, _, rewound, _, _ := s.snapshot(0, 10)
+	assert.True(t, rewound, "trimming the buffer must make existing viewers rewind")
+
+	s = &sharedLogStream{notify: make(chan struct{})}
+	big := strings.Repeat("c", maxLogBufferBytes+25)
+	s.mu.Lock()
+	s.appendDataLocked([]byte(big))
+	s.mu.Unlock()
+	require.Len(t, s.data, maxLogBufferBytes)
+	assert.EqualValues(t, 1, s.generation)
+	assert.Equal(t, big[25:], string(s.data))
+}
+
 // TestStreamRemoteLogsBacksOffEmptyPolls covers P2: while the broker has nothing new
 // the poll delay doubles up to the maximum, and the first output resets it.
 func TestStreamRemoteLogsBacksOffEmptyPolls(t *testing.T) {

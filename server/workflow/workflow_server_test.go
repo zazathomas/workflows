@@ -453,7 +453,10 @@ const workflowtmpl = `
   "kind": "WorkflowTemplate",
   "metadata": {
     "name": "workflow-template-whalesay-template",
-    "namespace": "workflows"
+    "namespace": "workflows",
+    "labels": {
+      "workflows.argoproj.io/controller-instanceid": "my-instanceid"
+    }
   },
   "spec": {
 	"workflowMetadata": {
@@ -503,7 +506,10 @@ const cronwf = `
   "kind": "CronWorkflow",
   "metadata": {
     "name": "hello-world",
-	"namespace": "workflows"
+	"namespace": "workflows",
+    "labels": {
+      "workflows.argoproj.io/controller-instanceid": "my-instanceid"
+    }
   },
   "spec": {
     "schedules": ["* * * * *"],
@@ -539,7 +545,10 @@ const clusterworkflowtmpl = `
   "apiVersion": "argoproj.io/v1alpha1",
   "kind": "ClusterWorkflowTemplate",
   "metadata": {
-    "name": "cluster-workflow-template-whalesay-template"
+    "name": "cluster-workflow-template-whalesay-template",
+    "labels": {
+      "workflows.argoproj.io/controller-instanceid": "my-instanceid"
+    }
   },
   "spec": {
 	"workflowMetadata": {
@@ -1089,6 +1098,72 @@ func TestSubmitWorkflowFromResource(t *testing.T) {
 		assert.Contains(t, wf.Labels, common.LabelKeyCreator)
 		assert.Equal(t, userEmailLabel, wf.Labels[common.LabelKeyCreatorEmail])
 	})
+	t.Run("InvalidSubmitOptionsAreInvalidArgument", func(t *testing.T) {
+		cases := map[string]*v1alpha1.SubmitOpts{
+			"labels":      {Labels: "missing-equals"},
+			"annotations": {Annotations: "missing-equals"},
+			"parameters":  {Parameters: []string{"message"}},
+		}
+		for name, opts := range cases {
+			t.Run(name, func(t *testing.T) {
+				_, err := server.SubmitWorkflow(ctx, &workflowpkg.WorkflowSubmitRequest{
+					Namespace:     "workflows",
+					ResourceKind:  "workflowtemplate",
+					ResourceName:  "workflow-template-whalesay-template",
+					SubmitOptions: opts,
+				})
+				require.Error(t, err)
+				assert.Equal(t, codes.InvalidArgument, status.Code(err), "%v", err)
+			})
+		}
+	})
+}
+
+func TestSubmitWorkflowRejectsResourcesFromAnotherInstance(t *testing.T) {
+	otherLabels := map[string]string{common.LabelKeyControllerInstanceID: "other-instanceid"}
+	cases := []struct {
+		name     string
+		template runtime.Object
+		kind     string
+		resource string
+	}{
+		{
+			name:     "WorkflowTemplate from another instance",
+			template: &v1alpha1.WorkflowTemplate{ObjectMeta: metav1.ObjectMeta{Namespace: "test-ns", Name: "tpl", Labels: otherLabels}},
+			kind:     "WorkflowTemplate",
+			resource: "tpl",
+		},
+		{
+			name:     "WorkflowTemplate without instance label",
+			template: &v1alpha1.WorkflowTemplate{ObjectMeta: metav1.ObjectMeta{Namespace: "test-ns", Name: "tpl"}},
+			kind:     "WorkflowTemplate",
+			resource: "tpl",
+		},
+		{
+			name:     "ClusterWorkflowTemplate from another instance",
+			template: &v1alpha1.ClusterWorkflowTemplate{ObjectMeta: metav1.ObjectMeta{Name: "tpl", Labels: otherLabels}},
+			kind:     "ClusterWorkflowTemplate",
+			resource: "tpl",
+		},
+		{
+			name:     "CronWorkflow from another instance",
+			template: &v1alpha1.CronWorkflow{ObjectMeta: metav1.ObjectMeta{Namespace: "test-ns", Name: "tpl", Labels: otherLabels}},
+			kind:     "CronWorkflow",
+			resource: "tpl",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			server, ctx := getWorkflowServerWithArtifacts(t, tc.template, nil)
+			_, err := server.SubmitWorkflow(ctx, &workflowpkg.WorkflowSubmitRequest{
+				Namespace:    "test-ns",
+				ResourceKind: tc.kind,
+				ResourceName: tc.resource,
+			})
+			require.Error(t, err)
+			assert.Equal(t, codes.NotFound, status.Code(err), "%v", err)
+		})
+	}
 }
 
 // TestSubmitWorkflowWithArtifactOverride tests artifact override functionality during workflow submission

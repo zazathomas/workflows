@@ -181,6 +181,9 @@ func matchLabelKeyPattern(key string) bool {
 }
 
 func (w *archivedWorkflowServer) ListArchivedWorkflowLabelValues(ctx context.Context, req *workflowarchivepkg.ListArchivedWorkflowLabelValuesRequest) (*wfv1.LabelValues, error) {
+	if req.ListOptions == nil {
+		return nil, sutils.ToStatusError(fmt.Errorf("listOptions is required"), codes.InvalidArgument)
+	}
 	options := req.ListOptions
 
 	requirements, err := labels.ParseToRequirements(options.LabelSelector)
@@ -234,7 +237,12 @@ func (w *archivedWorkflowServer) ResubmitArchivedWorkflow(ctx context.Context, r
 	}
 	creator.LabelCreator(ctx, newWF)
 
-	created, err := util.SubmitWorkflow(ctx, wfClient.ArgoprojV1alpha1().Workflows(req.Namespace), wfClient, req.Namespace, newWF, w.wfDefaults, &wfv1.SubmitOpts{})
+	namespace := req.Namespace
+	if namespace == "" {
+		namespace = wf.Namespace
+	}
+	newWF.Namespace = namespace
+	created, err := util.SubmitWorkflow(ctx, wfClient.ArgoprojV1alpha1().Workflows(namespace), wfClient, namespace, newWF, w.wfDefaults, &wfv1.SubmitOpts{})
 	if err != nil {
 		return nil, sutils.ToStatusError(err, codes.Internal)
 	}
@@ -258,8 +266,12 @@ func (w *archivedWorkflowServer) RetryArchivedWorkflow(ctx context.Context, req 
 		return nil, sutils.ToStatusError(err, codes.Internal)
 	}
 	oriUID := wf.UID
+	namespace := req.Namespace
+	if namespace == "" {
+		namespace = wf.Namespace
+	}
 
-	_, err = wfClient.ArgoprojV1alpha1().Workflows(req.Namespace).Get(ctx, wf.Name, metav1.GetOptions{})
+	_, err = wfClient.ArgoprojV1alpha1().Workflows(namespace).Get(ctx, wf.Name, metav1.GetOptions{})
 	if apierr.IsNotFound(err) {
 		var podsToDelete []string
 		wf, podsToDelete, err = util.FormulateRetryWorkflow(ctx, wf, req.RestartSuccessful, req.NodeFieldSelector, req.Parameters)
@@ -285,7 +297,8 @@ func (w *archivedWorkflowServer) RetryArchivedWorkflow(ctx context.Context, req 
 
 		wf.ResourceVersion = ""
 		wf.UID = ""
-		result, createErr := wfClient.ArgoprojV1alpha1().Workflows(req.Namespace).Create(ctx, wf, metav1.CreateOptions{})
+		wf.Namespace = namespace
+		result, createErr := wfClient.ArgoprojV1alpha1().Workflows(namespace).Create(ctx, wf, metav1.CreateOptions{})
 		if createErr != nil {
 			return nil, sutils.ToStatusError(createErr, codes.Internal)
 		}

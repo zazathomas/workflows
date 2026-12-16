@@ -1306,6 +1306,12 @@ func TestApplySubmitOpts(t *testing.T) {
 	t.Run("InvalidLabels", func(t *testing.T) {
 		require.Error(t, ApplySubmitOpts(&wfv1.Workflow{}, &wfv1.SubmitOpts{Labels: "a"}))
 	})
+	t.Run("InvalidAnnotations", func(t *testing.T) {
+		err := ApplySubmitOpts(&wfv1.Workflow{}, &wfv1.SubmitOpts{Labels: "label=ok", Annotations: "bad-annotation"})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "bad-annotation")
+		assert.NotContains(t, err.Error(), "label=ok")
+	})
 	t.Run("Labels", func(t *testing.T) {
 		wf := &wfv1.Workflow{}
 		err := ApplySubmitOpts(wf, &wfv1.SubmitOpts{Labels: "a=1,b=1"})

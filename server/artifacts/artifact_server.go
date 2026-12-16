@@ -10,6 +10,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"path"
 	"strings"
 
@@ -85,9 +86,12 @@ func (a *ArtifactServer) UploadInputArtifact(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	// Parse path: /upload-artifacts/{namespace}/{workflowTemplateName}/{artifactName}
-	requestPath := strings.SplitN(r.URL.Path, "/", 5)
-	if len(requestPath) < 5 {
+	// Parse path: /upload-artifacts/{namespace}/{workflowTemplateName}/{artifactName}.
+	// Split the escaped path before unescaping so an encoded slash stays inside
+	// its segment and cannot shift the route indices or be smuggled into a namespace.
+	requestPath, pathErr := escapedPathSegments(r)
+	if pathErr != nil || len(requestPath) != 5 ||
+		!validRouteSegment(requestPath[2]) || !validRouteSegment(requestPath[3]) || !validRouteSegment(requestPath[4]) {
 		http.Error(w, "Invalid path. Expected: /upload-artifacts/{namespace}/{workflowTemplateName}/{artifactName}", http.StatusBadRequest)
 		return
 	}
@@ -133,7 +137,11 @@ func (a *ArtifactServer) UploadInputArtifact(w http.ResponseWriter, r *http.Requ
 	wfClient := auth.GetWfClient(ctx)
 	wfTemplate, err := wfClient.ArgoprojV1alpha1().WorkflowTemplates(namespace).Get(ctx, workflowTemplateName, metav1.GetOptions{})
 	if err != nil {
-		http.Error(w, fmt.Sprintf("Failed to get WorkflowTemplate %s/%s: %v", namespace, workflowTemplateName, err), http.StatusNotFound)
+		a.logger.WithError(err).WithFields(logging.Fields{
+			"namespace":            namespace,
+			"workflowTemplateName": workflowTemplateName,
+		}).Warn(ctx, "Failed to get WorkflowTemplate for artifact upload")
+		http.Error(w, http.StatusText(http.StatusNotFound), http.StatusNotFound)
 		return
 	}
 	if validateErr := a.instanceIDService.Validate(wfTemplate); validateErr != nil {
@@ -165,13 +173,13 @@ func (a *ArtifactServer) UploadInputArtifact(w http.ResponseWriter, r *http.Requ
 			http.Error(w, http.StatusText(http.StatusRequestEntityTooLarge), http.StatusRequestEntityTooLarge)
 			return
 		}
-		http.Error(w, "Failed to parse multipart form: "+parseErr.Error(), http.StatusBadRequest)
+		http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
 		return
 	}
 
 	file, header, err := r.FormFile("file")
 	if err != nil {
-		http.Error(w, "Failed to get file from form: "+err.Error(), http.StatusBadRequest)
+		http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
 		return
 	}
 	defer file.Close()
@@ -238,14 +246,15 @@ func (a *ArtifactServer) UploadInputArtifact(w http.ResponseWriter, r *http.Requ
 	// Replace the key with uploaded file path under uploads/
 	newKey := fmt.Sprintf("uploads/%s/%s/%s", namespace, uploadUUID, sanitizedFilename)
 	if validateErr := sutils.ValidateUploadedArtifactKey(namespace, newKey); validateErr != nil {
-		a.serverInternalError(ctx, fmt.Errorf("generated artifact key failed self-validation: %w", validateErr), w)
+		a.logger.WithError(validateErr).WithField("filename", header.Filename).Debug(ctx, "Rejected invalid upload filename")
+		a.httpBadRequestError(w)
 		return
 	}
 
 	// Create a copy of the artifact for uploading (using artifactCopy which has resolved location)
 	outputArtifact := artifactCopy.DeepCopy()
 	if setErr := outputArtifact.SetKey(newKey); setErr != nil {
-		http.Error(w, fmt.Sprintf("Failed to set artifact key: %v", setErr), http.StatusInternalServerError)
+		a.serverInternalError(ctx, setErr, w)
 		return
 	}
 
@@ -258,13 +267,13 @@ func (a *ArtifactServer) UploadInputArtifact(w http.ResponseWriter, r *http.Requ
 	kubeClient := auth.GetKubeClient(ctx)
 	driver, err := a.artDriverFactory(ctx, outputArtifact, resources{kubeClient, namespace})
 	if err != nil {
-		http.Error(w, fmt.Sprintf("Failed to create artifact driver: %v", err), http.StatusInternalServerError)
+		a.serverInternalError(ctx, err, w)
 		return
 	}
 
 	// Upload using SaveStream
 	if err := driver.SaveStream(ctx, file, outputArtifact); err != nil {
-		http.Error(w, fmt.Sprintf("Failed to save artifact: %v", err), http.StatusInternalServerError)
+		a.serverInternalError(ctx, err, w)
 		return
 	}
 
@@ -308,16 +317,35 @@ func (a *ArtifactServer) GetArtifactFile(w http.ResponseWriter, r *http.Request)
 		fileNameFirstIndex  = 8
 	)
 
-	var fileName *string
-	requestPath := strings.Split(r.URL.Path, "/")
-	if len(requestPath) >= fileNameFirstIndex+1 { // they included a file path in the URL (not just artifact name)
-		joined := strings.Join(requestPath[fileNameFirstIndex:], "/")
-		// sanitize file name
-		cleanedPath := path.Clean(joined)
-		fileName = &cleanedPath
-	} else if len(requestPath) < artifactNameIndex+1 {
+	requestPath, pathErr := escapedPathSegments(r)
+	if pathErr != nil || len(requestPath) < artifactNameIndex+1 {
 		a.httpBadRequestError(w)
 		return
+	}
+	for _, index := range []int{namespaceIndex, archiveDiscrimIndex, idIndex, nodeIDIndex, directionIndex, artifactNameIndex} {
+		if !validRouteSegment(requestPath[index]) {
+			a.httpBadRequestError(w)
+			return
+		}
+	}
+
+	var fileName *string
+	if len(requestPath) >= fileNameFirstIndex+1 { // they included a file path in the URL (not just artifact name)
+		fileSegments := requestPath[fileNameFirstIndex:]
+		for _, segment := range fileSegments {
+			if !validFilePathSegment(segment) {
+				a.httpBadRequestError(w)
+				return
+			}
+		}
+		joined := strings.Join(fileSegments, "/")
+		// sanitize file name
+		cleanedPath := path.Clean(joined)
+		if cleanedPath == ".." || strings.HasPrefix(cleanedPath, "../") {
+			a.httpBadRequestError(w)
+			return
+		}
+		fileName = &cleanedPath
 	}
 
 	namespace := requestPath[namespaceIndex]
@@ -387,6 +415,10 @@ func (a *ArtifactServer) GetArtifactFile(w http.ResponseWriter, r *http.Request)
 			a.unauthorizedError(w)
 			return
 		}
+		if err = a.hydrator.Hydrate(ctx, wf); err != nil {
+			a.serverInternalError(ctx, err, w)
+			return
+		}
 	default:
 		a.httpBadRequestError(w)
 		return
@@ -396,7 +428,7 @@ func (a *ArtifactServer) GetArtifactFile(w http.ResponseWriter, r *http.Request)
 
 	artifact, driver, err := a.getArtifactAndDriver(ctx, nodeID, artifactName, isInput, wf, fileName)
 	if err != nil {
-		a.serverInternalError(ctx, err, w)
+		a.httpFromError(ctx, err, w)
 		return
 	}
 
@@ -411,7 +443,7 @@ func (a *ArtifactServer) GetArtifactFile(w http.ResponseWriter, r *http.Request)
 			}
 		}
 		if driverDir {
-			http.Redirect(w, r, r.URL.String()+"/", http.StatusTemporaryRedirect)
+			http.Redirect(w, r, redirectLocation(r.URL, "/"), http.StatusTemporaryRedirect)
 			return
 		}
 	}
@@ -432,12 +464,16 @@ func (a *ArtifactServer) GetArtifactFile(w http.ResponseWriter, r *http.Request)
 		key, _ := artifact.GetKey()
 		for _, object := range objects {
 			// object is prefixed by the key, we must trim it
-			dir, file := path.Split(strings.TrimPrefix(object, key+"/"))
+			rel, ok := relativeObjectPath(object, key)
+			if !ok {
+				continue
+			}
+			dir, file := path.Split(rel)
 
 			// if dir is empty string, we are in the root dir
 			// we found in index.html, abort and redirect there
 			if dir == "" && file == "index.html" {
-				w.Header().Set("Location", r.URL.String()+"index.html")
+				w.Header().Set("Location", redirectLocation(r.URL, "index.html"))
 				w.WriteHeader(http.StatusTemporaryRedirect)
 				return
 			}
@@ -478,7 +514,11 @@ func (a *ArtifactServer) renderDirectoryListing(objects []string, key string) ([
 
 	for _, object := range objects {
 		// object is prefixed the key, we must trim it
-		dir, file := path.Split(strings.TrimPrefix(object, key+"/"))
+		rel, ok := relativeObjectPath(object, key)
+		if !ok {
+			continue
+		}
+		dir, file := path.Split(rel)
 
 		// if dir is empty string, we are in the root dir
 		switch {
@@ -500,8 +540,10 @@ func (a *ArtifactServer) renderDirectoryListing(objects []string, key string) ([
 }
 
 func (a *ArtifactServer) getArtifact(w http.ResponseWriter, r *http.Request, isInput bool) {
-	requestPath := strings.SplitN(r.URL.Path, "/", 6)
-	if len(requestPath) != 6 {
+	requestPath, pathErr := escapedPathSegments(r)
+	if pathErr != nil || len(requestPath) != 6 ||
+		!validRouteSegment(requestPath[2]) || !validRouteSegment(requestPath[3]) ||
+		!validRouteSegment(requestPath[4]) || !validRouteSegment(requestPath[5]) {
 		a.httpBadRequestError(w)
 		return
 	}
@@ -531,7 +573,7 @@ func (a *ArtifactServer) getArtifact(w http.ResponseWriter, r *http.Request, isI
 	}
 	art, driver, err := a.getArtifactAndDriver(ctx, nodeID, artifactName, isInput, wf, nil)
 	if err != nil {
-		a.serverInternalError(ctx, err, w)
+		a.httpFromError(ctx, err, w)
 		return
 	}
 
@@ -553,8 +595,9 @@ func (a *ArtifactServer) GetInputArtifactByUID(w http.ResponseWriter, r *http.Re
 
 //nolint:contextcheck
 func (a *ArtifactServer) getArtifactByUID(w http.ResponseWriter, r *http.Request, isInput bool) {
-	requestPath := strings.SplitN(r.URL.Path, "/", 5)
-	if len(requestPath) != 5 {
+	requestPath, pathErr := escapedPathSegments(r)
+	if pathErr != nil || len(requestPath) != 5 ||
+		!validRouteSegment(requestPath[2]) || !validRouteSegment(requestPath[3]) || !validRouteSegment(requestPath[4]) {
 		a.httpBadRequestError(w)
 		return
 	}
@@ -585,9 +628,13 @@ func (a *ArtifactServer) getArtifactByUID(w http.ResponseWriter, r *http.Request
 		a.unauthorizedError(w)
 		return
 	}
+	if err = a.hydrator.Hydrate(ctx, wf); err != nil {
+		a.serverInternalError(ctx, err, w)
+		return
+	}
 	art, driver, err := a.getArtifactAndDriver(ctx, nodeID, artifactName, isInput, wf, nil)
 	if err != nil {
-		a.serverInternalError(ctx, err, w)
+		a.httpFromError(ctx, err, w)
 		return
 	}
 
@@ -686,7 +733,7 @@ func (a *ArtifactServer) getArtifactAndDriver(ctx context.Context, nodeID, artif
 		art = nodeStatus.Outputs.GetArtifactByName(artifactName)
 	}
 	if art == nil {
-		return nil, nil, fmt.Errorf("artifact not found: %s, isInput=%t, Workflow Status=%+v", artifactName, isInput, wf.Status)
+		return nil, nil, argoerrors.Errorf(argoerrors.CodeNotFound, "artifact %q not found (isInput=%t)", artifactName, isInput)
 	}
 
 	// Artifact Location can be defined in various places:
@@ -775,9 +822,8 @@ func (a *ArtifactServer) returnArtifact(ctx context.Context, w http.ResponseWrit
 
 	_, err = io.Copy(w, stream)
 	if err != nil {
-		errStr := fmt.Sprintf("failed to stream artifact: %v", err)
-		http.Error(w, errStr, http.StatusInternalServerError)
-		return errors.New(errStr)
+		logger.WithError(err).Error(ctx, "Failed to stream artifact")
+		return errors.New("failed to stream artifact")
 	}
 	w.WriteHeader(http.StatusOK)
 	return nil
@@ -809,4 +855,64 @@ func (a *ArtifactServer) validateAccess(ctx context.Context, wf *wfv1.Workflow) 
 		return status.Error(codes.PermissionDenied, "permission denied")
 	}
 	return nil
+}
+
+// escapedPathSegments splits the escaped request path into segments and only
+// then unescapes each segment. Splitting before unescaping keeps an encoded
+// slash inside the segment so callers can reject it instead of letting it shift
+// route indices.
+func escapedPathSegments(r *http.Request) ([]string, error) {
+	rawSegments := strings.Split(r.URL.EscapedPath(), "/")
+	segments := make([]string, len(rawSegments))
+	for i, raw := range rawSegments {
+		segment, err := url.PathUnescape(raw)
+		if err != nil {
+			return nil, fmt.Errorf("invalid path segment encoding")
+		}
+		segments[i] = segment
+	}
+	return segments, nil
+}
+
+// validRouteSegment reports whether a fixed route segment is safe to use as a
+// namespace, resource name, id, or artifact name. It rejects empty segments,
+// traversal, encoded separators, and NUL bytes.
+func validRouteSegment(segment string) bool {
+	if segment == "" || segment == "." || segment == ".." {
+		return false
+	}
+	return !strings.ContainsAny(segment, "/\\\x00")
+}
+
+// validFilePathSegment reports whether one file-path segment is safe to append
+// to an artifact key. Empty segments are allowed for directory trailing slashes
+// and "." is cleaned by path.Clean; traversal and separators are rejected.
+func validFilePathSegment(segment string) bool {
+	if segment == ".." {
+		return false
+	}
+	return !strings.ContainsAny(segment, "/\\\x00")
+}
+
+// relativeObjectPath trims the artifact key prefix from an object key and
+// reports whether the object actually lives under key+"/".
+func relativeObjectPath(object, key string) (string, bool) {
+	key = strings.TrimSuffix(key, "/")
+	if key == "" {
+		return object, true
+	}
+	rel, ok := strings.CutPrefix(object, key+"/")
+	if !ok || rel == "" {
+		return "", false
+	}
+	return rel, true
+}
+
+// redirectLocation builds a redirect target that preserves the query string.
+func redirectLocation(u *url.URL, suffix string) string {
+	location := u.Path + suffix
+	if u.RawQuery != "" {
+		location += "?" + u.RawQuery
+	}
+	return location
 }

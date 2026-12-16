@@ -50,9 +50,13 @@ export function ReportFilters({namespace, labels, onChange}: ReportFiltersProps)
         setLabel(labelKeyCronWorkflow, value);
     }
 
-    const nonEmptyLabels = labels.filter(label => typeof label === 'string' && label.trim() !== '');
-    const hasPhaseFilter = nonEmptyLabels.some(label => label.startsWith(phasePrefix) && label.slice(phasePrefix.length) !== '');
-    const activeFilterCount = nonEmptyLabels.filter(label => !label.startsWith(phasePrefix)).length + (hasPhaseFilter ? 1 : 0);
+    const activeFilterCount = new Set(
+        labels.filter(label => {
+            const value = typeof label === 'string' ? label.trim() : '';
+            if (!value) return false;
+            return !value.startsWith(phasePrefix) || value.slice(phasePrefix.length).trim() !== '';
+        })
+    ).size;
 
     return (
         <section className='filter-bar' aria-labelledby='report-filters-heading'>

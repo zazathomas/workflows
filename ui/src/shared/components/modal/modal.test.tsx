@@ -1,5 +1,5 @@
-import {fireEvent, render, screen} from '@testing-library/react';
-import React from 'react';
+import {fireEvent, render, screen, waitFor} from '@testing-library/react';
+import React, {useState} from 'react';
 
 import {Modal} from './modal';
 
@@ -52,5 +52,71 @@ describe('Modal', () => {
 
         const dialog = screen.getByRole('dialog', {hidden: false});
         expect(dialog).toHaveAttribute('open');
+    });
+
+    it('dismisses once on outside pointer down and up in the fallback', () => {
+        const dismiss = jest.fn();
+        render(
+            <Modal title='Feedback' dismiss={dismiss}>
+                <p>Body copy</p>
+            </Modal>
+        );
+        const dialog = screen.getByRole('dialog');
+        dialog.getBoundingClientRect = () => ({left: 0, top: 0, right: 100, bottom: 100, width: 100, height: 100, x: 0, y: 0, toJSON: () => ({})}) as DOMRect;
+
+        fireEvent.pointerDown(dialog, {clientX: 200, clientY: 200, button: 0});
+        fireEvent.pointerUp(document, {clientX: 200, clientY: 200});
+        expect(dismiss).toHaveBeenCalledTimes(1);
+
+        fireEvent.pointerDown(dialog, {clientX: 200, clientY: 200, button: 0});
+        fireEvent.pointerUp(document, {clientX: 200, clientY: 200});
+        expect(dismiss).toHaveBeenCalledTimes(1);
+    });
+
+    it('only dismisses the topmost stacked fallback modal on Escape', () => {
+        const dismissFirst = jest.fn();
+        const dismissSecond = jest.fn();
+        render(
+            <>
+                <Modal title='First' dismiss={dismissFirst}>
+                    <p>First</p>
+                </Modal>
+                <Modal title='Second' dismiss={dismissSecond}>
+                    <p>Second</p>
+                </Modal>
+            </>
+        );
+
+        fireEvent.keyDown(document, {key: 'Escape'});
+        expect(dismissFirst).not.toHaveBeenCalled();
+        expect(dismissSecond).toHaveBeenCalledTimes(1);
+
+        fireEvent.keyDown(document, {key: 'Escape'});
+        expect(dismissSecond).toHaveBeenCalledTimes(1);
+    });
+
+    it('restores focus to the opener when closed in the fallback', async () => {
+        function Harness() {
+            const [open, setOpen] = useState(false);
+            return (
+                <>
+                    <button type='button' onClick={() => setOpen(true)}>
+                        Open modal
+                    </button>
+                    {open && (
+                        <Modal title='Focus' dismiss={() => setOpen(false)}>
+                            <p>Body</p>
+                        </Modal>
+                    )}
+                </>
+            );
+        }
+        render(<Harness />);
+        const trigger = screen.getByRole('button', {name: 'Open modal'});
+        trigger.focus();
+        fireEvent.click(trigger);
+        expect(screen.getByRole('button', {name: 'Close dialog'})).toHaveFocus();
+        fireEvent.click(screen.getByRole('button', {name: 'Close dialog'}));
+        await waitFor(() => expect(trigger).toHaveFocus());
     });
 });

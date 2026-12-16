@@ -101,9 +101,7 @@ export function JobOperations({namespace, kind, name}: {namespace: string; kind:
                 </>
             ) : (
                 <p role={preview === null ? 'alert' : undefined}>
-                    {preview === null
-                        ? `Preview unavailable. ${previewError || 'Capacity and activity are unknown.'}`
-                        : 'Checking policy…'}
+                    {preview === null ? `Preview unavailable. ${previewError || 'Capacity and activity are unknown.'}` : 'Checking policy…'}
                 </p>
             )}
             <button type='button' className='argo-button argo-button--secondary' onClick={refresh}>

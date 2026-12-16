@@ -12,8 +12,14 @@ function safeRedirectPath(raw: string | null): string | undefined {
     if (!raw) {
         return undefined;
     }
-    if (!raw.startsWith('/') || raw.startsWith('//') || raw.includes('\\') || /[\u0000-\u001f\u007f]/.test(raw)) {
+    if (!raw.startsWith('/') || raw.startsWith('//') || raw.includes('\\')) {
         return undefined;
+    }
+    for (let i = 0; i < raw.length; i++) {
+        const code = raw.charCodeAt(i);
+        if (code <= 0x1f || code === 0x7f) {
+            return undefined;
+        }
     }
     return raw;
 }

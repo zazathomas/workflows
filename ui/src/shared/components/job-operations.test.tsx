@@ -28,8 +28,9 @@ test('warns when capacity is zero and handles a zero requested semaphore', async
 
 test('surfaces a forbidden preview error and retries', async () => {
     const get = requests.get as jest.Mock;
-    get.mockRejectedValueOnce({status: 403, response: {body: {message: 'operator permission required'}}})
-        .mockResolvedValueOnce({body: {policy: 'queue', requested: 1, capacity: 4, active: 0}});
+    get.mockRejectedValueOnce({status: 403, response: {body: {message: 'operator permission required'}}}).mockResolvedValueOnce({
+        body: {policy: 'queue', requested: 1, capacity: 4, active: 0}
+    });
 
     render(<JobOperations namespace='argo' kind='WorkflowTemplate' name='job' />);
 

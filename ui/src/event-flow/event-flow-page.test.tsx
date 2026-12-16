@@ -26,4 +26,14 @@ describe('EventFlowPage', () => {
             expect(requests.get).toHaveBeenCalledWith(expect.stringMatching(/^api\/v1\/workflows\/argo\?.*listOptions\.limit=500/));
         });
     });
+
+    it('does not load workflows when showWorkflows is false', async () => {
+        const history = createMemoryHistory();
+        history.push('/event-flow/argo?showWorkflows=false');
+
+        render(<App history={history} />);
+
+        await waitFor(() => expect(requests.get).toHaveBeenCalledWith('api/v1/event-sources/argo'));
+        expect(requests.get).not.toHaveBeenCalledWith(expect.stringMatching(/^api\/v1\/workflows\/argo/));
+    });
 });

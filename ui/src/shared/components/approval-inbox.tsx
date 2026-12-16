@@ -97,8 +97,7 @@ export function ApprovalInbox({namespace}: {namespace: string}) {
         <details
             onToggle={e => {
                 if (e.currentTarget.hasAttribute('open') && !page && !busy) load();
-            }}
-        >
+            }}>
             <summary>Approval inbox · {namespace}</summary>
             <p>Opted-in suspend steps and recorded decisions on retained workflows. Expiry leaves the step suspended.</p>
             <button type='button' disabled={busy} className='argo-button' onClick={() => load(currentCursor.current)}>
@@ -111,37 +110,37 @@ export function ApprovalInbox({namespace}: {namespace: string}) {
                 {page?.items.map(item => {
                     const expired = isExpired(item.expires, now);
                     return (
-                    <li key={`${item.uid}:${item.node}`}>
-                        <a href={uiUrl('workflows/' + namespace + '/' + item.name + '?uid=' + encodeURIComponent(item.uid))}>{item.name}</a> · {item.step || item.node} ·{' '}
-                        {item.decision === 'pending' && expired ? 'expired' : item.decision}{' '}
-                        <p>
-                            Job: {item.job || 'unknown'} · Environment: {item.environment || 'not declared'} · Creator label: {item.requester || 'unknown'} · Requested:{' '}
-                            {item.started || 'unknown'}
-                        </p>
-                        {item.actor ? item.actor + ' · ' + item.at : '· expires ' + (item.expires || 'unknown')}
-                        {item.decision === 'pending' &&
-                            !expired &&
-                            page.canDecide &&
-                            (confirm?.item === item ? (
-                                <div role='group' aria-label='Confirm decision'>
-                                    <p role='status'>
-                                        {confirm.decision === 'approve' ? 'Resume' : 'Fail'} step {item.step || item.node} in {namespace}/{item.name}?
-                                    </p>
-                                    <button type='button' className='argo-button' disabled={busy} onClick={() => decide(item, confirm.decision)}>
-                                        Confirm {confirm.decision}
-                                    </button>
-                                    <button type='button' className='argo-button' disabled={busy} onClick={() => setConfirm(undefined)}>
-                                        Cancel
-                                    </button>
-                                </div>
-                            ) : (
-                                ['approve', 'reject'].map(decision => (
-                                    <button key={decision} type='button' className='argo-button' disabled={busy} onClick={() => setConfirm({item, decision})}>
-                                        {decision}
-                                    </button>
-                                ))
-                            ))}
-                    </li>
+                        <li key={`${item.uid}:${item.node}`}>
+                            <a href={uiUrl('workflows/' + namespace + '/' + item.name + '?uid=' + encodeURIComponent(item.uid))}>{item.name}</a> · {item.step || item.node} ·{' '}
+                            {item.decision === 'pending' && expired ? 'expired' : item.decision}{' '}
+                            <p>
+                                Job: {item.job || 'unknown'} · Environment: {item.environment || 'not declared'} · Creator label: {item.requester || 'unknown'} · Requested:{' '}
+                                {item.started || 'unknown'}
+                            </p>
+                            {item.actor ? item.actor + ' · ' + item.at : '· expires ' + (item.expires || 'unknown')}
+                            {item.decision === 'pending' &&
+                                !expired &&
+                                page.canDecide &&
+                                (confirm?.item === item ? (
+                                    <div role='group' aria-label='Confirm decision'>
+                                        <p role='status'>
+                                            {confirm.decision === 'approve' ? 'Resume' : 'Fail'} step {item.step || item.node} in {namespace}/{item.name}?
+                                        </p>
+                                        <button type='button' className='argo-button' disabled={busy} onClick={() => decide(item, confirm.decision)}>
+                                            Confirm {confirm.decision}
+                                        </button>
+                                        <button type='button' className='argo-button' disabled={busy} onClick={() => setConfirm(undefined)}>
+                                            Cancel
+                                        </button>
+                                    </div>
+                                ) : (
+                                    ['approve', 'reject'].map(decision => (
+                                        <button key={decision} type='button' className='argo-button' disabled={busy} onClick={() => setConfirm({item, decision})}>
+                                            {decision}
+                                        </button>
+                                    ))
+                                ))}
+                        </li>
                     );
                 })}
             </ul>

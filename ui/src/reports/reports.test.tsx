@@ -4,10 +4,10 @@ import {MemoryRouter} from 'react-router-dom';
 
 import {Context} from '../shared/context';
 import {NODE_PHASE} from '../shared/models';
-import requests from '../shared/services/requests';
 import {services} from '../shared/services';
-import {ReportFilters} from './reports-filters';
+import requests from '../shared/services/requests';
 import {Reports} from './reports';
+import {ReportFilters} from './reports-filters';
 import * as chartData from './workflows-to-chart-data';
 
 jest.mock('react-chartjs-2', () => ({
@@ -27,7 +27,7 @@ function renderReports(search = '') {
     const history = {push: jest.fn()};
     jest.spyOn(services.workflows, 'list').mockResolvedValue({items: [completedRun]} as any);
     jest.spyOn(services.info, 'collectEvent').mockResolvedValue(undefined);
-    jest.spyOn(requests, 'get').mockResolvedValue({body: null} as any);
+    jest.spyOn(requests, 'get').mockResolvedValue({body: {items: []}} as any);
     render(
         <MemoryRouter>
             <Context.Provider value={{popup: {confirm: jest.fn()}, notifications: {show: jest.fn()}, navigation: {goto: jest.fn()}} as any}>
@@ -58,8 +58,9 @@ test('uses comma-separated labels in clean URLs and JSON only when a label has a
     expect(cleanUrl).not.toContain('%5B%22');
 
     // A label containing a comma is serialized as JSON so it round-trips losslessly.
+    (services.workflows.list as jest.Mock).mockClear();
     const second = renderReports('?labels=' + encodeURIComponent(JSON.stringify(['team=a,b'])));
-    await waitFor(() => expect(services.workflows.list).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(services.workflows.list).toHaveBeenCalledTimes(1));
     fireEvent.click(screen.getAllByLabelText('Succeeded')[1]);
     await waitFor(() => expect(second.history.push).toHaveBeenCalled());
     const lossySafeUrl = second.history.push.mock.calls[second.history.push.mock.calls.length - 1][0] as string;

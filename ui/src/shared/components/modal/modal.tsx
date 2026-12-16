@@ -56,7 +56,7 @@ export function attachBackdropDismissFallback(dialog: HTMLDialogElement, onDismi
             return;
         }
         pressedOutside = isOutside(event);
-        pressedPointer = pressedOutside ? event.pointerId ?? null : null;
+        pressedPointer = pressedOutside ? (event.pointerId ?? null) : null;
     };
     const onPointerUp = (event: PointerEvent) => {
         if (!pressedOutside || !isOpen()) {
@@ -142,7 +142,9 @@ export function Modal({eyebrow, title, subtitle, dismiss, footer, size = 'md', c
         }
         const focusable = native
             ? null
-            : dialog.querySelector<HTMLElement>('[data-autofocus], button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])');
+            : dialog.querySelector<HTMLElement>(
+                  '[data-autofocus], button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+              );
         const target = dialog.querySelector<HTMLElement>('[data-autofocus]') || focusable || (!native ? dialog : null);
         let addedTabIndex = false;
         if (target === dialog && !dialog.hasAttribute('tabindex')) {

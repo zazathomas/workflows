@@ -48,6 +48,15 @@ const defaultTemplate: Template = {
     }
 };
 
+function allTemplates(templates: Template[]): Template[] {
+    return [defaultTemplate].concat(templates || []);
+}
+
+function initialParametersFor(entrypoint: string, templates: Template[]): Parameter[] {
+    const template = allTemplates(templates).find(t => t.name === entrypoint);
+    return structuredClone(template?.inputs?.parameters || []);
+}
+
 // argo-server sets this annotation on the Workflow it returns from submit, create,
 // resubmit and retry when an older run that the new one replaces could not be
 // stopped, for example because the caller may not patch it. It is not persisted
@@ -75,27 +84,45 @@ export function showReplaceWarning(notifications: Pick<NotificationsApi, 'show'>
 export function SubmitWorkflowPanel(props: Props) {
     const {navigation, notifications} = useContext(Context);
     const runActions = useContext(RunActionContext);
+    const templates = useMemo(() => allTemplates(props.templates), [props.templates]);
     const [entrypoint, setEntrypoint] = useState(props.entrypoint || workflowEntrypoint);
     const [showAdvancedConfiguration, setShowAdvancedConfiguration] = useState(false);
-    const [parameters, setParameters] = useState<Parameter[]>([]);
+    const [parameters, setParameters] = useState<Parameter[]>(() => initialParametersFor(props.entrypoint || workflowEntrypoint, props.templates));
     const [workflowParameters, setWorkflowParameters] = useState<Parameter[]>(structuredClone(props.workflowParameters));
     const [labels, setLabels] = useState(['submit-from-ui=true']);
     const [error, setError] = useState<Error>();
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const submittingRef = useRef(false);
     const [uploadedArtifacts, setUploadedArtifacts] = useState<Record<string, ArtifactUploadResponse>>({});
     const [uploadingArtifacts, setUploadingArtifacts] = useState<Set<string>>(new Set());
     const [message, setMessage] = useState('');
     const errorRef = useRef<HTMLDivElement>(null);
-    const contract = useMemo(
-        () => parseContract(props.templateAnnotations, new Set(props.workflowParameters.map(p => p.name))),
-        [props.templateAnnotations, props.workflowParameters]
-    );
-    const parameterSources = useMemo(() => parseParameterSources(props.templateAnnotations), [props.templateAnnotations]);
     // the launch form ("survey") declared on the Job; answers become parameters
     const surveyQuestions = useMemo(() => parseSurvey(props.templateAnnotations), [props.templateAnnotations]);
     const askedQuestions = useMemo(() => promptedQuestions(surveyQuestions), [surveyQuestions]);
+    // Survey question names may also be validated by the parameter contract.
+    const declaredNamesKey = JSON.stringify(
+        Array.from(
+            new Set([
+                ...(props.workflowParameters || []).map(p => p.name),
+                ...templates.flatMap(t => (t.inputs?.parameters || []).map(p => p.name)),
+                ...surveyQuestions.map(q => q.name)
+            ])
+        ).sort()
+    );
+    const contractAnnotation = props.templateAnnotations?.['workflows.argoproj.io/parameter-contract'];
+    const contract = useMemo(() => parseContract(props.templateAnnotations, new Set(JSON.parse(declaredNamesKey) as string[])), [contractAnnotation, declaredNamesKey]);
+    const parameterSources = useMemo(() => parseParameterSources(props.templateAnnotations), [props.templateAnnotations]);
     const [surveyAnswers, setSurveyAnswers] = useState<Record<string, string>>(() => surveyDefaults(surveyQuestions));
     const surveyValid = useMemo(() => surveyIsValid(surveyQuestions, surveyAnswers), [surveyQuestions, surveyAnswers]);
+    const workflowParametersRef = useRef(workflowParameters);
+    const surveyAnswersRef = useRef(surveyAnswers);
+    const parametersRef = useRef(parameters);
+    const resolvedRef = useRef<Record<string, string>>({});
+
+    workflowParametersRef.current = workflowParameters;
+    surveyAnswersRef.current = surveyAnswers;
+    parametersRef.current = parameters;
 
     useEffect(() => {
         if (error) {
@@ -104,10 +131,20 @@ export function SubmitWorkflowPanel(props: Props) {
     }, [error]);
 
     const handleArtifactUploadStart = (artifactName: string) => {
+        setError(undefined);
+        setUploadedArtifacts(prev => {
+            if (!Object.hasOwn(prev, artifactName)) {
+                return prev;
+            }
+            const next = {...prev};
+            delete next[artifactName];
+            return next;
+        });
         setUploadingArtifacts(prev => new Set(prev).add(artifactName));
     };
 
     const handleArtifactUpload = (artifactName: string, response: ArtifactUploadResponse) => {
+        setError(undefined);
         setUploadedArtifacts(prev => ({...prev, [artifactName]: response}));
         setUploadingArtifacts(prev => {
             const next = new Set(prev);
@@ -125,21 +162,42 @@ export function SubmitWorkflowPanel(props: Props) {
             next.delete(artifactName);
             return next;
         });
+        setUploadedArtifacts(prev => {
+            if (!Object.hasOwn(prev, artifactName)) {
+                return prev;
+            }
+            const next = {...prev};
+            delete next[artifactName];
+            return next;
+        });
     };
 
+    const querySearch = props.history.location.search;
+    const prefillKeyRef = useRef<string>();
     useEffect(() => {
+        const key = `${props.kind}/${props.namespace}/${props.name}:${querySearch}`;
+        if (prefillKeyRef.current === key) {
+            return;
+        }
+        prefillKeyRef.current = key;
         const templatePropertiesInQuery = getWorkflowParametersFromQuery(props.history);
+        if (Object.keys(templatePropertiesInQuery).length === 0) {
+            return;
+        }
         // Get the user arguments from the query params
-        const updatedParams = workflowParameters.map(param => ({
-            ...param,
-            value: templatePropertiesInQuery[param.name] || param.value
-        }));
-        setWorkflowParameters(updatedParams);
-    }, [props.history, setWorkflowParameters]);
-
-    const templates = useMemo(() => {
-        return [defaultTemplate].concat(props.templates);
-    }, [props.templates]);
+        setWorkflowParameters(prev => prev.map(param => (Object.hasOwn(templatePropertiesInQuery, param.name) ? {...param, value: templatePropertiesInQuery[param.name]} : param)));
+        setSurveyAnswers(prev => {
+            const next = {...prev};
+            let changed = false;
+            for (const question of askedQuestions) {
+                if (Object.hasOwn(templatePropertiesInQuery, question.name)) {
+                    next[question.name] = templatePropertiesInQuery[question.name];
+                    changed = true;
+                }
+            }
+            return changed ? next : prev;
+        });
+    }, [props.history, props.kind, props.namespace, props.name, querySearch, askedQuestions]);
 
     const templateOptions = useMemo(() => {
         return templates.map(t => ({
@@ -155,39 +213,56 @@ export function SubmitWorkflowPanel(props: Props) {
     function resolved(workflow: Parameter[], survey: Record<string, string>, entry: Parameter[]): Record<string, string> {
         const result = valuesOf(workflow);
         for (const q of askedQuestions) {
-            if (survey[q.name] !== undefined && survey[q.name] !== '') result[q.name] = survey[q.name];
-            else delete result[q.name];
+            if (survey[q.name] !== undefined && survey[q.name] !== '') {
+                result[q.name] = survey[q.name];
+            }
         }
         return {...result, ...valuesOf(entry)};
     }
     const resolvedValues = resolved(workflowParameters, surveyAnswers, parameters);
+    resolvedRef.current = resolvedValues;
     const selectorValues = {...resolvedValues};
     // Remote source dependencies can travel in the query string.
     for (const question of askedQuestions) if (question.type === 'password') delete selectorValues[question.name];
-    function changeAnswers(workflow = workflowParameters, survey = surveyAnswers, entry = parameters) {
+    function changeAnswers(workflow = workflowParametersRef.current, survey = surveyAnswersRef.current, entry = parametersRef.current) {
+        const previous = resolvedRef.current;
         const next = resolved(workflow, survey, entry);
-        const changed = [...new Set([...Object.keys(next), ...Object.keys(resolvedValues)])].filter(k => resolvedValues[k] !== next[k]);
+        const changed = [...new Set([...Object.keys(next), ...Object.keys(previous)])].filter(k => previous[k] !== next[k]);
         const clear = dependentNames(changed, contract || {}, parameterSources);
-        const reset = (items: Parameter[]) => items.map(p => (clear.has(p.name) ? {...p, value: ''} : p));
+        const reset = (items: Parameter[]) => items.map(p => (clear.has(p.name) ? {...p, value: undefined} : p));
         const answers = {...survey};
         clear.forEach(name => {
             if (Object.hasOwn(answers, name)) answers[name] = '';
         });
+        const nextWorkflow = reset(workflow);
+        const nextEntry = reset(entry);
+        const nextResolved = resolved(nextWorkflow, answers, nextEntry);
+        workflowParametersRef.current = nextWorkflow;
+        surveyAnswersRef.current = answers;
+        parametersRef.current = nextEntry;
+        resolvedRef.current = nextResolved;
         setSurveyAnswers(answers);
-        setWorkflowParameters(reset(workflow));
-        setParameters(reset(entry));
+        setWorkflowParameters(nextWorkflow);
+        setParameters(nextEntry);
     }
 
     async function submit() {
-        if (!contract || isSubmitting || uploadingArtifacts.size > 0) {
+        if (submittingRef.current || contract === null || isSubmitting || uploadingArtifacts.size > 0) {
             return;
         }
         if (!surveyValid) {
             setError(new Error('Answer the required form questions before running.'));
             return;
         }
+        submittingRef.current = true;
+        setError(undefined);
         setIsSubmitting(true);
         try {
+            const invalidLabel = labels.find(label => label.includes(','));
+            if (invalidLabel !== undefined) {
+                throw new Error(`Label "${invalidLabel}" cannot contain a comma.`);
+            }
+
             // Build artifacts array from uploaded artifacts
             // Format: name=key (the key only, not the full S3 URL)
             const artifactOverrides = Object.entries(uploadedArtifacts).map(([name, response]) => {
@@ -235,6 +310,8 @@ export function SubmitWorkflowPanel(props: Props) {
             navigation.goto(uiUrl(`workflows/${submitted.metadata.namespace}/${submitted.metadata.name}`));
         } catch (err) {
             setError(err);
+        } finally {
+            submittingRef.current = false;
             setIsSubmitting(false);
         }
     }
@@ -264,7 +341,7 @@ export function SubmitWorkflowPanel(props: Props) {
                 </div>
             </header>
 
-            {!contract && <div role='alert'>Invalid parameter contract. Ask the Job owner to correct the template before running it.</div>}
+            {contract === null && <div role='alert'>Invalid parameter contract. Ask the Job owner to correct the template before running it.</div>}
             {error && (
                 <div ref={errorRef} tabIndex={-1}>
                     <ErrorNotice error={error} />
@@ -297,7 +374,7 @@ export function SubmitWorkflowPanel(props: Props) {
                     <legend className='console-form__legend'>Form</legend>
                     <p className='console-form__lead'>Answer the form questions; your answers are passed to the job as parameters.</p>
                     <div className='console-form__card'>
-                        <SurveyForm questions={askedQuestions} answers={surveyAnswers} onChange={next => changeAnswers(workflowParameters, next)} />
+                        <SurveyForm questions={askedQuestions} answers={surveyAnswers} onChange={next => changeAnswers(undefined, next)} />
                     </div>
                 </fieldset>
             )}
@@ -321,7 +398,7 @@ export function SubmitWorkflowPanel(props: Props) {
                         ) : (
                             <ParametersInput parameters={surveyedParameters} onChange={next => changeAnswers(next)} />
                         ))}
-                    {parameters.length > 0 && <ParametersInput parameters={parameters} onChange={next => changeAnswers(workflowParameters, surveyAnswers, next)} />}
+                    {parameters.length > 0 && <ParametersInput parameters={parameters} onChange={next => changeAnswers(undefined, undefined, next)} />}
                     {workflowParameters.length === 0 && parameters.length === 0 && <span className='console-form__empty'>No parameters</span>}
                 </div>
             </fieldset>
@@ -386,7 +463,7 @@ export function SubmitWorkflowPanel(props: Props) {
                                 onChange={selected => {
                                     const selectedTemp = templates.find(t => t.name === selected.value);
                                     setEntrypoint(selected.value);
-                                    changeAnswers(workflowParameters, surveyAnswers, selectedTemp?.inputs?.parameters || []);
+                                    changeAnswers(undefined, undefined, selectedTemp?.inputs?.parameters || []);
                                 }}
                             />
                         </div>
@@ -421,7 +498,7 @@ export function SubmitWorkflowPanel(props: Props) {
                     <button
                         type='submit'
                         className='argo-button argo-button--base'
-                        disabled={!contract || isSubmitting || uploadingArtifacts.size > 0 || !surveyValid}
+                        disabled={contract === null || isSubmitting || uploadingArtifacts.size > 0 || !surveyValid}
                         aria-busy={isSubmitting}>
                         <i className='fa fa-play' aria-hidden='true' /> {isSubmitting ? 'Starting...' : uploadingArtifacts.size > 0 ? 'Uploading...' : 'Run job'}
                     </button>

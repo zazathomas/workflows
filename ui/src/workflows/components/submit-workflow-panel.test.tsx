@@ -1,4 +1,4 @@
-import {fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {NotificationType} from 'argo-ui/src/components/notifications/notifications';
 import {createMemoryHistory} from 'history';
 import * as React from 'react';
@@ -14,6 +14,22 @@ import {replaceWarning, SubmitWorkflowPanel} from './submit-workflow-panel';
 import {describeFailure, WorkflowsToolbar} from './workflows-toolbar/workflows-toolbar';
 
 const REPLACE_WARNING = 'workflows.argoproj.io/replace-warning';
+
+jest.mock('../../shared/components/artifacts-input', () => ({
+    ArtifactsInput: (props: any) => (
+        <div>
+            <button type='button' onClick={() => props.onUploadStart?.()}>
+                start upload
+            </button>
+            <button type='button' onClick={() => props.onUploadComplete?.({name: props.artifactName, key: 'uploads/new-key'})}>
+                complete upload
+            </button>
+            <button type='button' onClick={() => props.onError?.(new Error('upload failed'))}>
+                fail upload
+            </button>
+        </div>
+    )
+}));
 
 afterEach(() => {
     jest.restoreAllMocks();
@@ -290,6 +306,286 @@ describe('SubmitWorkflowPanel', () => {
         await waitFor(() => expect(submit).toHaveBeenCalled());
         expect(show).not.toHaveBeenCalled();
         expect(context.navigation.goto).toHaveBeenCalledWith('/workflows/argo/example-123');
+    });
+
+    it('renders and submits the initial entrypoint parameters on mount', async () => {
+        const history = createMemoryHistory();
+        const context = {navigation: {goto: jest.fn()}, popup: {}, notifications: {show: jest.fn()}, history} as any;
+        const submit = jest.spyOn(services.workflows, 'submit').mockResolvedValue({metadata: {namespace: 'argo', name: 'example-123'}} as any);
+        render(
+            <Context.Provider value={context}>
+                <SubmitWorkflowPanel
+                    kind='WorkflowTemplate'
+                    namespace='argo'
+                    name='example'
+                    entrypoint='main'
+                    templates={[{name: 'main', inputs: {parameters: [{name: 'stepParam'}]}} as any, {name: 'other', inputs: {parameters: [{name: 'otherParam'}]}} as any]}
+                    workflowParameters={[{name: 'globalParam'}]}
+                    history={history}
+                />
+            </Context.Provider>
+        );
+
+        expect(screen.getByLabelText('stepParam (required)')).toBeInTheDocument();
+        expect(screen.getByLabelText('globalParam (required)')).toBeInTheDocument();
+        expect(screen.queryByLabelText(/otherParam/)).not.toBeInTheDocument();
+
+        fireEvent.change(screen.getByLabelText('stepParam (required)'), {target: {value: 'step value'}});
+        fireEvent.change(screen.getByLabelText('globalParam (required)'), {target: {value: 'global value'}});
+        fireEvent.click(screen.getByRole('button', {name: 'Run job'}));
+
+        await waitFor(() => expect(submit).toHaveBeenCalled());
+        const options = submit.mock.calls[0][3];
+        expect(options.entryPoint).toBe('main');
+        expect(options.parameters).toEqual(expect.arrayContaining(['stepParam=step value', 'globalParam=global value']));
+    });
+
+    it('keeps template parameter defaults when a matching survey question is left empty', async () => {
+        const history = createMemoryHistory();
+        const context = {navigation: {goto: jest.fn()}, popup: {}, notifications: {show: jest.fn()}, history} as any;
+        const submit = jest.spyOn(services.workflows, 'submit').mockResolvedValue({metadata: {namespace: 'argo', name: 'example-123'}} as any);
+        render(
+            <Context.Provider value={context}>
+                <SubmitWorkflowPanel
+                    kind='WorkflowTemplate'
+                    namespace='argo'
+                    name='example'
+                    entrypoint='main'
+                    templates={[]}
+                    workflowParameters={[
+                        {name: 'environment', value: 'dev'},
+                        {name: 'message', default: 'hello'}
+                    ]}
+                    templateAnnotations={{
+                        'workflows.argoproj.io/survey': JSON.stringify([{name: 'environment', type: 'select', options: ['dev', 'prod']}])
+                    }}
+                    history={history}
+                />
+            </Context.Provider>
+        );
+
+        expect(screen.getByRole('combobox', {name: /environment/})).toHaveValue('');
+        fireEvent.click(screen.getByRole('button', {name: 'Run job'}));
+
+        await waitFor(() => expect(submit).toHaveBeenCalled());
+        expect(submit.mock.calls[0][3].parameters).toEqual(expect.arrayContaining(['environment=dev', 'message=hello']));
+    });
+
+    it('prefills survey answers and non-surveyed parameters from the query, honoring empty values', async () => {
+        const history = createMemoryHistory({initialEntries: ['/workflows?parameters[environment]=prod&parameters[region]=us&parameters[message]=']});
+        const context = {navigation: {goto: jest.fn()}, popup: {}, notifications: {show: jest.fn()}, history} as any;
+        const submit = jest.spyOn(services.workflows, 'submit').mockResolvedValue({metadata: {namespace: 'argo', name: 'example-123'}} as any);
+        render(
+            <Context.Provider value={context}>
+                <SubmitWorkflowPanel
+                    kind='WorkflowTemplate'
+                    namespace='argo'
+                    name='example'
+                    entrypoint='main'
+                    templates={[]}
+                    workflowParameters={[
+                        {name: 'environment', value: 'dev'},
+                        {name: 'message', default: 'hello'}
+                    ]}
+                    templateAnnotations={{
+                        'workflows.argoproj.io/survey': JSON.stringify([
+                            {name: 'environment', type: 'select', options: ['dev', 'prod']},
+                            {name: 'region', type: 'select', options: ['eu', 'us']}
+                        ])
+                    }}
+                    history={history}
+                />
+            </Context.Provider>
+        );
+
+        await waitFor(() => expect(screen.getByRole('combobox', {name: /environment/})).toHaveValue('prod'));
+        expect(screen.getByRole('combobox', {name: /region/})).toHaveValue('us');
+        expect(screen.getByLabelText('message')).toHaveValue('');
+        fireEvent.click(screen.getByRole('button', {name: 'Run job'}));
+
+        await waitFor(() => expect(submit).toHaveBeenCalled());
+        expect(submit.mock.calls[0][3].parameters).toEqual(expect.arrayContaining(['environment=prod', 'region=us', 'message=']));
+    });
+
+    it('does not overwrite user edits when re-rendered with the same search and template', async () => {
+        const history = createMemoryHistory({initialEntries: ['/workflows?parameters[message]=prefilled']});
+        const context = {navigation: {goto: jest.fn()}, popup: {}, notifications: {show: jest.fn()}} as any;
+        const renderPanel = (panelHistory: any) => (
+            <Context.Provider value={context}>
+                <SubmitWorkflowPanel
+                    kind='WorkflowTemplate'
+                    namespace='argo'
+                    name='example'
+                    entrypoint='main'
+                    templates={[]}
+                    workflowParameters={[{name: 'message'}]}
+                    history={panelHistory}
+                />
+            </Context.Provider>
+        );
+        const {rerender} = render(renderPanel(history));
+
+        const input = screen.getByLabelText('message');
+        await waitFor(() => expect(input).toHaveValue('prefilled'));
+        fireEvent.change(input, {target: {value: 'edited'}});
+        expect(input).toHaveValue('edited');
+
+        rerender(renderPanel(createMemoryHistory({initialEntries: ['/workflows?parameters[message]=prefilled']})));
+        expect(screen.getByLabelText('message')).toHaveValue('edited');
+    });
+
+    it('resets cleared dependent parameters to undefined so they are not submitted as empty overrides', async () => {
+        const history = createMemoryHistory();
+        const context = {navigation: {goto: jest.fn()}, popup: {}, notifications: {show: jest.fn()}, history} as any;
+        const submit = jest.spyOn(services.workflows, 'submit').mockResolvedValue({metadata: {namespace: 'argo', name: 'example-123'}} as any);
+        jest.spyOn(services.parameterOptions, 'get').mockRejectedValue(new Error('offline'));
+        render(
+            <Context.Provider value={context}>
+                <SubmitWorkflowPanel
+                    kind='WorkflowTemplate'
+                    namespace='argo'
+                    name='example'
+                    entrypoint='main'
+                    templates={[]}
+                    workflowParameters={[{name: 'parent', value: 'zero'}, {name: 'child'}]}
+                    templateAnnotations={{[PARAMETER_SOURCES_ANNOTATION]: JSON.stringify({child: {url: 'https://catalog.example.com/{{parent}}'}})}}
+                    history={history}
+                />
+            </Context.Provider>
+        );
+
+        expect(screen.getByLabelText('parent')).toHaveValue('zero');
+        expect(screen.getByLabelText('child (required)')).toBeInTheDocument();
+        await waitFor(() => expect(screen.getByText(/offline/)).toBeInTheDocument());
+        fireEvent.change(screen.getByLabelText('child (required)'), {target: {value: 'stale'}});
+        expect(screen.getByLabelText('child')).toHaveValue('stale');
+        fireEvent.change(screen.getByLabelText('parent'), {target: {value: 'two'}});
+
+        await waitFor(() => expect(screen.getByLabelText('child (required)')).toHaveValue(''));
+        await waitFor(() => expect(screen.getByText(/offline/)).toBeInTheDocument());
+        fireEvent.click(screen.getByRole('button', {name: 'Run job'}));
+        await waitFor(() => expect(submit).toHaveBeenCalled());
+        const parameters: string[] = submit.mock.calls[0][3].parameters;
+        expect(parameters).toContain('parent=two');
+        expect(parameters.some(parameter => parameter.startsWith('child='))).toBe(false);
+    });
+
+    it('accepts a contract that names survey questions and validates the answers', async () => {
+        const history = createMemoryHistory();
+        const context = {navigation: {goto: jest.fn()}, popup: {}, notifications: {show: jest.fn()}, history} as any;
+        const submit = jest.spyOn(services.workflows, 'submit').mockResolvedValue({metadata: {namespace: 'argo', name: 'example-123'}} as any);
+        render(
+            <Context.Provider value={context}>
+                <SubmitWorkflowPanel
+                    kind='WorkflowTemplate'
+                    namespace='argo'
+                    name='example'
+                    entrypoint='main'
+                    templates={[]}
+                    workflowParameters={[]}
+                    templateAnnotations={{
+                        'workflows.argoproj.io/survey': JSON.stringify([{name: 'environment', type: 'select', required: true, options: ['dev', 'prod']}]),
+                        'workflows.argoproj.io/parameter-contract': JSON.stringify({environment: {required: true, enum: ['dev', 'prod']}})
+                    }}
+                    history={history}
+                />
+            </Context.Provider>
+        );
+
+        expect(screen.queryByText(/Invalid parameter contract/)).not.toBeInTheDocument();
+        expect(screen.getByRole('button', {name: 'Run job'})).toBeDisabled();
+        fireEvent.change(screen.getByRole('combobox', {name: /environment/}), {target: {value: 'dev'}});
+        expect(screen.getByRole('button', {name: 'Run job'})).not.toBeDisabled();
+        fireEvent.click(screen.getByRole('button', {name: 'Run job'}));
+
+        await waitFor(() => expect(submit).toHaveBeenCalled());
+        expect(submit.mock.calls[0][3].parameters).toEqual(['environment=dev']);
+    });
+
+    it('clears stale artifact uploads and errors when an upload is replaced or fails', async () => {
+        const history = createMemoryHistory();
+        const context = {navigation: {goto: jest.fn()}, popup: {}, notifications: {show: jest.fn()}, history} as any;
+        const submit = jest.spyOn(services.workflows, 'submit').mockResolvedValue({metadata: {namespace: 'argo', name: 'example-123'}} as any);
+        render(
+            <Context.Provider value={context}>
+                <SubmitWorkflowPanel
+                    kind='WorkflowTemplate'
+                    namespace='argo'
+                    name='example'
+                    entrypoint='main'
+                    templates={[]}
+                    workflowParameters={[]}
+                    workflowArtifacts={[{name: 'input'}] as any}
+                    history={history}
+                />
+            </Context.Provider>
+        );
+
+        fireEvent.click(screen.getByRole('button', {name: 'complete upload'}));
+        expect(screen.getByText(/Uploaded: uploads\/new-key/)).toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole('button', {name: 'start upload'}));
+        expect(screen.queryByText(/Uploaded:/)).not.toBeInTheDocument();
+        expect(screen.getByRole('button', {name: 'Uploading...'})).toBeDisabled();
+
+        fireEvent.click(screen.getByRole('button', {name: 'fail upload'}));
+        expect(screen.getByRole('alert')).toHaveTextContent('upload failed');
+        expect(screen.queryByText(/Uploaded:/)).not.toBeInTheDocument();
+        expect(screen.getByRole('button', {name: 'Run job'})).not.toBeDisabled();
+
+        fireEvent.click(screen.getByRole('button', {name: 'complete upload'}));
+        expect(screen.queryByText(/upload failed/)).not.toBeInTheDocument();
+        expect(screen.getByText(/Uploaded: uploads\/new-key/)).toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole('button', {name: 'start upload'}));
+        fireEvent.click(screen.getByRole('button', {name: 'fail upload'}));
+        fireEvent.click(screen.getByRole('button', {name: 'Run job'}));
+        await waitFor(() => expect(submit).toHaveBeenCalled());
+        expect(submit.mock.calls[0][3].artifacts).toBeUndefined();
+    });
+
+    it('rejects labels containing commas before submitting', async () => {
+        const history = createMemoryHistory();
+        const context = {navigation: {goto: jest.fn()}, popup: {}, notifications: {show: jest.fn()}, history} as any;
+        const submit = jest.spyOn(services.workflows, 'submit').mockResolvedValue({metadata: {namespace: 'argo', name: 'example-123'}} as any);
+        render(
+            <Context.Provider value={context}>
+                <SubmitWorkflowPanel kind='WorkflowTemplate' namespace='argo' name='example' entrypoint='main' templates={[]} workflowParameters={[]} history={history} />
+            </Context.Provider>
+        );
+
+        const labelsInput = screen.getByLabelText('Labels');
+        fireEvent.change(labelsInput, {target: {value: 'team=platform,prod'}});
+        fireEvent.keyDown(labelsInput, {key: 'Enter'});
+        fireEvent.click(screen.getByRole('button', {name: 'Run job'}));
+
+        await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/cannot contain a comma/));
+        expect(submit).not.toHaveBeenCalled();
+    });
+
+    it('prevents same-tick duplicate submissions and clears the submitting state when navigation does not unmount', async () => {
+        const history = createMemoryHistory();
+        const context = {navigation: {goto: jest.fn()}, popup: {}, notifications: {show: jest.fn()}, history} as any;
+        let resolveSubmit!: (workflow: any) => void;
+        const submit = jest.spyOn(services.workflows, 'submit').mockImplementation(() => new Promise<any>(resolve => (resolveSubmit = resolve)) as any);
+        const {container} = render(
+            <Context.Provider value={context}>
+                <SubmitWorkflowPanel kind='WorkflowTemplate' namespace='argo' name='example' entrypoint='main' templates={[]} workflowParameters={[]} history={history} />
+            </Context.Provider>
+        );
+
+        const form = container.querySelector('form') as HTMLFormElement;
+        fireEvent.submit(form);
+        fireEvent.submit(form);
+        expect(submit).toHaveBeenCalledTimes(1);
+        expect(screen.getByRole('button', {name: 'Starting...'})).toBeDisabled();
+
+        await act(async () => {
+            resolveSubmit({metadata: {namespace: 'argo', name: 'example-123'}});
+        });
+        await waitFor(() => expect(context.navigation.goto).toHaveBeenCalledWith('/workflows/argo/example-123'));
+        expect(screen.getByRole('button', {name: 'Run job'})).not.toBeDisabled();
+        expect(screen.getByRole('button', {name: 'Run job'})).not.toHaveAttribute('aria-busy', 'true');
     });
 });
 

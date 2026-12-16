@@ -1,3 +1,6 @@
+import {firstValueFrom} from 'rxjs';
+
+import {Workflow} from '../models';
 import requests from './requests';
 import {
     CredentialMetadata,
@@ -104,6 +107,7 @@ describe('fleet request errors', () => {
 
     test('falls back to the transport message and then to an empty string', () => {
         expect(fleetErrorMessage(new Error('runner broker unreachable'))).toBe('runner broker unreachable');
+        expect(fleetErrorMessage({message: 'transport failed', response: {body: {message: ''}}})).toBe('transport failed');
         expect(fleetErrorMessage({message: '  '})).toBe('');
         expect(fleetErrorMessage({})).toBe('');
         expect(fleetErrorMessage(undefined)).toBe('');
@@ -143,6 +147,94 @@ describe('runner fleet service worker actions', () => {
 
         expect(result).toStrictEqual(revoked);
         expect(requests.post).toHaveBeenCalledWith(`api/v1/extensions/runner-fleet/pools/builds/build/workers/${worker.id}/revoke`);
+    });
+});
+
+class MockEventSource {
+    static readonly CONNECTING = 0;
+    static readonly OPEN = 1;
+    static readonly CLOSED = 2;
+    static instance?: MockEventSource;
+
+    onmessage: ((event: {data: string}) => void) | null = null;
+    onerror: (() => void) | null = null;
+    close = jest.fn();
+    private readonly listeners = new Map<string, Array<() => void>>();
+
+    constructor(public readonly url: string) {
+        MockEventSource.instance = this;
+    }
+
+    addEventListener(type: string, callback: () => void) {
+        const callbacks = this.listeners.get(type) || [];
+        callbacks.push(callback);
+        this.listeners.set(type, callbacks);
+    }
+
+    dispatch(type: string) {
+        for (const callback of this.listeners.get(type) || []) callback();
+    }
+}
+
+describe('runner fleet remote logs', () => {
+    const originalEventSource = globalThis.EventSource;
+    const workflow = {metadata: {namespace: 'builds', name: 'mixed'}} as Workflow;
+    const node = {id: 'node-remote', type: 'Plugin'} as any;
+
+    beforeEach(() => {
+        MockEventSource.instance = undefined;
+        (globalThis as any).EventSource = MockEventSource;
+    });
+
+    afterEach(() => {
+        globalThis.EventSource = originalEventSource;
+        jest.restoreAllMocks();
+    });
+
+    test('ignores malformed JSON frames and completes cleanly on done', () => {
+        const received: any[] = [];
+        const errors: any[] = [];
+        let completed = 0;
+        const subscription = RunnerFleetService.streamRemoteLogs(workflow, node, 'a b&c').subscribe({
+            next: value => received.push(value),
+            error: error => errors.push(error),
+            complete: () => completed++
+        });
+        const eventSource = MockEventSource.instance;
+        expect(eventSource.url).toContain('/api/v1/extensions/runner-fleet/logs?');
+        expect(new URL(eventSource.url, 'https://ui.test').searchParams.get('grep')).toBe('a b&c');
+        expect(new URL(eventSource.url, 'https://ui.test').searchParams.get('nodeId')).toBe('node-remote');
+
+        eventSource.onmessage({data: 'not json'});
+        eventSource.onmessage({data: JSON.stringify({result: {content: 'ok', podName: 'remote'}})});
+        eventSource.onmessage({data: JSON.stringify({result: {content: 42}})});
+        expect(received).toEqual([{content: 'ok', podName: 'remote'}]);
+
+        eventSource.dispatch('done');
+        expect(completed).toBe(1);
+        expect(errors).toEqual([]);
+        eventSource.onerror();
+        expect(errors).toEqual([]);
+        subscription.unsubscribe();
+    });
+
+    test('errors on transport failures before done', () => {
+        const errors: any[] = [];
+        RunnerFleetService.streamRemoteLogs(workflow, node, '').subscribe({error: error => errors.push(error)});
+        const eventSource = MockEventSource.instance;
+
+        eventSource.onerror();
+        expect(errors).toHaveLength(1);
+        expect(errors[0].message).toBe('Failed to stream remote runner logs');
+        expect(eventSource.close).toHaveBeenCalled();
+        eventSource.onerror();
+        expect(errors).toHaveLength(1);
+    });
+
+    test('returns a promise of the final stream error when consumed directly', async () => {
+        const result = firstValueFrom(RunnerFleetService.streamRemoteLogs(workflow, node, ''));
+        MockEventSource.instance.onerror();
+        await expect(result).rejects.toThrow('Failed to stream remote runner logs');
     });
 });
 

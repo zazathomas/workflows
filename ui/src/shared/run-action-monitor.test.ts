@@ -2,7 +2,7 @@ import {Subject} from 'rxjs';
 
 import {Workflow} from './models';
 import {RunActionMonitor} from './run-action-monitor';
-import {ACTION_MARKER_ANNOTATION} from './run-actions';
+import {ACTION_CONTAINER_ANNOTATION, ACTION_MARKER_ANNOTATION} from './run-actions';
 import {services} from './services';
 
 const marker = 'NEEDS_USER_ACTION:';
@@ -210,4 +210,106 @@ test('retries a failed log stream while the workflow is active', async () => {
     } finally {
         jest.useRealTimers();
     }
+});
+
+test('re-syncs instead of removing a run on a Kubernetes watch ERROR event', async () => {
+    const watch = new Subject<any>();
+    const logs = new Subject<any>();
+    const get = jest.spyOn(services.workflows, 'get').mockResolvedValue(run('resync'));
+    jest.spyOn(services.workflows, 'watch').mockReturnValue(watch);
+    jest.spyOn(services.workflows, 'watchRunActionLogs').mockReturnValue(logs);
+    const onAction = jest.fn();
+    const onFinish = jest.fn();
+    const monitor = new RunActionMonitor('alice', onAction, onFinish, jest.fn(), jest.fn());
+    monitor.start();
+    monitor.setPolicy(['github.com']);
+    monitor.track(run('resync'));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(get).toHaveBeenCalledTimes(1);
+
+    watch.next({type: 'ERROR', object: {code: 410, message: 'expired'}});
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(onFinish).not.toHaveBeenCalled();
+    expect(get).toHaveBeenCalledTimes(2);
+
+    logs.next({content: marker + JSON.stringify(event('after-error')), podName: 'job-resync-1'});
+    expect(onAction).toHaveBeenCalledTimes(1);
+    monitor.stop();
+});
+
+test('does not replay actions when the approved host policy is only reordered', async () => {
+    const logs = new Subject<any>();
+    jest.spyOn(services.workflows, 'get').mockResolvedValue(run('hosts'));
+    jest.spyOn(services.workflows, 'watch').mockReturnValue(new Subject<any>());
+    jest.spyOn(services.workflows, 'watchRunActionLogs').mockReturnValue(logs);
+    const onAction = jest.fn();
+    const monitor = new RunActionMonitor('alice', onAction, jest.fn(), jest.fn(), jest.fn());
+    monitor.start();
+    monitor.setPolicy(['github.com', 'gitlab.com']);
+    monitor.track(run('hosts'));
+    await Promise.resolve();
+    logs.next({content: marker + JSON.stringify(event('one')), podName: 'job-hosts-1'});
+    expect(onAction).toHaveBeenCalledTimes(1);
+
+    monitor.setPolicy(['gitlab.com', 'github.com']);
+    expect(logs.observers).toHaveLength(1);
+    logs.next({content: marker + JSON.stringify(event('one')), podName: 'job-hosts-1'});
+    expect(onAction).toHaveBeenCalledTimes(1);
+    logs.next({content: marker + JSON.stringify(event('two')), podName: 'job-hosts-1'});
+    expect(onAction).toHaveBeenCalledTimes(2);
+    monitor.stop();
+});
+
+test('clears a load warning after a retry succeeds', async () => {
+    jest.useFakeTimers();
+    try {
+        const get = jest.spyOn(services.workflows, 'get').mockRejectedValueOnce(new Error('forbidden')).mockResolvedValue(run('recover'));
+        jest.spyOn(services.workflows, 'watch').mockReturnValue(new Subject<any>());
+        jest.spyOn(services.workflows, 'watchRunActionLogs').mockReturnValue(new Subject<any>());
+        const onError = jest.fn();
+        const monitor = new RunActionMonitor('alice', jest.fn(), jest.fn(), onError, jest.fn());
+        monitor.start();
+        monitor.setPolicy(['github.com']);
+        monitor.track(run('recover'));
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(onError).toHaveBeenCalledWith('recover', expect.stringContaining('Unable to load the run'));
+
+        jest.advanceTimersByTime(1000);
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(get).toHaveBeenCalledTimes(2);
+        expect(onError).toHaveBeenLastCalledWith('recover', '');
+        monitor.stop();
+    } finally {
+        jest.useRealTimers();
+    }
+});
+
+test('updates an active run when it is tracked again with new action config', async () => {
+    const streams = [new Subject<any>(), new Subject<any>()];
+    let call = 0;
+    jest.spyOn(services.workflows, 'get').mockResolvedValue(run('config'));
+    jest.spyOn(services.workflows, 'watch').mockReturnValue(new Subject<any>());
+    const logs = jest.spyOn(services.workflows, 'watchRunActionLogs').mockImplementation(() => streams[call++]);
+    const onChange = jest.fn();
+    const onAction = jest.fn();
+    const monitor = new RunActionMonitor('alice', onAction, jest.fn(), jest.fn(), onChange);
+    monitor.start();
+    monitor.setPolicy(['github.com']);
+    monitor.track(run('config'));
+    await Promise.resolve();
+    expect(logs).toHaveBeenLastCalledWith('argo', 'job-config', marker, 'main', undefined);
+
+    const updated = run('config');
+    updated.metadata.annotations[ACTION_CONTAINER_ANNOTATION] = 'sidecar';
+    expect(monitor.track(updated)).toBe(true);
+    expect(logs).toHaveBeenLastCalledWith('argo', 'job-config', marker, 'sidecar', undefined);
+    expect(onChange.mock.calls[onChange.mock.calls.length - 1][0][0]).toMatchObject({container: 'sidecar'});
+
+    streams[1].next({content: marker + JSON.stringify(event('sidecar')), podName: 'job-config-1'});
+    expect(onAction).toHaveBeenCalledTimes(1);
+    monitor.stop();
 });

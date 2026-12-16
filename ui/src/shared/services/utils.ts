@@ -1,6 +1,10 @@
 import {NameFilterKeys} from '../../workflows/components/workflow-filters/workflow-filters';
 import {Pagination} from '../pagination';
 
+function encodeParam(key: string, value: string | number): string {
+    return `${encodeURIComponent(key)}=${encodeURIComponent(String(value))}`;
+}
+
 export function queryParams(filter: {
     namespace?: string;
     name?: string;
@@ -26,37 +30,37 @@ export function queryParams(filter: {
         .filter(Boolean)
         .join(',');
     if (fieldSelector.length > 0) {
-        queryParams.push(`listOptions.fieldSelector=${fieldSelector}`);
+        queryParams.push(encodeParam('listOptions.fieldSelector', fieldSelector));
     }
     const labelSelector = labelSelectorParams(filter.phases, filter.labels, filter.archiveFilter);
     if (labelSelector.length > 0) {
-        queryParams.push(`listOptions.labelSelector=${labelSelector}`);
+        queryParams.push(encodeParam('listOptions.labelSelector', labelSelector));
     }
     if (filter.pagination) {
         if (filter.pagination.offset) {
-            queryParams.push(`listOptions.continue=${filter.pagination.offset}`);
+            queryParams.push(encodeParam('listOptions.continue', filter.pagination.offset));
         }
         if (filter.pagination.limit) {
-            queryParams.push(`listOptions.limit=${filter.pagination.limit}`);
+            queryParams.push(encodeParam('listOptions.limit', filter.pagination.limit));
         }
     }
     if (filter.namePrefix) {
-        queryParams.push(`namePrefix=${filter.namePrefix}`);
+        queryParams.push(encodeParam('namePrefix', filter.namePrefix));
     }
     if (filter.namePattern) {
-        queryParams.push(`namePattern=${filter.namePattern}`);
+        queryParams.push(encodeParam('namePattern', filter.namePattern));
     }
     if (filter.nameFilter) {
-        queryParams.push(`nameFilter=${filter.nameFilter}`);
+        queryParams.push(encodeParam('nameFilter', filter.nameFilter));
     }
     if (filter.resourceVersion) {
-        queryParams.push(new URLSearchParams({'listOptions.resourceVersion': filter.resourceVersion}).toString());
+        queryParams.push(encodeParam('listOptions.resourceVersion', filter.resourceVersion));
     }
     if (filter.createdAfter) {
-        queryParams.push(`createdAfter=${filter.createdAfter.toISOString()}`);
+        queryParams.push(encodeParam('createdAfter', filter.createdAfter.toISOString()));
     }
     if (filter.finishedBefore) {
-        queryParams.push(`finishedBefore=${filter.finishedBefore.toISOString()}`);
+        queryParams.push(encodeParam('finishedBefore', filter.finishedBefore.toISOString()));
     }
     return queryParams;
 }

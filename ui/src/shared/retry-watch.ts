@@ -20,11 +20,21 @@ export class RetryWatch<T extends Resource> {
     constructor(watch: (resourceVersion?: string) => Observable<WatchEvent<T>>, onOpen: () => void, onEvent: (event: WatchEvent<T>) => void, onError: (error: Error) => void) {
         this.ro = new RetryObservable<kubernetes.WatchEvent<T>, string>(
             watch,
-            onOpen,
+            () => {
+                this.resetBackoff();
+                onOpen();
+            },
             event => {
-                const resourceVersion = event.object?.metadata?.resourceVersion;
-                if (resourceVersion) {
-                    this.resourceVersion = resourceVersion;
+                this.resetBackoff();
+                if (event?.type === 'ERROR') {
+                    // A watch error (including 410 Gone) rejects the current version;
+                    // reconnect without it so the next stream starts fresh.
+                    this.resourceVersion = undefined;
+                } else {
+                    const resourceVersion = event?.object?.metadata?.resourceVersion;
+                    if (resourceVersion) {
+                        this.resourceVersion = resourceVersion;
+                    }
                 }
                 onEvent(event);
             },
@@ -33,14 +43,23 @@ export class RetryWatch<T extends Resource> {
         );
     }
 
+    private resetBackoff() {
+        // RetryObservable owns the reconnect delay; reset it whenever the stream
+        // opens, receives an event, or the caller stops the watch.
+        (this.ro as any).reconnectAfterMs = 3000;
+    }
+
     public start(resourceVersion?: string) {
         this.stop();
-        this.resourceVersion = resourceVersion;
-        this.ro.start(resourceVersion);
+        if (resourceVersion !== undefined) {
+            this.resourceVersion = resourceVersion;
+        }
+        this.ro.start(this.resourceVersion);
     }
 
     // Must invoke on component unload.
     public stop() {
         this.ro.stop();
+        this.resetBackoff();
     }
 }

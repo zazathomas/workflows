@@ -35,7 +35,7 @@ describe('cron workflow service', () => {
             const result = await CronWorkflowService.list('ns', ['foo', 'bar']);
 
             expect(result).toStrictEqual(items);
-            expect(requests.get).toHaveBeenCalledWith('api/v1/cron-workflows/ns?listOptions.labelSelector=foo,bar');
+            expect(requests.get).toHaveBeenCalledWith('api/v1/cron-workflows/ns?listOptions.labelSelector=foo%2Cbar');
         });
     });
 
@@ -59,6 +59,25 @@ describe('cron workflow service', () => {
 
             expect(result.spec.schedules).toEqual([]);
             expect(requests.get).toHaveBeenCalledWith(`api/v1/cron-workflows/otherns/${cronWf.metadata.name}`);
+        });
+
+        test('with CronWorkflow missing spec', async () => {
+            const cronWf: any = {metadata: {name: 'broken', namespace: 'ns'}};
+            jest.spyOn(requests, 'get').mockResolvedValue({body: cronWf} as any);
+
+            const result = await CronWorkflowService.get('broken', 'ns');
+
+            expect(result).toBe(cronWf);
+            expect(result.spec).toBeUndefined();
+        });
+
+        test('encodes namespace and name path segments', async () => {
+            const cronWf = exampleCronWorkflow('otherns');
+            jest.spyOn(requests, 'get').mockResolvedValue({body: cronWf} as any);
+
+            await CronWorkflowService.get('job/one two', 'team/a');
+
+            expect(requests.get).toHaveBeenCalledWith('api/v1/cron-workflows/team%2Fa/job%2Fone%20two');
         });
     });
 

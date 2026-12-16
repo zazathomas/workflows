@@ -8,6 +8,9 @@ interface Resource {
 type Type = 'ADDED' | 'MODIFIED' | 'DELETED' | 'ERROR';
 type Sorter = (a: Resource, b: Resource) => number;
 
+const INITIAL_RECONNECT_MS = 3000;
+const MAX_RECONNECT_MS = 60000;
+
 // put the youngest at the start of the list
 export const sortByYouth: Sorter = (a: Resource, b: Resource) => b.metadata.creationTimestamp.localeCompare(a.metadata.creationTimestamp);
 
@@ -35,7 +38,7 @@ export class ListWatch<T extends Resource> {
     private flushTimeout: any;
     private lastEvent?: {item: T; type: Type};
     private dirty = false;
-    private reconnectAfterMs = 3000;
+    private reconnectAfterMs = INITIAL_RECONNECT_MS;
     private generation = 0;
 
     constructor(
@@ -59,14 +62,25 @@ export class ListWatch<T extends Resource> {
 
     private receive(event: kubernetes.WatchEvent<T>) {
         if (!event) {
-            this.reconnectAfterMs = 3000;
+            this.reconnectAfterMs = INITIAL_RECONNECT_MS;
             this.onOpen();
             return;
         }
         if (event.type === 'ERROR') {
-            this.relist();
+            const status = event.object as any;
+            const code = Number(status?.code);
+            const error = new Error(status?.message || status?.reason || (Number.isFinite(code) ? `Watch error ${code}` : 'Watch error'));
+            if (code === 401 || code === 403) {
+                // Retrying a forbidden watch only spins; report it and stop until
+                // the caller restarts the watch.
+                this.stop();
+                this.onError(error);
+                return;
+            }
+            this.relist(error);
             return;
         }
+        this.reconnectAfterMs = INITIAL_RECONNECT_MS;
         this.items = mergeItem(event.object, event.type, this.items);
         this.lastEvent = {item: event.object, type: event.type};
         this.dirty = true;
@@ -83,11 +97,23 @@ export class ListWatch<T extends Resource> {
     // EventSource does not expose the HTTP status. A disconnect can mean the
     // version expired, so replace the whole set before opening another stream.
     private relist(error?: Error) {
-        this.stop();
+        this.teardown();
         this.reconnect();
         if (error) {
             this.onError(error);
         }
+    }
+
+    private teardown() {
+        this.generation++;
+        clearTimeout(this.timeout);
+        this.timeout = undefined;
+        clearTimeout(this.flushTimeout);
+        this.flushTimeout = undefined;
+        this.dirty = false;
+        this.lastEvent = undefined;
+        this.subscription?.unsubscribe();
+        this.subscription = undefined;
     }
 
     private flush() {
@@ -96,25 +122,27 @@ export class ListWatch<T extends Resource> {
         }
         this.dirty = false;
         this.items.sort(this.sorter);
-        if (this.maxItems && this.maxItems > 0 && this.items.length > this.maxItems) {
-            this.items.length = this.maxItems;
+        let items = [...this.items];
+        if (this.maxItems && this.maxItems > 0 && items.length > this.maxItems) {
+            items = items.slice(0, this.maxItems);
+            this.items = items;
         }
         const ev = this.lastEvent;
         this.lastEvent = undefined;
-        this.onChange(this.items, ev?.item, ev?.type);
+        this.onChange(items, ev?.item, ev?.type);
     }
 
     // Start watching
     // Idempotent.
     public start() {
-        this.stop();
+        this.teardown();
         const generation = this.generation;
         this.list()
             .then(x => {
                 if (generation !== this.generation) return;
                 this.items = (x.items || []).sort(this.sorter);
                 this.onLoad(x.metadata);
-                this.onChange(this.items);
+                this.onChange([...this.items]);
                 if (generation !== this.generation) return;
                 const subscription = new Subscription();
                 this.subscription = subscription;
@@ -142,19 +170,13 @@ export class ListWatch<T extends Resource> {
     // Must invoke on component unload.
     // Idempotent.
     public stop() {
-        this.generation++;
-        clearTimeout(this.timeout);
-        clearTimeout(this.flushTimeout);
-        this.flushTimeout = undefined;
-        this.dirty = false;
-        this.lastEvent = undefined;
-        this.subscription?.unsubscribe();
-        this.subscription = undefined;
+        this.teardown();
+        this.reconnectAfterMs = INITIAL_RECONNECT_MS;
     }
 
     private reconnect() {
         this.timeout = setTimeout(() => this.start(), this.reconnectAfterMs);
-        this.reconnectAfterMs = Math.min(this.reconnectAfterMs * 1.5, 60000);
+        this.reconnectAfterMs = Math.min(this.reconnectAfterMs * 1.5, MAX_RECONNECT_MS);
     }
 }
 

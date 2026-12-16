@@ -100,8 +100,10 @@ export class RunActionMonitor {
     }
 
     setPolicy(hosts: string[]) {
-        const changed = hosts.length !== this.allowedHosts.length || hosts.some((host, index) => host !== this.allowedHosts[index]);
-        this.allowedHosts = hosts;
+        const previous = new Set(this.allowedHosts);
+        const next = new Set(hosts || []);
+        const changed = previous.size !== next.size || Array.from(next).some(host => !previous.has(host));
+        this.allowedHosts = Array.from(next);
         this.policyLoaded = true;
         if (changed) {
             for (const entry of this.active.values()) this.close(entry);
@@ -119,7 +121,21 @@ export class RunActionMonitor {
             this.onError(uid, 'Too many active runs to monitor for actions. Open the new run’s logs instead.');
             return false;
         }
-        this.tracked.set(uid, {uid, namespace: workflow.metadata.namespace, name: workflow.metadata.name, ...config});
+        const updated: TrackedRun = {uid, namespace: workflow.metadata.namespace, name: workflow.metadata.name, ...config};
+        this.tracked.set(uid, updated);
+        const entry = this.active.get(uid);
+        if (entry) {
+            const changed =
+                entry.run.namespace !== updated.namespace || entry.run.name !== updated.name || entry.run.marker !== updated.marker || entry.run.container !== updated.container;
+            entry.run = updated;
+            if (changed) {
+                if (entry.timer) {
+                    clearTimeout(entry.timer);
+                    entry.timer = undefined;
+                }
+                this.openLogs(entry);
+            }
+        }
         this.onError(uid, '');
         this.persist();
         this.notifyChange();
@@ -186,32 +202,47 @@ export class RunActionMonitor {
     }
 
     private load(entry: ActiveRun) {
-        const {run} = entry;
+        const run = entry.run;
         services.workflows.get(run.namespace, run.name).then(
             workflow => {
                 if (this.active.get(run.uid) !== entry) return;
-                if (workflow.metadata.uid !== run.uid || finished(workflow)) {
+                if (!workflow || workflow.metadata?.uid !== run.uid || finished(workflow)) {
                     this.remove(run.uid);
                     return;
                 }
                 entry.retries = 0;
+                if (entry.reportedError) {
+                    entry.reportedError = false;
+                    this.onError(run.uid, '');
+                }
                 entry.podName = singlePodName(workflow);
                 entry.watch = new RetryWatch<Workflow>(
-                    () => services.workflows.watch({namespace: run.namespace, name: run.name}),
+                    () => services.workflows.watch({namespace: entry.run.namespace, name: entry.run.name}),
                     () => undefined,
                     e => {
-                        if (e.object?.metadata.uid !== run.uid || e.type === 'DELETED' || finished(e.object)) this.remove(run.uid);
-                        else if (this.active.get(run.uid) === entry && entry.podName !== singlePodName(e.object)) {
-                            entry.podName = singlePodName(e.object);
-                            this.openLogs(entry);
+                        if (this.active.get(run.uid) !== entry) return;
+                        if (e?.type === 'ERROR') {
+                            // Kubernetes ERROR events carry a Status object without
+                            // metadata.uid; re-check the run instead of dropping it.
+                            this.resync(entry);
+                            return;
+                        }
+                        if (!e?.object || e.object.metadata?.uid !== run.uid || e.type === 'DELETED' || finished(e.object)) {
+                            this.remove(run.uid);
+                        } else {
+                            const podName = singlePodName(e.object);
+                            if (entry.podName !== podName) {
+                                entry.podName = podName;
+                                this.openLogs(entry);
+                            }
                         }
                     },
                     () => {
                         // A dropped watch must not leave a completed run streaming logs.
                         services.workflows
-                            .get(run.namespace, run.name)
+                            .get(entry.run.namespace, entry.run.name)
                             .then(wf => {
-                                if (this.active.get(run.uid) === entry && (wf.metadata.uid !== run.uid || finished(wf))) this.remove(run.uid);
+                                if (this.active.get(run.uid) === entry && (!wf || wf.metadata?.uid !== run.uid || finished(wf))) this.remove(run.uid);
                             })
                             .catch(() => this.report(entry, 'Unable to follow run status. Check workflow access.'));
                     }
@@ -226,8 +257,37 @@ export class RunActionMonitor {
         );
     }
 
+    private resync(entry: ActiveRun) {
+        const run = entry.run;
+        services.workflows
+            .get(run.namespace, run.name)
+            .then(workflow => {
+                if (this.active.get(run.uid) !== entry) return;
+                if (!workflow || workflow.metadata?.uid !== run.uid || finished(workflow)) {
+                    this.remove(run.uid);
+                    return;
+                }
+                entry.retries = 0;
+                if (entry.reportedError) {
+                    entry.reportedError = false;
+                    this.onError(run.uid, '');
+                }
+                const podName = singlePodName(workflow);
+                if (entry.podName !== podName) {
+                    entry.podName = podName;
+                    this.openLogs(entry);
+                }
+            })
+            .catch(() => {
+                if (this.active.get(run.uid) === entry) {
+                    this.report(entry, 'Unable to follow run status. Check workflow access.');
+                    this.retry(entry, () => this.resync(entry));
+                }
+            });
+    }
+
     private openLogs(entry: ActiveRun) {
-        const {run} = entry;
+        const run = entry.run;
         entry.logs?.unsubscribe();
         entry.logs = services.workflows.watchRunActionLogs(run.namespace, run.name, run.marker, run.container, entry.podName).subscribe({
             next: log => {

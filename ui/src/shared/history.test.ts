@@ -28,4 +28,13 @@ describe('history URL', () => {
         expect(historyUrl('foo', {bar: false})).toBe('/foo?');
         expect(historyUrl('foo', {bar: null})).toBe('/foo?');
     });
+
+    test('keeps repeated extra search parameters', () => {
+        const extra = new URLSearchParams();
+        extra.append('phase', 'Running');
+        extra.append('phase', 'Pending');
+        extra.append('label', 'team=platform');
+        extra.append('label', 'audit=true');
+        expect(historyUrl('foo', {extraSearchParams: extra})).toBe('/foo?phase=Running&phase=Pending&label=team%3Dplatform&label=audit%3Dtrue');
+    });
 });

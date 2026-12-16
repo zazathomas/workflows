@@ -1,4 +1,4 @@
-import {concat, EMPTY, from, Observable, of} from 'rxjs';
+import {concat, EMPTY, from, merge, Observable, of} from 'rxjs';
 import {catchError, filter, map, mergeMap, switchMap} from 'rxjs/operators';
 
 import {NameFilterKeys} from '../../workflows/components/workflow-filters/workflow-filters';
@@ -20,19 +20,56 @@ function isString(value: any): value is string {
 
 const MAX_LOG_RECONNECTS = 3;
 
+function encodeSegment(value: string): string {
+    return encodeURIComponent(value || '');
+}
+
+function parseEventData(data: string): any {
+    try {
+        return JSON.parse(data)?.result;
+    } catch {
+        return undefined;
+    }
+}
+
+function grepMatcher(grep: string): (content: string) => boolean {
+    if (!grep) {
+        return () => true;
+    }
+    try {
+        const pattern = new RegExp(grep);
+        return content => pattern.test(content);
+    } catch {
+        // An invalid regex must not kill the log stream; fall back to a literal match.
+        return content => content.includes(grep);
+    }
+}
+
+function isRemoteRunnerNode(workflow: Workflow, node: NodeStatus): boolean {
+    try {
+        return isRunnerNode(workflow, node);
+    } catch {
+        return false;
+    }
+}
+
+function remoteRunnerNodes(workflow: Workflow): NodeStatus[] {
+    return Object.values(workflow?.status?.nodes || {}).filter(node => isRemoteRunnerNode(workflow, node));
+}
+
 function isNodePendingOrRunning(node: NodeStatus) {
     return node.phase === models.NODE_PHASE.PENDING || node.phase === models.NODE_PHASE.RUNNING;
 }
 
 function hasArtifactLogs(workflow: Workflow, nodeId: string, container: string) {
-    const node = workflow.status.nodes[nodeId];
+    const node = workflow.status?.nodes?.[nodeId];
     return node?.outputs?.artifacts?.some(a => a.name === `${container}-logs`);
 }
 
 // The all-pods view has no node selected; logs archived to the artifact
 // repository can still be shown when any node archived logs for this container.
 function hasAnyArtifactLogs(workflow: Workflow, container: string) {
-    return Object.values(workflow.status.nodes || {}).some(node => node.outputs?.artifacts?.some(a => a.name === `${container}-logs`));
+    return Object.values(workflow.status?.nodes || {}).some(node => node.outputs?.artifacts?.some(a => a.name === `${container}-logs`));
 }
 
 export const WorkflowsService = {
@@ -44,7 +81,7 @@ export const WorkflowsService = {
 
     create(workflow: Workflow, namespace: string) {
         return requests
-            .post(`api/v1/workflows/${namespace}`)
+            .post(`api/v1/workflows/${encodeSegment(namespace)}`)
             .send({workflow})
             .then(res => res.body as Workflow);
     },
@@ -80,17 +117,18 @@ export const WorkflowsService = {
         substring?: {nameTitleContains?: string; labelContains?: string}
     ) {
         const params = queryParams({phases, labels, pagination, name, nameFilter, createdAfter, finishedBefore, archiveFilter, ...substring});
-        params.push(`fields=${fields.join(',')}`);
-        return requests.get(`api/v1/workflows/${namespace}?${params.join('&')}`).then(res => res.body as WorkflowList);
+        params.push(`fields=${encodeURIComponent(fields.join(','))}`);
+        return requests.get(`api/v1/workflows/${encodeSegment(namespace)}?${params.join('&')}`).then(res => res.body as WorkflowList);
     },
 
     get(namespace: string, name: string, uid?: string) {
-        const params = uid ? `?uid=${uid}` : '';
-        return requests.get(`api/v1/workflows/${namespace}/${name}${params}`).then(res => res.body as Workflow);
+        const params = uid ? `?${new URLSearchParams({uid})}` : '';
+        return requests.get(`api/v1/workflows/${encodeSegment(namespace)}/${encodeSegment(name)}${params}`).then(res => res.body as Workflow);
     },
 
     getArchived(namespace: string, uid: string) {
-        return requests.get(`api/v1/archived-workflows/${uid}?namespace=${namespace}`).then(res => res.body as models.Workflow);
+        const params = new URLSearchParams({namespace: namespace || ''});
+        return requests.get(`api/v1/archived-workflows/${encodeSegment(uid)}?${params}`).then(res => res.body as models.Workflow);
     },
 
     watch(query: {
@@ -103,14 +141,19 @@ export const WorkflowsService = {
     }): Observable<models.kubernetes.WatchEvent<Workflow>> {
         // The path scopes the watch. Repeating the namespace as a field selector bypasses the shared watch hub.
         const {namespace, ...filters} = query;
-        const url = `api/v1/workflow-events/${namespace || ''}?${queryParams(filters).join('&')}`;
-        return requests.loadEventSource(url).pipe(map(data => data && (JSON.parse(data).result as models.kubernetes.WatchEvent<Workflow>)));
+        const url = `api/v1/workflow-events/${encodeSegment(namespace)}?${queryParams(filters).join('&')}`;
+        return requests.loadEventSource(url).pipe(
+            map(data => (data ? parseEventData(data) : null)),
+            filter(event => event !== undefined)
+        );
     },
 
     watchEvents(namespace: string, fieldSelector: string): Observable<Event> {
-        return requests
-            .loadEventSource(`api/v1/stream/events/${namespace}?listOptions.fieldSelector=${fieldSelector}`)
-            .pipe(map(data => data && (JSON.parse(data).result as Event)));
+        const params = new URLSearchParams({'listOptions.fieldSelector': fieldSelector});
+        return requests.loadEventSource(`api/v1/stream/events/${encodeSegment(namespace)}?${params}`).pipe(
+            map(data => (data ? parseEventData(data) : null)),
+            filter(event => event !== undefined)
+        );
     },
 
     watchFields(query: {
@@ -141,80 +184,84 @@ export const WorkflowsService = {
             'result.object.spec.suspend',
             'result.object.spec.arguments'
         ];
-        params.push(`fields=${fields.join(',')}`);
-        const url = `api/v1/workflow-events/${namespace || ''}?${params.join('&')}`;
-        return requests.loadEventSource(url).pipe(map(data => data && (JSON.parse(data).result as models.kubernetes.WatchEvent<Workflow>)));
+        params.push(`fields=${encodeURIComponent(fields.join(','))}`);
+        const url = `api/v1/workflow-events/${encodeSegment(namespace)}?${params.join('&')}`;
+        return requests.loadEventSource(url).pipe(
+            map(data => (data ? parseEventData(data) : null)),
+            filter(event => event !== undefined)
+        );
     },
 
     retry(name: string, namespace: string, opts?: RetryOpts) {
         return requests
-            .put(`api/v1/workflows/${namespace}/${name}/retry`)
+            .put(`api/v1/workflows/${encodeSegment(namespace)}/${encodeSegment(name)}/retry`)
             .send(opts)
             .then(res => res.body as Workflow);
     },
 
     retryArchived(uid: string, namespace: string, opts?: RetryOpts) {
         return requests
-            .put(`api/v1/archived-workflows/${uid}/retry`)
+            .put(`api/v1/archived-workflows/${encodeSegment(uid)}/retry`)
             .send({namespace, ...opts})
             .then(res => res.body as Workflow);
     },
 
     resubmit(name: string, namespace: string, opts?: ResubmitOpts) {
         return requests
-            .put(`api/v1/workflows/${namespace}/${name}/resubmit`)
+            .put(`api/v1/workflows/${encodeSegment(namespace)}/${encodeSegment(name)}/resubmit`)
             .send(opts)
             .then(res => res.body as Workflow);
     },
 
     resubmitArchived(uid: string, namespace: string, opts?: ResubmitOpts) {
         return requests
-            .put(`api/v1/archived-workflows/${uid}/resubmit`)
+            .put(`api/v1/archived-workflows/${encodeSegment(uid)}/resubmit`)
             .send({namespace, ...opts})
             .then(res => res.body as Workflow);
     },
 
     suspend(name: string, namespace: string) {
-        return requests.put(`api/v1/workflows/${namespace}/${name}/suspend`).then(res => res.body as Workflow);
+        return requests.put(`api/v1/workflows/${encodeSegment(namespace)}/${encodeSegment(name)}/suspend`).then(res => res.body as Workflow);
     },
 
     set(name: string, namespace: string, nodeFieldSelector: string, outputParameters: string) {
         return requests
-            .put(`api/v1/workflows/${namespace}/${name}/set`)
+            .put(`api/v1/workflows/${encodeSegment(namespace)}/${encodeSegment(name)}/set`)
             .send({nodeFieldSelector, outputParameters})
             .then(res => res.body as Workflow);
     },
 
     resume(name: string, namespace: string, nodeFieldSelector: string) {
         return requests
-            .put(`api/v1/workflows/${namespace}/${name}/resume`)
+            .put(`api/v1/workflows/${encodeSegment(namespace)}/${encodeSegment(name)}/resume`)
             .send({nodeFieldSelector})
             .then(res => res.body as Workflow);
     },
 
     stop(name: string, namespace: string) {
-        return requests.put(`api/v1/workflows/${namespace}/${name}/stop`).then(res => res.body as Workflow);
+        return requests.put(`api/v1/workflows/${encodeSegment(namespace)}/${encodeSegment(name)}/stop`).then(res => res.body as Workflow);
     },
 
     terminate(name: string, namespace: string) {
-        return requests.put(`api/v1/workflows/${namespace}/${name}/terminate`).then(res => res.body as Workflow);
+        return requests.put(`api/v1/workflows/${encodeSegment(namespace)}/${encodeSegment(name)}/terminate`).then(res => res.body as Workflow);
     },
 
     delete(name: string, namespace: string): Promise<WorkflowDeleteResponse> {
-        return requests.delete(`api/v1/workflows/${namespace}/${name}`).then(res => res.body as WorkflowDeleteResponse);
+        return requests.delete(`api/v1/workflows/${encodeSegment(namespace)}/${encodeSegment(name)}`).then(res => res.body as WorkflowDeleteResponse);
     },
 
     deleteArchived(uid: string, namespace: string): Promise<WorkflowDeleteResponse> {
         if (namespace === '') {
-            return requests.delete(`api/v1/archived-workflows/${uid}`).then(res => res.body as WorkflowDeleteResponse);
+            return requests.delete(`api/v1/archived-workflows/${encodeSegment(uid)}`).then(res => res.body as WorkflowDeleteResponse);
         } else {
-            return requests.delete(`api/v1/archived-workflows/${uid}?namespace=${namespace}`).then(res => res.body as WorkflowDeleteResponse);
+            const params = new URLSearchParams({namespace});
+            return requests.delete(`api/v1/archived-workflows/${encodeSegment(uid)}?${params}`).then(res => res.body as WorkflowDeleteResponse);
         }
     },
 
     submit(kind: string, name: string, namespace: string, submitOptions?: SubmitOpts) {
         return requests
-            .post(`api/v1/workflows/${namespace}/submit`)
+            .post(`api/v1/workflows/${encodeSegment(namespace)}/submit`)
             .send({namespace, resourceKind: kind, resourceName: name, submitOptions})
             .then(res => res.body as Workflow);
     },
@@ -229,26 +276,30 @@ export const WorkflowsService = {
             grep
         });
         if (podName) params.set('podName', podName);
-        return requests.loadEventSource(uiUrl(`api/v1/workflows/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/log?${params}`)).pipe(
-            map(line => (line ? (JSON.parse(line).result as LogEntry) : null)),
-            filter(entry => entry === null || isString(entry?.content))
+        return requests.loadEventSource(uiUrl(`api/v1/workflows/${encodeSegment(namespace)}/${encodeSegment(name)}/log?${params}`)).pipe(
+            map(line => (line ? parseEventData(line) : null)),
+            filter(entry => entry === null || (entry !== undefined && isString(entry?.content)))
         );
     },
 
-    getContainerLogsFromCluster(workflow: Workflow, podName: string, container: string, grep: string): Observable<LogEntry> {
-        return this.getContainerLogsFromClusterWithRetry(workflow, podName, container, grep, 0);
+    getContainerLogsFromCluster(workflow: Workflow, podName: string, container: string, grep: string, nodeId?: string): Observable<LogEntry> {
+        return this.getContainerLogsFromClusterWithRetry(workflow, podName, container, grep, 0, nodeId);
     },
 
-    getContainerLogsFromClusterWithRetry(workflow: Workflow, podName: string, container: string, grep: string, reconnectCount: number): Observable<LogEntry> {
-        const namespace = workflow.metadata.namespace;
-        const name = workflow.metadata.name;
-        const podLogsURL = uiUrl(
-            `api/v1/workflows/${namespace}/${name}/log?logOptions.container=${container}&grep=${grep}&logOptions.follow=true${podName ? `&podName=${podName}` : ''}`
-        );
+    getContainerLogsFromClusterWithRetry(workflow: Workflow, podName: string, container: string, grep: string, reconnectCount: number, nodeId?: string): Observable<LogEntry> {
+        const namespace = workflow.metadata?.namespace || '';
+        const name = workflow.metadata?.name || '';
+        const params = new URLSearchParams({
+            'logOptions.container': container,
+            grep,
+            'logOptions.follow': 'true'
+        });
+        if (podName) params.set('podName', podName);
+        const podLogsURL = uiUrl(`api/v1/workflows/${encodeSegment(namespace)}/${encodeSegment(name)}/log?${params.toString()}`);
         return requests.loadEventSource(podLogsURL).pipe(
             filter(line => !!line),
-            map(line => JSON.parse(line).result as LogEntry),
-            filter(e => isString(e.content)),
+            map(line => parseEventData(line) as LogEntry),
+            filter(e => e !== undefined && isString(e?.content)),
             catchError(() => {
                 if (reconnectCount >= MAX_LOG_RECONNECTS) {
                     // Stop reconnecting after a few consecutive failures so a persistently
@@ -256,10 +307,10 @@ export const WorkflowsService = {
                     // the logs panel shows its empty/error hint instead.
                     return EMPTY;
                 }
-                return from(this.getWorkflowNodePendingOrRunning(workflow, podName)).pipe(
+                return from(this.getWorkflowNodePendingOrRunning(workflow, nodeId)).pipe(
                     switchMap(({isPendingOrRunning}) => {
                         if (isPendingOrRunning) {
-                            return this.getContainerLogsFromClusterWithRetry(workflow, podName, container, grep, reconnectCount + 1);
+                            return this.getContainerLogsFromClusterWithRetry(workflow, podName, container, grep, reconnectCount + 1, nodeId);
                         }
                         return EMPTY;
                     })
@@ -272,14 +323,15 @@ export const WorkflowsService = {
         // We always refresh the workflow rather than inspecting the state locally since it doubles
         // as a check to determine whether or not the API is currently reachable
         const updatedWorkflow = await this.get(workflow.metadata.namespace, workflow.metadata.name);
-        const node = updatedWorkflow.status.nodes[nodeId];
+        const node = nodeId ? updatedWorkflow?.status?.nodes?.[nodeId] : undefined;
         if (!node) {
-            return {workflow: updatedWorkflow, isPendingOrRunning: !updatedWorkflow.status || ['Pending', 'Running'].includes(updatedWorkflow.status.phase)};
+            return {workflow: updatedWorkflow, isPendingOrRunning: !updatedWorkflow?.status || ['Pending', 'Running'].includes(updatedWorkflow.status.phase)};
         }
         return {workflow: updatedWorkflow, isPendingOrRunning: isNodePendingOrRunning(node)};
     },
 
     getContainerLogsFromArtifact(workflow: Workflow, nodeId: string, container: string, grep: string, archived: boolean): Observable<LogEntry> {
+        const matches = grepMatcher(grep);
         return of(hasArtifactLogs(workflow, nodeId, container)).pipe(
             switchMap(isArtifactLogs => {
                 if (!isArtifactLogs) {
@@ -292,8 +344,8 @@ export const WorkflowsService = {
                 return from(requests.get(this.getArtifactLogsPath(workflow, nodeId, container, archived)));
             }),
             mergeMap(r => r.text.split('\n')),
-            map(content => ({content, podName: workflow.status.nodes[nodeId]?.displayName ?? workflow.status.nodes[nodeId]?.name}) as LogEntry),
-            filter(x => !!x.content.match(grep))
+            map(content => ({content, podName: workflow.status?.nodes?.[nodeId]?.displayName ?? workflow.status?.nodes?.[nodeId]?.name}) as LogEntry),
+            filter(x => !!x.content && matches(x.content))
         );
     },
 
@@ -309,7 +361,7 @@ export const WorkflowsService = {
         if (nodeId) {
             return this.getContainerLogsFromArtifact(workflow, nodeId, container, grep, archived);
         }
-        const nodeIds = Object.values(workflow.status.nodes || {})
+        const nodeIds = Object.values(workflow.status?.nodes || {})
             .filter(node => hasArtifactLogs(workflow, node.id, container))
             .map(node => node.id);
         if (nodeIds.length === 0) {
@@ -320,16 +372,43 @@ export const WorkflowsService = {
 
     getContainerLogs(workflow: Workflow, podName: string, nodeId: string, container: string, grep: string, archived: boolean): Observable<LogEntry> {
         const selectedNode = nodeId ? workflow.status?.nodes?.[nodeId] : undefined;
-        const remoteNode = isRunnerNode(workflow, selectedNode);
+        const remoteNode = isRemoteRunnerNode(workflow, selectedNode);
         const getLogsFromArtifacts = (targetWorkflow = workflow) => this.getContainerLogsFromArtifacts(targetWorkflow, nodeId, container, grep, archived);
-        const getLogsFromCluster = () =>
-            remoteNode ? RunnerFleetService.streamRemoteLogs(workflow, selectedNode, grep) : this.getContainerLogsFromCluster(workflow, podName, container, grep);
         // whether the artifact repository holds archived logs for this selection:
         // the selected node's, or any node's in the all-pods view
         const hasArchivedLogs = (targetWorkflow: Workflow) => (nodeId ? hasArtifactLogs(targetWorkflow, nodeId, container) : hasAnyArtifactLogs(targetWorkflow, container));
+        const getRemoteLogs = (targetWorkflow = workflow) => {
+            const runnerNodes = remoteRunnerNodes(targetWorkflow);
+            if (runnerNodes.length === 0) {
+                return EMPTY;
+            }
+            return merge(...runnerNodes.map(node => RunnerFleetService.streamRemoteLogs(targetWorkflow, node, grep).pipe(catchError(() => EMPTY))));
+        };
+        const getLogsFromCluster = (targetWorkflow = workflow) => {
+            if (remoteNode && selectedNode) {
+                return RunnerFleetService.streamRemoteLogs(workflow, selectedNode, grep);
+            }
+            if (nodeId) {
+                return this.getContainerLogsFromCluster(targetWorkflow, podName, container, grep, nodeId);
+            }
+            const runnerNodes = remoteRunnerNodes(targetWorkflow);
+            if (runnerNodes.length === 0) {
+                return this.getContainerLogsFromCluster(targetWorkflow, podName, container, grep);
+            }
+            const streams = runnerNodes.map(node => RunnerFleetService.streamRemoteLogs(targetWorkflow, node, grep));
+            const podNodes = Object.values(targetWorkflow?.status?.nodes || {}).filter(node => node.type === 'Pod');
+            if (podNodes.length === 0) {
+                return merge(...streams);
+            }
+            // Mixed workflows show both live pod logs and remote runner logs.
+            return merge(
+                ...streams.map(stream => stream.pipe(catchError(() => EMPTY))),
+                this.getContainerLogsFromCluster(targetWorkflow, podName, container, grep).pipe(catchError(() => EMPTY))
+            );
+        };
 
         // Remote runner logs live in the runner broker (even while running or after completion).
-        if (remoteNode) {
+        if (remoteNode && selectedNode) {
             return RunnerFleetService.streamRemoteLogs(workflow, selectedNode, grep).pipe(catchError(() => getLogsFromArtifacts()));
         }
 
@@ -342,13 +421,15 @@ export const WorkflowsService = {
         // archived: the pods may have been garbage-collected, in which case the
         // live pod-log stream is empty or unreachable, so the archived copy is
         // the only source. Live pod logs remain the fallback (e.g. pods kept and
-        // archive disabled).
+        // archive disabled). In the all-pods view, remote runner logs come from
+        // the runner broker rather than the artifact repository.
         return from(this.getWorkflowNodePendingOrRunning(workflow, nodeId)).pipe(
             switchMap(({workflow: updatedWorkflow, isPendingOrRunning}) => {
                 if (!isPendingOrRunning && hasArchivedLogs(updatedWorkflow)) {
-                    return getLogsFromArtifacts(updatedWorkflow).pipe(catchError(getLogsFromCluster));
+                    const archived = getLogsFromArtifacts(updatedWorkflow).pipe(catchError(() => getLogsFromCluster(updatedWorkflow)));
+                    return merge(archived, nodeId ? EMPTY : getRemoteLogs(updatedWorkflow));
                 }
-                return getLogsFromCluster().pipe(catchError(() => getLogsFromArtifacts(updatedWorkflow)));
+                return getLogsFromCluster(updatedWorkflow).pipe(catchError(() => getLogsFromArtifacts(updatedWorkflow)));
             })
         );
     },
@@ -362,8 +443,9 @@ export const WorkflowsService = {
     },
 
     artifactPath(workflow: Workflow, nodeId: string, artifactName: string, archived: boolean, isInput: boolean) {
-        return `artifact-files/${workflow.metadata.namespace}/${archived ? 'archived-workflows' : 'workflows'}/${
-            archived ? workflow.metadata.uid : workflow.metadata.name
-        }/${nodeId}/${isInput ? 'inputs' : 'outputs'}/${artifactName}`;
+        const workflowId = archived ? workflow.metadata.uid : workflow.metadata.name;
+        return `artifact-files/${encodeSegment(workflow.metadata.namespace)}/${archived ? 'archived-workflows' : 'workflows'}/${encodeSegment(
+            workflowId
+        )}/${encodeSegment(nodeId)}/${isInput ? 'inputs' : 'outputs'}/${encodeSegment(artifactName)}`;
     }
 };

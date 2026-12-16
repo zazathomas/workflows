@@ -34,8 +34,8 @@ export interface ModalProps {
  * Requires both pointerdown and pointerup outside the dialog's bounding box so
  * text-selection drags ending on the backdrop never dismiss accidentally.
  */
-export function attachBackdropDismissFallback(dialog: HTMLDialogElement): () => void {
-    if (typeof HTMLDialogElement === 'undefined' || 'closedBy' in HTMLDialogElement.prototype) {
+export function attachBackdropDismissFallback(dialog: HTMLDialogElement, onDismiss?: () => void): () => void {
+    if (typeof HTMLDialogElement !== 'undefined' && 'closedBy' in HTMLDialogElement.prototype) {
         return (): void => undefined;
     }
     const isOpen = () => dialog.open || dialog.hasAttribute('open');
@@ -77,6 +77,7 @@ export function attachBackdropDismissFallback(dialog: HTMLDialogElement): () => 
             dialog.close();
         } else {
             dialog.removeAttribute('open');
+            onDismiss?.();
         }
     };
     const onPointerCancel = () => {
@@ -160,7 +161,7 @@ export function Modal({eyebrow, title, subtitle, dismiss, footer, size = 'md', c
         };
         dialog.addEventListener('close', close);
         dialog.addEventListener('cancel', cancel);
-        const detachBackdrop = attachBackdropDismissFallback(dialog);
+        const detachBackdrop = attachBackdropDismissFallback(dialog, () => dismissOnceRef.current());
         return () => {
             detachBackdrop();
             dialog.removeEventListener('close', close);

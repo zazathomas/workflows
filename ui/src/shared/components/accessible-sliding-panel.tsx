@@ -163,7 +163,7 @@ export function AccessibleSlidingPanel({
 
         dialog.addEventListener('close', handleClose);
         dialog.addEventListener('cancel', handleCancel);
-        const detachBackdrop = attachBackdropDismissFallback(dialog);
+        const detachBackdrop = attachBackdropDismissFallback(dialog, handleClose);
 
         return () => {
             detachBackdrop();

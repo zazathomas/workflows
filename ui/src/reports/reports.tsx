@@ -52,6 +52,16 @@ function parseLabels(raw: string | null): string[] {
     return raw.split(',').filter(value => value !== '');
 }
 
+function encodeLabels(labels: string[]): string {
+    if (labels.length === 0) {
+        return '';
+    }
+    if (labels.some(label => label.includes(',') || label.includes('['))) {
+        return JSON.stringify(labels);
+    }
+    return labels.join(',');
+}
+
 const roundedHistogramBars = {
     beforeDatasetsDraw(chart: any) {
         const ctx = chart.chart.ctx;
@@ -136,7 +146,7 @@ export function Reports({match, location, history}: RouteComponentProps<any>) {
         history.push(
             historyUrl('reports' + (nsUtils.getManagedNamespace() ? '' : '/{namespace}'), {
                 namespace,
-                labels: labels.length > 0 ? JSON.stringify(labels) : ''
+                labels: encodeLabels(labels)
             })
         );
     }, [namespace, labels]);

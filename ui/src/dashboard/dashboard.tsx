@@ -210,7 +210,7 @@ export function Dashboard({match, history}: RouteComponentProps<any>) {
     const mostRunJobs = [...jobRuns.entries()].sort((a, b) => b[1].count - a[1].count).slice(0, 5);
 
     const upcoming = (cronWorkflows || [])
-        .filter(cron => !cron.spec?.suspend)
+        .filter(cron => !!cron.spec && !cron.spec.suspend)
         .map(cron => ({cron, next: getCronNextScheduledTime(cron.spec)}))
         .filter(entry => entry.next instanceof Date && Number.isFinite(entry.next.getTime()))
         .sort((a, b) => a.next.getTime() - b.next.getTime())

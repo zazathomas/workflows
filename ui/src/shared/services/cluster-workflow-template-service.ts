@@ -19,17 +19,17 @@ export const ClusterWorkflowTemplateService = {
     },
 
     get(name: string) {
-        return requests.get(`api/v1/cluster-workflow-templates/${name}`).then(res => res.body as models.ClusterWorkflowTemplate);
+        return requests.get(`api/v1/cluster-workflow-templates/${encodeURIComponent(name || '')}`).then(res => res.body as models.ClusterWorkflowTemplate);
     },
 
     update(template: models.ClusterWorkflowTemplate, name: string) {
         return requests
-            .put(`api/v1/cluster-workflow-templates/${name}`)
+            .put(`api/v1/cluster-workflow-templates/${encodeURIComponent(name || '')}`)
             .send({template})
             .then(res => res.body as models.ClusterWorkflowTemplate);
     },
 
     delete(name: string) {
-        return requests.delete(`api/v1/cluster-workflow-templates/${name}`);
+        return requests.delete(`api/v1/cluster-workflow-templates/${encodeURIComponent(name || '')}`);
     }
 };

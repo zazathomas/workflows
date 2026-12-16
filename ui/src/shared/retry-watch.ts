@@ -22,9 +22,15 @@ export class RetryWatch<T extends Resource> {
             watch,
             onOpen,
             event => {
-                const resourceVersion = event.object?.metadata?.resourceVersion;
-                if (resourceVersion) {
-                    this.resourceVersion = resourceVersion;
+                if (event?.type === 'ERROR') {
+                    // A watch error (including 410 Gone) rejects the current version;
+                    // reconnect without it so the next stream starts fresh.
+                    this.resourceVersion = undefined;
+                } else {
+                    const resourceVersion = event?.object?.metadata?.resourceVersion;
+                    if (resourceVersion) {
+                        this.resourceVersion = resourceVersion;
+                    }
                 }
                 onEvent(event);
             },
@@ -35,8 +41,10 @@ export class RetryWatch<T extends Resource> {
 
     public start(resourceVersion?: string) {
         this.stop();
-        this.resourceVersion = resourceVersion;
-        this.ro.start(resourceVersion);
+        if (resourceVersion !== undefined) {
+            this.resourceVersion = resourceVersion;
+        }
+        this.ro.start(this.resourceVersion);
     }
 
     // Must invoke on component unload.

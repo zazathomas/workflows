@@ -122,4 +122,109 @@ describe('ListWatch', () => {
             jest.useRealTimers();
         }
     });
+
+    it('grows reconnect backoff between failures and resets it after an event and on stop', async () => {
+        jest.useFakeTimers();
+        try {
+            const streams = Array.from({length: 6}, () => new Subject<any>());
+            let call = 0;
+            const watch = jest.fn(() => streams[call++]);
+            const list = jest.fn().mockResolvedValue({metadata: {resourceVersion: '1'}, items: []});
+            const lw = new ListWatch<any>(list, watch, jest.fn(), jest.fn(), jest.fn(), jest.fn());
+            lw.start();
+            await Promise.resolve();
+            expect(list).toHaveBeenCalledTimes(1);
+
+            streams[0].error(new Error('first'));
+            jest.advanceTimersByTime(2999);
+            expect(list).toHaveBeenCalledTimes(1);
+            jest.advanceTimersByTime(1);
+            await Promise.resolve();
+            expect(list).toHaveBeenCalledTimes(2);
+
+            streams[1].error(new Error('second'));
+            jest.advanceTimersByTime(4499);
+            expect(list).toHaveBeenCalledTimes(2);
+            jest.advanceTimersByTime(1);
+            await Promise.resolve();
+            expect(list).toHaveBeenCalledTimes(3);
+
+            streams[2].next({type: 'ADDED', object: {metadata: {name: 'run', namespace: 'default', creationTimestamp: '2026-01-01T00:00:00Z'}}});
+            streams[2].error(new Error('third'));
+            jest.advanceTimersByTime(2999);
+            expect(list).toHaveBeenCalledTimes(3);
+            jest.advanceTimersByTime(1);
+            await Promise.resolve();
+            expect(list).toHaveBeenCalledTimes(4);
+
+            lw.stop();
+            lw.start();
+            await Promise.resolve();
+            streams[4].error(new Error('after stop'));
+            jest.advanceTimersByTime(2999);
+            expect(list).toHaveBeenCalledTimes(5);
+            jest.advanceTimersByTime(1);
+            await Promise.resolve();
+            expect(list).toHaveBeenCalledTimes(6);
+            lw.stop();
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+
+    it('reports forbidden watch errors and stops retrying', async () => {
+        jest.useFakeTimers();
+        try {
+            const stream = new Subject<any>();
+            const list = jest.fn().mockResolvedValue({metadata: {resourceVersion: '1'}, items: []});
+            const onError = jest.fn();
+            const lw = new ListWatch<any>(list, () => stream, jest.fn(), jest.fn(), jest.fn(), onError);
+            lw.start();
+            await Promise.resolve();
+            expect(list).toHaveBeenCalledTimes(1);
+
+            stream.next({type: 'ERROR', object: {code: 403, message: 'forbidden'}});
+            expect(onError).toHaveBeenCalledWith(expect.objectContaining({message: 'forbidden'}));
+
+            jest.advanceTimersByTime(60000);
+            await Promise.resolve();
+            expect(list).toHaveBeenCalledTimes(1);
+            lw.stop();
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+
+    it('emits a fresh array when maxItems truncates existing tracked rows', async () => {
+        const stream = new Subject<any>();
+        const onChange = jest.fn();
+        const lw = new ListWatch<any>(
+            async () => ({
+                metadata: {resourceVersion: '1'},
+                items: [{metadata: {name: 'wf-1', namespace: 'default', creationTimestamp: '2026-01-01T00:00:01Z'}}]
+            }),
+            () => stream,
+            jest.fn(),
+            jest.fn(),
+            onChange,
+            jest.fn(),
+            undefined,
+            {maxItems: 2}
+        );
+        lw.start();
+        await Promise.resolve();
+        await Promise.resolve();
+
+        stream.next({type: 'ADDED', object: {metadata: {name: 'wf-2', namespace: 'default', creationTimestamp: '2026-01-01T00:00:02Z'}}});
+        const first = onChange.mock.calls[onChange.mock.calls.length - 1][0];
+        expect(first).toHaveLength(2);
+
+        stream.next({type: 'ADDED', object: {metadata: {name: 'wf-3', namespace: 'default', creationTimestamp: '2026-01-01T00:00:03Z'}}});
+        const second = onChange.mock.calls[onChange.mock.calls.length - 1][0];
+        expect(second).toHaveLength(2);
+        expect(second).not.toBe(first);
+        expect(first).toHaveLength(2);
+        expect(second.map((item: any) => item.metadata.name)).toEqual(['wf-3', 'wf-2']);
+        lw.stop();
+    });
 });

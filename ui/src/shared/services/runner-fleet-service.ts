@@ -170,7 +170,7 @@ export interface CredentialScope {
 // it sent one, which names the permission or the broker mode a refusal hangs on,
 // and otherwise the transport's. Empty when neither carries one.
 export function fleetErrorMessage(err: any): string {
-    const message = err?.response?.body?.message ?? err?.message;
+    const message = err?.response?.body?.message || err?.message;
     return typeof message === 'string' ? message.trim() : '';
 }
 
@@ -234,39 +234,50 @@ export const RunnerFleetService = {
         const url = apiUrl(`api/v1/extensions/runner-fleet/logs?${params.toString()}`);
         return new Observable<LogEntry>(observer => {
             const eventSource = new EventSource(url);
-            let done = false;
+            let finished = false;
+
+            const close = () => {
+                if (finished) {
+                    return false;
+                }
+                finished = true;
+                eventSource.close();
+                return true;
+            };
 
             eventSource.onmessage = event => {
-                if (!event.data) {
+                if (finished || !event.data) {
                     return;
                 }
+                let parsed: any;
                 try {
-                    const parsed = JSON.parse(event.data);
-                    if (parsed?.result && typeof parsed.result.content === 'string') {
-                        observer.next(parsed.result as LogEntry);
-                    }
+                    parsed = JSON.parse(event.data);
                 } catch {
-                    // Ignore malformed SSE frames.
+                    // Ignore malformed SSE frames without ending the stream.
+                    return;
+                }
+                if (parsed?.result && typeof parsed.result.content === 'string') {
+                    observer.next(parsed.result as LogEntry);
                 }
             };
 
             eventSource.addEventListener('done', () => {
-                done = true;
-                eventSource.close();
-                observer.complete();
+                // The server sends an explicit done event on clean completion.
+                if (close()) {
+                    observer.complete();
+                }
             });
 
             eventSource.onerror = () => {
-                eventSource.close();
-                if (done) {
-                    return;
+                // An onerror after done is the browser closing the finished stream,
+                // not a transport failure.
+                if (close()) {
+                    observer.error(new Error('Failed to stream remote runner logs'));
                 }
-                observer.error(new Error('Failed to stream remote runner logs'));
             };
 
             return () => {
-                done = true;
-                eventSource.close();
+                close();
             };
         });
     }

@@ -16,41 +16,49 @@ function fixLocalStorageString(x: string): string {
     return x;
 }
 
-export function setUserNamespace(value: string) {
-    if (value) {
-        localStorage.setItem(userNamespaceKey, value);
-    } else {
-        localStorage.removeItem(userNamespaceKey);
+function readLocalStorage(key: string): string | undefined {
+    try {
+        return fixLocalStorageString(localStorage.getItem(key));
+    } catch {
+        return undefined;
     }
+}
+
+function writeLocalStorage(key: string, value: string) {
+    try {
+        if (value) {
+            localStorage.setItem(key, value);
+        } else {
+            localStorage.removeItem(key);
+        }
+    } catch {
+        // Browser storage may be unavailable (private browsing, disabled storage).
+    }
+}
+
+export function setUserNamespace(value: string) {
+    writeLocalStorage(userNamespaceKey, value);
 }
 
 function getUserNamespace() {
-    return fixLocalStorageString(localStorage.getItem(userNamespaceKey));
+    return readLocalStorage(userNamespaceKey);
 }
 
 export function setManagedNamespace(value: string) {
-    if (value) {
-        localStorage.setItem(managedNamespaceKey, value);
-    } else {
-        localStorage.removeItem(managedNamespaceKey);
-    }
+    writeLocalStorage(managedNamespaceKey, value);
 }
 
 export function getManagedNamespace() {
-    return fixLocalStorageString(localStorage.getItem(managedNamespaceKey));
+    return readLocalStorage(managedNamespaceKey);
 }
 
 export function setCurrentNamespace(value: string) {
-    if (value != null) {
-        localStorage.setItem(currentNamespaceKey, value);
-    } else {
-        localStorage.removeItem(currentNamespaceKey);
-    }
+    writeLocalStorage(currentNamespaceKey, value);
     onNamespaceChange(getCurrentNamespace());
 }
 
 export function getCurrentNamespace() {
-    return fixLocalStorageString(localStorage.getItem(currentNamespaceKey)) ?? (getUserNamespace() || getManagedNamespace());
+    return getManagedNamespace() || readLocalStorage(currentNamespaceKey) || getUserNamespace();
 }
 
 // return a namespace, favoring managed namespace when set
@@ -60,7 +68,7 @@ export function getNamespace(namespace: string) {
 
 // return a namespace, never return null/undefined/empty string, default to "default"
 export function getNamespaceWithDefault(namespace: string) {
-    return namespace || getCurrentNamespace() || getUserNamespace() || getManagedNamespace() || 'default';
+    return getManagedNamespace() || namespace || getCurrentNamespace() || getUserNamespace() || 'default';
 }
 
 // extract the unique, sorted set of namespaces present on a list of namespaced k8s objects

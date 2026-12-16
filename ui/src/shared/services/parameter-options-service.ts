@@ -42,12 +42,22 @@ export const ParameterOptionsService = {
             query.set('secretNamespace', source.secret.namespace || namespace || '');
             query.set('secretName', source.secret.name);
             query.set('secretKey', source.secret.key);
-            query.set('header', source.secret.header);
+            if (source.secret.header) {
+                query.set('header', source.secret.header);
+            }
         }
         const request = requests.get(`api/v1/extensions/parameter-options?${query.toString()}`);
-        const abort = () => request.abort();
-        if (signal?.aborted) abort();
-        else signal?.addEventListener('abort', abort, {once: true});
+        const abort = () => {
+            if (typeof request?.abort === 'function') {
+                request.abort();
+            }
+        };
+        // Register before checking the signal so an abort cannot slip between the
+        // check and the listener registration.
+        signal?.addEventListener('abort', abort, {once: true});
+        if (signal?.aborted) {
+            abort();
+        }
         return request.then(res => (res.body as ParameterOptionsResponse).items || []).finally(() => signal?.removeEventListener('abort', abort));
     }
 };

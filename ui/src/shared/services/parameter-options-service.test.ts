@@ -56,4 +56,66 @@ describe('ParameterOptionsService', () => {
             'api/v1/extensions/parameter-options?templateKind=WorkflowTemplate&templateName=sample&parameterName=environment&namespace=argo&itemsPath=items&labelPath=name&valuePath=id&configMapName=catalog&configMapKey=environments&configMapNamespace=shared'
         );
     });
+
+    it('omits the header parameter when the secret does not define one', async () => {
+        (requests.get as jest.Mock).mockResolvedValue({body: {items: []}});
+        await ParameterOptionsService.get(
+            {url: 'https://api.github.com/repos', secret: {namespace: 'argo', name: 'token', key: 'value'} as any},
+            {},
+            'argo',
+            'WorkflowTemplate',
+            'sample',
+            'repository'
+        );
+
+        const url = (requests.get as jest.Mock).mock.calls[(requests.get as jest.Mock).mock.calls.length - 1][0];
+        expect(url).not.toContain('header=');
+        expect(url).not.toContain('undefined');
+    });
+
+    it('aborts the request when the signal is already aborted', async () => {
+        let resolveRequest: (value: any) => void;
+        const request: any = new Promise(resolve => (resolveRequest = resolve));
+        request.abort = jest.fn();
+        (requests.get as jest.Mock).mockReturnValue(request);
+        const controller = new AbortController();
+        controller.abort();
+
+        const result = ParameterOptionsService.get(
+            {url: 'https://api.github.com/repos'},
+            {},
+            'argo',
+            'WorkflowTemplate',
+            'sample',
+            'repository',
+            controller.signal
+        );
+        expect(request.abort).toHaveBeenCalledTimes(1);
+        resolveRequest({body: {items: []}});
+        await expect(result).resolves.toEqual([]);
+    });
+
+    it('aborts the request when the signal aborts while in flight and removes the listener', async () => {
+        let resolveRequest: (value: any) => void;
+        const request: any = new Promise(resolve => (resolveRequest = resolve));
+        request.abort = jest.fn();
+        (requests.get as jest.Mock).mockReturnValue(request);
+        const controller = new AbortController();
+
+        const result = ParameterOptionsService.get(
+            {url: 'https://api.github.com/repos'},
+            {},
+            'argo',
+            'WorkflowTemplate',
+            'sample',
+            'repository',
+            controller.signal
+        );
+        controller.abort();
+        expect(request.abort).toHaveBeenCalledTimes(1);
+        resolveRequest({body: {items: [{label: 'Argo', value: 'argo'}]}});
+        await expect(result).resolves.toEqual([{label: 'Argo', value: 'argo'}]);
+        controller.abort();
+        expect(request.abort).toHaveBeenCalledTimes(1);
+    });
 });

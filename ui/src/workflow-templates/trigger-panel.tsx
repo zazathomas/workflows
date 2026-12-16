@@ -17,13 +17,17 @@ interface TriggerPanelProps {
  */
 export function TriggerPanel({kind, namespace, name}: TriggerPanelProps) {
     const fromFlag = kind === 'ClusterWorkflowTemplate' ? 'clusterworkflowtemplate' : 'workflowtemplate';
-    const cli = `argo submit --from ${fromFlag}/${name}${kind === 'ClusterWorkflowTemplate' ? ` -n ${namespace}` : ''}`;
+    const targetNamespace = kind === 'WorkflowTemplate' ? namespace || '<namespace>' : namespace;
+    const cli = `argo submit --from ${fromFlag}/${name}${targetNamespace ? ` -n ${targetNamespace}` : ''}`;
+    const eventNamespace = namespace || '<namespace>';
+    const payload = JSON.stringify({type: 'start', job: name});
     const curl = [
         `# Send an event to argo-server; a Sensor wired via a WorkflowEventBinding can start this job`,
-        `curl -X POST "$ARGO_SERVER/api/v1/events/${namespace}/" \\`,
+        `# Example selector: payload.type == "start" && payload.job == "${name}"`,
+        `curl -X POST "$ARGO_SERVER/api/v1/events/${eventNamespace}/<discriminator>" \\`,
         `  -H "Authorization: Bearer $ARGO_TOKEN" \\`,
         `  -H "Content-Type: application/json" \\`,
-        `  -d '{"type": "start", "job": "${name}"}'`
+        `  -d '${payload.replace(/'/g, `'\\''`)}'`
     ].join('\n');
 
     return (

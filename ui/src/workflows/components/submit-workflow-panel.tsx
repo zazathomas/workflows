@@ -422,7 +422,8 @@ export function SubmitWorkflowPanel(props: Props) {
                         type='submit'
                         className='argo-button argo-button--base'
                         disabled={!contract || isSubmitting || uploadingArtifacts.size > 0 || !surveyValid}
-                        aria-busy={isSubmitting}>
+                        aria-busy={isSubmitting}
+                    >
                         <i className='fa fa-play' aria-hidden='true' /> {isSubmitting ? 'Starting...' : uploadingArtifacts.size > 0 ? 'Uploading...' : 'Run job'}
                     </button>
                 </div>

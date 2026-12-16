@@ -171,7 +171,8 @@ export function WorkflowTemplateDetails({history, location, match}: RouteCompone
                         }
                     ]
                 }
-            }}>
+            }}
+        >
             <>
                 <ErrorNotice error={error} />
                 {!template ? (
@@ -197,7 +198,8 @@ export function WorkflowTemplateDetails({history, location, match}: RouteCompone
                     size={sidePanel === 'submit' ? 'lg' : 'md'}
                     onClose={() => setSidePanel(null)}
                     isMiddle={sidePanel === 'submit'}
-                    closeLabel='Close job panel'>
+                    closeLabel='Close job panel'
+                >
                     {sidePanel === 'submit' && (
                         <SubmitWorkflowPanel
                             kind='WorkflowTemplate'

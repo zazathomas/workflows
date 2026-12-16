@@ -214,7 +214,8 @@ export function CronWorkflowDetails({match, location, history}: RouteComponentPr
                 actionMenu: {
                     items: getItems()
                 }
-            }}>
+            }}
+        >
             <>
                 <ErrorNotice error={error} />
                 {cronWorkflow && <JobOperations namespace={namespace} kind='CronWorkflow' name={name} />}
@@ -256,7 +257,8 @@ export function CronWorkflowDetails({match, location, history}: RouteComponentPr
                     eyebrow='Share'
                     title='Widget gallery'
                     closeLabel='Close share panel'
-                    onClose={() => setSidePanel(null)}>
+                    onClose={() => setSidePanel(null)}
+                >
                     {sidePanel === 'share' && <WidgetGallery namespace={namespace} label={'workflows.argoproj.io/cron-workflow=' + name} />}
                 </AccessibleSlidingPanel>
                 <>

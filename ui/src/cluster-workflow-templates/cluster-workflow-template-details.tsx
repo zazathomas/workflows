@@ -141,7 +141,8 @@ export function ClusterWorkflowTemplateDetails({history, location, match}: Route
                         }
                     ]
                 }
-            }}>
+            }}
+        >
             <>
                 <ErrorNotice error={error} />
                 {!template ? (
@@ -167,7 +168,8 @@ export function ClusterWorkflowTemplateDetails({history, location, match}: Route
                     size={sidePanel === 'trigger' ? 'md' : 'lg'}
                     onClose={() => setSidePanel('')}
                     isMiddle={true}
-                    closeLabel='Close job panel'>
+                    closeLabel='Close job panel'
+                >
                     {sidePanel === 'trigger' ? (
                         <TriggerPanel kind='ClusterWorkflowTemplate' namespace={namespace || ''} name={template.metadata.name} />
                     ) : (

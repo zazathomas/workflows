@@ -29,21 +29,21 @@ export class RetryObservable<E, V> {
     }
 
     public start(v?: V) {
-        this.teardown();
+        this.stop();
         if (v !== undefined) {
             this.retryValue = v;
         }
         this.subscription = this.watch(v).subscribe({
             next: next => {
-                this.reconnectAfterMs = 3000;
                 if (next) {
                     this.onItem(next);
                 } else {
+                    this.reconnectAfterMs = 3000;
                     this.onOpen();
                 }
             },
             error: e => {
-                this.teardown();
+                this.stop();
                 this.onError(e);
                 this.reconnect();
             }
@@ -52,16 +52,9 @@ export class RetryObservable<E, V> {
 
     // Must invoke on component unload.
     public stop() {
-        this.teardown();
-        this.reconnectAfterMs = 3000;
-    }
-
-    private teardown() {
         clearTimeout(this.timeout);
-        this.timeout = undefined;
         if (this.subscription) {
             this.subscription.unsubscribe();
-            this.subscription = undefined;
         }
     }
 

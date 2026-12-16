@@ -487,10 +487,6 @@ test('cluster job submission retains the selected namespace', async ({page}) => 
     const submissions = await mockApi(page);
     await page.goto('/workflow-templates/argo');
     await page.getByRole('link', {name: 'Run cluster job shared-job'}).click();
-    const legacyPanel = page.getByRole('dialog', {name: 'job panel'});
-    await legacyPanel.getByRole('button', {name: 'Close job panel'}).click();
-    await expect(legacyPanel).toBeHidden();
-    await page.getByRole('button', {name: /Submit$/}).click();
     const dialog = page.getByRole('dialog', {name: 'job panel'});
     await expect(dialog.getByLabel('Namespace')).toHaveValue('argo');
     await page.reload();

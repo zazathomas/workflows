@@ -1,7 +1,6 @@
 import * as React from 'react';
-import {useState} from 'react';
+import {useEffect, useState} from 'react';
 
-import {Button} from '../shared/components/button';
 import {ErrorNotice} from '../shared/components/error-notice';
 import {UploadButton} from '../shared/components/upload-button';
 import {exampleSensor} from '../shared/examples';
@@ -12,30 +11,83 @@ import {useEditableObject} from '../shared/use-editable-object';
 import {SensorEditor} from './sensor-editor';
 
 export function SensorCreator({namespace, onCreate}: {namespace: string; onCreate: (sensor: Sensor) => void}) {
-    const {object: sensor, setObject: setSensor, serialization, lang, setLang} = useEditableObject(exampleSensor(nsUtils.getNamespaceWithDefault(namespace)));
+    const {
+        object: sensor,
+        setObject: setSensor,
+        resetObject: resetSensor,
+        edited,
+        serialization,
+        lang,
+        setLang
+    } = useEditableObject(exampleSensor(nsUtils.getNamespaceWithDefault(namespace)));
     const [error, setError] = useState<Error>();
+    const [isSubmitting, setIsSubmitting] = useState(false);
+    const targetNamespace = nsUtils.getNamespaceWithDefault(sensor?.metadata?.namespace || namespace);
+
+    useEffect(() => {
+        if (edited || !namespace || !sensor) return;
+        const nextNamespace = nsUtils.getNamespaceWithDefault(namespace);
+        if (sensor.metadata?.namespace !== nextNamespace) {
+            resetSensor({...sensor, metadata: {...(sensor.metadata || {}), namespace: nextNamespace}});
+        }
+    }, [namespace]);
+
     return (
         <>
             <div className='console-creator-bar'>
-                <span className='console-form__pill console-form__pill--mono'>ns/{nsUtils.getNamespaceWithDefault(sensor.metadata.namespace)}</span>
+                <span className='console-form__pill console-form__pill--mono'>ns/{targetNamespace}</span>
                 <div className='console-creator-bar__actions'>
-                    <UploadButton onUpload={setSensor} onError={setError} />
-                    <Button
-                        icon='plus'
+                    <UploadButton
+                        onUpload={(value: Sensor) => {
+                            if (!value || typeof value !== 'object') {
+                                setError(new Error('Uploaded manifest must be an object'));
+                                return;
+                            }
+                            setSensor({...value, metadata: value.metadata || {}, spec: value.spec || {dependencies: [], triggers: []}});
+                        }}
+                        onError={setError}
+                    />
+                    <button
+                        type='button'
+                        className='argo-button argo-button--base'
+                        style={{marginBottom: 2, marginRight: 2}}
+                        disabled={isSubmitting}
+                        aria-busy={isSubmitting}
                         onClick={async () => {
+                            if (isSubmitting) return;
+                            const name = sensor?.metadata?.name?.trim();
+                            if (!name) {
+                                setError(new Error('Sensor name is required'));
+                                return;
+                            }
+                            setIsSubmitting(true);
+                            setError(undefined);
                             try {
-                                const newSensor = await services.sensor.create(sensor, nsUtils.getNamespaceWithDefault(sensor.metadata.namespace));
+                                const createNamespace = nsUtils.getNamespaceWithDefault(sensor?.metadata?.namespace || namespace);
+                                const newSensor = await services.sensor.create(
+                                    {...sensor, metadata: {...(sensor?.metadata || {}), name, namespace: sensor?.metadata?.namespace || createNamespace}},
+                                    createNamespace
+                                );
                                 onCreate(newSensor);
                             } catch (err) {
                                 setError(err);
+                            } finally {
+                                setIsSubmitting(false);
                             }
                         }}>
-                        Create
-                    </Button>
+                        <i className='fa fa-plus' aria-hidden='true' /> Create
+                    </button>
                 </div>
             </div>
             <ErrorNotice error={error} />
-            <SensorEditor sensor={sensor} serialization={serialization} lang={lang} onChange={setSensor} onLangChange={setLang} onError={setError} />
+            <SensorEditor
+                sensor={{...sensor, metadata: sensor?.metadata || {}, spec: sensor?.spec || {dependencies: [], triggers: []}}}
+                serialization={serialization}
+                lang={lang}
+                onChange={setSensor}
+                onLangChange={setLang}
+                onError={setError}
+            />
             <p>
                 <a href='https://github.com/argoproj/argo-events/tree/stable/examples/sensors' target='_blank' rel='noreferrer'>
                     Example sensors <i className='fa fa-external-link-alt' />

@@ -21,6 +21,21 @@ export function RunActionDialog({action, onClose, onOpen, onViewRun}: {action: P
     );
 }
 
+function safeActionUrl(event: PendingRunAction['event']): string | null {
+    try {
+        const parsed = new URL(event.url);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+            return null;
+        }
+        if (!event.host || parsed.hostname.toLowerCase() !== event.host.toLowerCase()) {
+            return null;
+        }
+        return parsed.href;
+    } catch {
+        return null;
+    }
+}
+
 function RunActionBody({
     action,
     descriptionId,
@@ -36,6 +51,10 @@ function RunActionBody({
 }) {
     const {event} = action;
     const [copyError, setCopyError] = useState(false);
+    const href = safeActionUrl(event);
+    const expiresAt = event.expiresAt ? new Date(event.expiresAt) : undefined;
+    const validExpiry = expiresAt && Number.isFinite(expiresAt.getTime());
+    const expired = !!validExpiry && expiresAt.getTime() <= Date.now();
     return (
         <>
             <p id={descriptionId}>
@@ -49,17 +68,41 @@ function RunActionBody({
                 <div className='run-action-dialog__code'>
                     <span>One-time code</span>
                     <code>{event.code}</code>
-                    <button type='button' onClick={async () => setCopyError(!(await copyText(event.code)))}>
+                    <button
+                        type='button'
+                        onClick={async () => {
+                            try {
+                                setCopyError(!(await copyText(event.code)));
+                            } catch {
+                                setCopyError(true);
+                            }
+                        }}>
                         Copy code
                     </button>
                     {copyError && <span role='alert'>Copy unavailable. Select the code above instead.</span>}
                 </div>
             )}
-            {event.expiresAt && <p>Expires {new Date(event.expiresAt).toLocaleString()}</p>}
+            {validExpiry && <p>Expires {expiresAt.toLocaleString()}</p>}
+            {expired && (
+                <p role='alert' className='run-action-dialog__expired'>
+                    This action request has expired. Ask the run to issue a new one.
+                </p>
+            )}
+            {!href && (
+                <p role='alert' className='run-action-dialog__unsafe'>
+                    The link for this action is unsafe or does not match {event.host}. Do not open it.
+                </p>
+            )}
             <div className='run-action-dialog__actions'>
-                <a className='argo-button argo-button--base' href={event.url} target='_blank' rel='noopener noreferrer' onClick={onOpen} data-autofocus=''>
-                    Open {event.host} <i className='fa fa-external-link-alt' aria-hidden='true' />
-                </a>
+                {href && !expired ? (
+                    <a className='argo-button argo-button--base' href={href} target='_blank' rel='noopener noreferrer' onClick={onOpen} data-autofocus=''>
+                        Open {event.host} <i className='fa fa-external-link-alt' aria-hidden='true' />
+                    </a>
+                ) : (
+                    <button type='button' className='argo-button argo-button--base' disabled={true}>
+                        Open {event.host}
+                    </button>
+                )}
                 <button type='button' className='argo-button argo-button--base-o' onClick={onViewRun}>
                     View run
                 </button>

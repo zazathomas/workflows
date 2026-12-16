@@ -1,7 +1,7 @@
 import {NotificationType} from 'argo-ui/src/components/notifications/notifications';
 import {Page} from 'argo-ui/src/components/page/page';
 import * as React from 'react';
-import {useContext, useEffect, useState} from 'react';
+import {useContext, useEffect, useRef, useState} from 'react';
 import {RouteComponentProps} from 'react-router';
 
 import {uiUrl} from '../shared/base';
@@ -33,57 +33,105 @@ export function ClusterWorkflowTemplateDetails({history, location, match}: Route
     const queryParams = new URLSearchParams(location.search);
 
     const name = match.params.name;
-    const [namespace, setNamespace] = useState<string>(queryParams.get('namespace') || undefined);
-    const [sidePanel, setSidePanel] = useState<string>(queryParams.get('sidePanel') || '');
-    const [tab, setTab] = useState<string>(queryParams.get('tab'));
+    const isFirstRender = useRef(true);
+    const [namespace, setNamespace] = useState<string | undefined>(queryParams.get('namespace') || undefined);
+    const [sidePanel, setSidePanel] = useState<string | undefined>(queryParams.get('sidePanel') || undefined);
+    const [tab, setTab] = useState<string | undefined>(queryParams.get('tab') || undefined);
     const [workflows, setWorkflows] = useState<Workflow[]>([]);
     const [columns, setColumns] = useState<models.Column[]>([]);
 
+    const [loadError, setLoadError] = useState<Error>();
     const [error, setError] = useState<Error>();
+    const [updating, setUpdating] = useState(false);
+    const [deleting, setDeleting] = useState(false);
+    const templateRequest = useRef(0);
+    const runsRequest = useRef(0);
     const {object: template, setObject: setTemplate, resetObject: resetTemplate, serialization, edited, lang, setLang} = useEditableObject<ClusterWorkflowTemplate>();
 
     useEffect(
         useQueryParams(history, p => {
-            setSidePanel(p.get('sidePanel') || '');
-            setTab(p.get('tab'));
+            setSidePanel(p.get('sidePanel') || undefined);
+            setTab(p.get('tab') || undefined);
             if (p.get('namespace')) setNamespace(p.get('namespace'));
         }),
         [history]
     );
 
     useEffect(() => {
-        history.push(historyUrl('cluster-workflow-templates/{name}', {name, sidePanel, tab, namespace: sidePanel ? namespace : undefined}));
+        if (isFirstRender.current) {
+            isFirstRender.current = false;
+            return;
+        }
+        history.push(historyUrl('cluster-workflow-templates/{name}', {name, sidePanel, tab, namespace}));
     }, [name, sidePanel, tab, namespace]);
 
     useEffect(() => {
-        (async () => {
-            try {
-                const newTemplate = await services.clusterWorkflowTemplate.get(name);
-                resetTemplate(newTemplate);
-                setError(null);
-            } catch (err) {
-                setError(err);
-            }
-        })();
+        const seq = ++templateRequest.current;
+        resetTemplate(undefined as unknown as ClusterWorkflowTemplate);
+        setLoadError(undefined);
+        setError(undefined);
+        services.clusterWorkflowTemplate
+            .get(name)
+            .then(fetched => {
+                if (seq !== templateRequest.current) return;
+                resetTemplate(fetched);
+                setLoadError(undefined);
+            })
+            .catch(err => {
+                if (seq !== templateRequest.current) return;
+                setLoadError(err);
+            });
+        return () => {
+            if (templateRequest.current === seq) templateRequest.current++;
+        };
     }, [name]);
 
     useEffect(() => {
+        const seq = ++runsRequest.current;
+        let cancelled = false;
+        setWorkflows([]);
+        setColumns([]);
         (async () => {
             try {
                 const workflowList = await services.workflows.list('', null, [`${models.labels.clusterWorkflowTemplate}=${name}`], {limit: 50});
+                if (cancelled || seq !== runsRequest.current) return;
+                setWorkflows(workflowList?.items || []);
                 const info = await services.info.getInfo();
-
-                setWorkflows(workflowList.items);
-                setColumns(info.columns);
-                setNamespace(current => current || nsUtils.getNamespaceWithDefault(info.managedNamespace));
-                setError(null);
+                if (cancelled || seq !== runsRequest.current) return;
+                setColumns(info?.columns || []);
+                setNamespace(current => current || nsUtils.getNamespaceWithDefault(info?.managedNamespace));
             } catch (err) {
-                setError(err);
+                if (!cancelled && seq === runsRequest.current) setError(err);
             }
         })();
-    }, []);
+        return () => {
+            cancelled = true;
+        };
+    }, [name, namespace]);
 
     useCollectEvent('openedClusterWorkflowTemplateDetails');
+
+    function updateTemplate() {
+        if (!template || updating || deleting) return;
+        const payload: ClusterWorkflowTemplate = {
+            ...template,
+            metadata: {...(template.metadata || {}), name}
+        };
+        setUpdating(true);
+        setError(undefined);
+        services.clusterWorkflowTemplate
+            .update(payload, name)
+            .then(updated => resetTemplate(updated || payload))
+            .then(() =>
+                notifications.show({
+                    content: 'Updated',
+                    type: NotificationType.Success
+                })
+            )
+            .then(() => setError(undefined))
+            .catch(setError)
+            .finally(() => setUpdating(false));
+    }
 
     return (
         <Page
@@ -109,44 +157,35 @@ export function ClusterWorkflowTemplateDetails({history, location, match}: Route
                         {
                             title: 'Update',
                             iconClassName: 'fa fa-save',
-                            disabled: !edited,
-                            action: () => {
-                                services.clusterWorkflowTemplate
-                                    .update(template, name)
-                                    .then(resetTemplate)
-                                    .then(() =>
-                                        notifications.show({
-                                            content: 'Updated',
-                                            type: NotificationType.Success
-                                        })
-                                    )
-                                    .then(() => setError(null))
-                                    .catch(setError);
-                            }
+                            disabled: !edited || !template || updating || deleting,
+                            action: updateTemplate
                         },
                         {
                             title: 'Delete',
                             iconClassName: 'fa fa-trash',
+                            disabled: updating || deleting,
                             action: () => {
+                                if (updating || deleting) return;
                                 popup.confirm('confirm', 'Are you sure you want to delete this cluster workflow template?').then(yes => {
-                                    if (yes) {
-                                        services.clusterWorkflowTemplate
-                                            .delete(name)
-                                            .then(() => navigation.goto(uiUrl('cluster-workflow-templates')))
-                                            .then(() => setError(null))
-                                            .catch(setError);
-                                    }
+                                    if (!yes) return;
+                                    setDeleting(true);
+                                    setError(undefined);
+                                    services.clusterWorkflowTemplate
+                                        .delete(name)
+                                        .then(() => navigation.goto(uiUrl('cluster-workflow-templates')))
+                                        .then(() => setError(undefined))
+                                        .catch(setError)
+                                        .finally(() => setDeleting(false));
                                 });
                             }
                         }
                     ]
                 }
-            }}
-        >
+            }}>
             <>
-                <ErrorNotice error={error} />
+                <ErrorNotice error={loadError || error} />
                 {!template ? (
-                    <Loading />
+                    !loadError && !error && <Loading />
                 ) : (
                     <WorkflowTemplateEditor
                         template={template}
@@ -166,31 +205,29 @@ export function ClusterWorkflowTemplateDetails({history, location, match}: Route
                     isShown={!!sidePanel}
                     variant={sidePanel === 'trigger' ? 'drawer' : 'modal'}
                     size={sidePanel === 'trigger' ? 'md' : 'lg'}
-                    onClose={() => setSidePanel('')}
+                    onClose={() => setSidePanel(undefined)}
                     isMiddle={true}
-                    closeLabel='Close job panel'
-                >
-                    {sidePanel === 'trigger' ? (
-                        <TriggerPanel kind='ClusterWorkflowTemplate' namespace={namespace || ''} name={template.metadata.name} />
-                    ) : (
+                    closeLabel='Close job panel'>
+                    {sidePanel === 'trigger' && <TriggerPanel kind='ClusterWorkflowTemplate' namespace={namespace || ''} name={name} />}
+                    {sidePanel === 'submit' && (
                         <SubmitWorkflowPanel
                             kind='ClusterWorkflowTemplate'
-                            namespace={namespace}
+                            namespace={namespace || ''}
                             onNamespaceChange={setNamespace}
-                            name={template.metadata.name}
-                            entrypoint={template.spec.entrypoint}
-                            templates={template.spec.templates || []}
-                            workflowParameters={template.spec.arguments?.parameters || []}
-                            templateAnnotations={template.metadata.annotations}
+                            name={name}
+                            entrypoint={template.spec?.entrypoint || ''}
+                            templates={template.spec?.templates || []}
+                            workflowParameters={template.spec?.arguments?.parameters || []}
+                            workflowArtifacts={template.spec?.arguments?.artifacts || []}
+                            templateAnnotations={template.metadata?.annotations}
                             history={history}
-                            onCancel={() => setSidePanel('')}
+                            onCancel={() => setSidePanel(undefined)}
                         />
                     )}
                 </AccessibleSlidingPanel>
             )}
             <>
-                <ErrorNotice error={error} />
-                {!workflows ? (
+                {workflows.length === 0 ? (
                     <ZeroState title='No completed cluster workflow templates'>
                         <p> You can create new cluster workflow templates here or using the CLI. </p>
                     </ZeroState>
@@ -202,7 +239,7 @@ export function ClusterWorkflowTemplateDetails({history, location, match}: Route
                                 Recent runs
                             </h2>
                         </div>
-                        <JobOperations key={namespace + name} namespace={namespace} name={name} kind='ClusterWorkflowTemplate' />
+                        <JobOperations key={`${namespace}/${name}`} namespace={namespace || ''} name={name} kind='ClusterWorkflowTemplate' />
                         <JobRunStats workflows={workflows} />
                         <WorkflowDetailsList workflows={workflows} columns={columns} />
                     </section>

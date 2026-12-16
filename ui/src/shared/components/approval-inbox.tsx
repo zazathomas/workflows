@@ -73,8 +73,7 @@ export function ApprovalInbox({namespace}: {namespace: string}) {
         <details
             onToggle={e => {
                 if (e.currentTarget.hasAttribute('open') && !page && !busy) load();
-            }}
-        >
+            }}>
             <summary>Approval inbox · {namespace}</summary>
             <p>Opted-in suspend steps and recorded decisions on retained workflows. Expiry leaves the step suspended.</p>
             <button type='button' disabled={busy} className='argo-button' onClick={() => load()}>

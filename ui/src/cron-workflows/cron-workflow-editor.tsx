@@ -7,7 +7,7 @@ import {MetadataEditor} from '../shared/components/editors/metadata-editor';
 import {WorkflowParametersEditor} from '../shared/components/editors/workflow-parameters-editor';
 import {ObjectEditor} from '../shared/components/object-editor';
 import type {Lang} from '../shared/components/object-parser';
-import {CronWorkflow} from '../shared/models';
+import {CronWorkflow, CronWorkflowSpec} from '../shared/models';
 import {JobChanges} from '../workflow-templates/job-changes';
 import {CronWorkflowSpecEditor} from './cron-workflow-spec-editor';
 import {CronWorkflowStatusViewer} from './cron-workflow-status-viewer';
@@ -34,6 +34,9 @@ export function CronWorkflowEditor({
     /** Show the managedFields-derived change history (details pages only). */
     showChanges?: boolean;
 }) {
+    const workflow = cronWorkflow || ({} as CronWorkflow);
+    const spec = workflow.spec || ({schedules: []} as CronWorkflowSpec);
+    const schedules = spec.schedules || [];
     return (
         <Tabs
             key='tabs'
@@ -41,12 +44,12 @@ export function CronWorkflowEditor({
             selectedTabKey={selectedTabKey}
             onTabSelected={onTabSelected}
             tabs={[
-                ...(cronWorkflow.status
+                ...(workflow.status
                     ? [
                           {
                               key: 'status',
                               title: 'Status',
-                              content: <CronWorkflowStatusViewer spec={cronWorkflow.spec} status={cronWorkflow.status} />
+                              content: <CronWorkflowStatusViewer spec={{...spec, schedules}} status={workflow.status} />
                           }
                       ]
                     : []),
@@ -56,7 +59,7 @@ export function CronWorkflowEditor({
                     content: (
                         <ObjectEditor
                             type='io.argoproj.workflow.v1alpha1.CronWorkflow'
-                            value={cronWorkflow}
+                            value={workflow}
                             text={serialization}
                             lang={lang}
                             onLangChange={onLangChange}
@@ -67,20 +70,20 @@ export function CronWorkflowEditor({
                 {
                     key: 'cron',
                     title: 'Cron',
-                    content: <CronWorkflowSpecEditor spec={cronWorkflow.spec} onChange={spec => onChange({...cronWorkflow, spec})} />
+                    content: <CronWorkflowSpecEditor spec={spec} onChange={newSpec => onChange({...workflow, spec: newSpec})} />
                 },
                 {
                     key: 'metadata',
                     title: 'MetaData',
-                    content: <MetadataEditor value={cronWorkflow.metadata} onChange={metadata => onChange({...cronWorkflow, metadata})} />
+                    content: <MetadataEditor value={workflow.metadata || {}} onChange={metadata => onChange({...workflow, metadata})} />
                 },
                 {
                     key: 'workflow',
                     title: 'Workflow',
                     content: (
                         <WorkflowParametersEditor
-                            value={cronWorkflow.spec.workflowSpec}
-                            onChange={workflowSpec => onChange({...cronWorkflow, spec: {...cronWorkflow.spec, workflowSpec}})}
+                            value={spec.workflowSpec || ({templates: []} as any)}
+                            onChange={workflowSpec => onChange({...workflow, spec: {...spec, workflowSpec}})}
                             onError={onError}
                         />
                     )
@@ -90,11 +93,11 @@ export function CronWorkflowEditor({
                     title: 'Workflow MetaData',
                     content: (
                         <LabelsAndAnnotationsEditor
-                            value={cronWorkflow.spec.workflowMetadata}
+                            value={spec.workflowMetadata}
                             onChange={workflowMetadata =>
                                 onChange({
-                                    ...cronWorkflow,
-                                    spec: {...cronWorkflow.spec, workflowMetadata}
+                                    ...workflow,
+                                    spec: {...spec, workflowMetadata}
                                 })
                             }
                         />
@@ -103,7 +106,15 @@ export function CronWorkflowEditor({
                 {
                     key: 'graph',
                     title: 'Graph',
-                    content: <GraphViewer workflowDefinition={cronWorkflow} />
+                    content: (
+                        <GraphViewer
+                            workflowDefinition={{
+                                ...workflow,
+                                metadata: workflow.metadata || {},
+                                spec: {...spec, schedules, workflowSpec: spec.workflowSpec || {templates: []}}
+                            }}
+                        />
+                    )
                 },
                 ...(showChanges
                     ? [

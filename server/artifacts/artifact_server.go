@@ -415,9 +415,11 @@ func (a *ArtifactServer) GetArtifactFile(w http.ResponseWriter, r *http.Request)
 			a.unauthorizedError(w)
 			return
 		}
-		if err = a.hydrator.Hydrate(ctx, wf); err != nil {
-			a.serverInternalError(ctx, err, w)
-			return
+		if a.hydrator != nil {
+			if err = a.hydrator.Hydrate(ctx, wf); err != nil {
+				a.serverInternalError(ctx, err, w)
+				return
+			}
 		}
 	default:
 		a.httpBadRequestError(w)
@@ -628,9 +630,11 @@ func (a *ArtifactServer) getArtifactByUID(w http.ResponseWriter, r *http.Request
 		a.unauthorizedError(w)
 		return
 	}
-	if err = a.hydrator.Hydrate(ctx, wf); err != nil {
-		a.serverInternalError(ctx, err, w)
-		return
+	if a.hydrator != nil {
+		if err = a.hydrator.Hydrate(ctx, wf); err != nil {
+			a.serverInternalError(ctx, err, w)
+			return
+		}
 	}
 	art, driver, err := a.getArtifactAndDriver(ctx, nodeID, artifactName, isInput, wf, nil)
 	if err != nil {
@@ -839,9 +843,11 @@ func (a *ArtifactServer) getWorkflowAndValidate(ctx context.Context, namespace s
 	if err != nil {
 		return nil, err
 	}
-	err = a.hydrator.Hydrate(ctx, wf)
-	if err != nil {
-		return nil, err
+	if a.hydrator != nil {
+		err = a.hydrator.Hydrate(ctx, wf)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return wf, nil
 }

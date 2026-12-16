@@ -53,8 +53,7 @@ function RemoteAttempts({workflow, node}: {workflow: Workflow; node: NodeStatus}
         <details
             onToggle={e => {
                 if (e.currentTarget.hasAttribute('open') && !loading && !history) load();
-            }}
-        >
+            }}>
             <summary>Remote attempt history</summary>
             {loading && <p role='status'>Loading attempts…</p>}
             {error && <p role='alert'>Attempt history unavailable. Check live workflow access and broker retention.</p>}

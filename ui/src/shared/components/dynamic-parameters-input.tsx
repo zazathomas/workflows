@@ -241,8 +241,7 @@ export function DynamicParametersInput(props: Props) {
                                 aria-busy={isLoading}
                                 aria-required={required}
                                 aria-describedby={[parameter.description ? descriptionId : null, errors[parameter.name] ? errorId : null].filter(Boolean).join(' ') || undefined}
-                                onChange={event => onParameterChange(parameter, event.target.value)}
-                            >
+                                onChange={event => onParameterChange(parameter, event.target.value)}>
                                 <option value=''>{isLoading ? 'Loading options...' : 'Select a value...'}</option>
                                 {sourceOptions.map(option => (
                                     <option key={`${option.value}/${option.label}`} value={option.value}>
@@ -257,8 +256,7 @@ export function DynamicParametersInput(props: Props) {
                                 value={value}
                                 aria-required={required}
                                 aria-describedby={parameter.description ? descriptionId : undefined}
-                                onChange={event => onParameterChange(parameter, event.target.value)}
-                            >
+                                onChange={event => onParameterChange(parameter, event.target.value)}>
                                 {parameter.enum.map(enumValue => (
                                     <option key={enumValue} value={enumValue}>
                                         {enumValue}
@@ -294,8 +292,7 @@ export function DynamicParametersInput(props: Props) {
                                     type='button'
                                     className='argo-button argo-button--secondary'
                                     disabled={isLoading}
-                                    onClick={() => setRefreshKeys(current => ({...current, [parameter.name]: (current[parameter.name] || 0) + 1}))}
-                                >
+                                    onClick={() => setRefreshKeys(current => ({...current, [parameter.name]: (current[parameter.name] || 0) + 1}))}>
                                     <i className='fa fa-sync-alt' aria-hidden='true' /> Refresh options
                                 </button>
                             </div>

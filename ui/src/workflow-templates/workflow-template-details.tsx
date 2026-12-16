@@ -34,17 +34,22 @@ export function WorkflowTemplateDetails({history, location, match}: RouteCompone
     const isFirstRender = useRef(true);
     const namespace = match.params.namespace;
     const name = match.params.name;
-    const [sidePanel, setSidePanel] = useState(queryParams.get('sidePanel'));
-    const [tab, setTab] = useState<string>(queryParams.get('tab'));
+    const [sidePanel, setSidePanel] = useState<string | undefined>(queryParams.get('sidePanel') || undefined);
+    const [tab, setTab] = useState<string | undefined>(queryParams.get('tab') || undefined);
     const [workflows, setWorkflows] = useState<Workflow[]>([]);
     const [columns, setColumns] = useState<models.Column[]>([]);
     const {object: template, setObject: setTemplate, resetObject: resetTemplate, serialization, edited, lang, setLang} = useEditableObject<WorkflowTemplate>();
+    const [loadError, setLoadError] = useState<Error>();
     const [error, setError] = useState<Error>();
+    const [updating, setUpdating] = useState(false);
+    const [deleting, setDeleting] = useState(false);
+    const templateRequest = useRef(0);
+    const runsRequest = useRef(0);
 
     useEffect(
         useQueryParams(history, p => {
-            setSidePanel(p.get('sidePanel'));
-            setTab(p.get('tab'));
+            setSidePanel(p.get('sidePanel') || undefined);
+            setTab(p.get('tab') || undefined);
         }),
         [history]
     );
@@ -65,25 +70,42 @@ export function WorkflowTemplateDetails({history, location, match}: RouteCompone
     }, [namespace, name, sidePanel, tab]);
 
     useEffect(() => {
+        const seq = ++templateRequest.current;
+        resetTemplate(undefined as unknown as WorkflowTemplate);
+        setLoadError(undefined);
+        setError(undefined);
         services.workflowTemplate
             .get(name, namespace)
-            .then(resetTemplate)
-            .then(() => setError(null))
-            .catch(setError);
+            .then(fetched => {
+                if (seq !== templateRequest.current) return;
+                resetTemplate(fetched);
+                setLoadError(undefined);
+            })
+            .catch(err => {
+                if (seq !== templateRequest.current) return;
+                setLoadError(err);
+            });
+        return () => {
+            if (templateRequest.current === seq) templateRequest.current++;
+        };
     }, [name, namespace]);
 
     useEffect(() => {
+        const seq = ++runsRequest.current;
         let cancelled = false;
+        setWorkflows([]);
+        setColumns([]);
         (async () => {
             try {
                 const workflowList = await services.workflows.list(namespace, null, [`${models.labels.workflowTemplate}=${name}`], {limit: 50});
+                if (cancelled || seq !== runsRequest.current) return;
+                setWorkflows(workflowList?.items || []);
                 const workflowsInfo = await services.info.getInfo();
-                if (!cancelled) {
-                    setWorkflows(workflowList.items || []);
-                    setColumns(workflowsInfo.columns);
+                if (!cancelled && seq === runsRequest.current) {
+                    setColumns(workflowsInfo?.columns || []);
                 }
             } catch (err) {
-                if (!cancelled) setError(err);
+                if (!cancelled && seq === runsRequest.current) setError(err);
             }
         })();
         return () => {
@@ -95,6 +117,23 @@ export function WorkflowTemplateDetails({history, location, match}: RouteCompone
 
     function runningWorkflows(): Workflow[] {
         return (workflows || []).filter(wf => wf.status?.phase === 'Running' || wf.status?.phase === 'Pending');
+    }
+
+    function updateTemplate() {
+        if (!template || updating || deleting) return;
+        const payload: WorkflowTemplate = {
+            ...template,
+            metadata: {...(template.metadata || {}), name, namespace}
+        };
+        setUpdating(true);
+        setError(undefined);
+        services.workflowTemplate
+            .update(payload, name, namespace)
+            .then(updated => resetTemplate(updated || payload))
+            .then(() => notifications.show({content: 'Updated', type: NotificationType.Success}))
+            .then(() => setError(undefined))
+            .catch(setError)
+            .finally(() => setUpdating(false));
     }
 
     return (
@@ -117,27 +156,25 @@ export function WorkflowTemplateDetails({history, location, match}: RouteCompone
                         {
                             title: 'Update',
                             iconClassName: 'fa fa-save',
-                            disabled: !edited,
-                            action: () =>
-                                services.workflowTemplate
-                                    .update(template, name, namespace)
-                                    .then(resetTemplate)
-                                    .then(() => notifications.show({content: 'Updated', type: NotificationType.Success}))
-                                    .then(() => setError(null))
-                                    .catch(setError)
+                            disabled: !edited || !template || updating || deleting,
+                            action: updateTemplate
                         },
                         {
                             title: 'Delete',
                             iconClassName: 'fa fa-trash',
+                            disabled: updating || deleting,
                             action: () => {
+                                if (updating || deleting) return;
                                 popup.confirm('confirm', 'Are you sure you want to delete this workflow template?').then(yes => {
-                                    if (yes) {
-                                        services.workflowTemplate
-                                            .delete(name, namespace)
-                                            .then(() => navigation.goto(uiUrl('workflow-templates/' + namespace)))
-                                            .then(() => setError(null))
-                                            .catch(setError);
-                                    }
+                                    if (!yes) return;
+                                    setDeleting(true);
+                                    setError(undefined);
+                                    services.workflowTemplate
+                                        .delete(name, namespace)
+                                        .then(() => navigation.goto(uiUrl('workflow-templates/' + namespace)))
+                                        .then(() => setError(undefined))
+                                        .catch(setError)
+                                        .finally(() => setDeleting(false));
                                 });
                             }
                         },
@@ -164,19 +201,18 @@ export function WorkflowTemplateDetails({history, location, match}: RouteCompone
                                         .then(() =>
                                             notifications.show({content: `Stopped ${running.length} ${running.length === 1 ? 'run' : 'runs'}`, type: NotificationType.Success})
                                         )
-                                        .then(() => setError(null))
+                                        .then(() => setError(undefined))
                                         .catch(setError);
                                 });
                             }
                         }
                     ]
                 }
-            }}
-        >
+            }}>
             <>
-                <ErrorNotice error={error} />
+                <ErrorNotice error={loadError || error} />
                 {!template ? (
-                    !error && <Loading />
+                    !loadError && !error && <Loading />
                 ) : (
                     <WorkflowTemplateEditor
                         template={template}
@@ -196,22 +232,21 @@ export function WorkflowTemplateDetails({history, location, match}: RouteCompone
                     isShown={!!sidePanel}
                     variant={sidePanel === 'submit' ? 'modal' : 'drawer'}
                     size={sidePanel === 'submit' ? 'lg' : 'md'}
-                    onClose={() => setSidePanel(null)}
+                    onClose={() => setSidePanel(undefined)}
                     isMiddle={sidePanel === 'submit'}
-                    closeLabel='Close job panel'
-                >
+                    closeLabel='Close job panel'>
                     {sidePanel === 'submit' && (
                         <SubmitWorkflowPanel
                             kind='WorkflowTemplate'
                             namespace={namespace}
                             name={name}
-                            entrypoint={template.spec.entrypoint}
-                            templates={template.spec.templates || []}
-                            workflowParameters={template.spec.arguments?.parameters || []}
-                            workflowArtifacts={template.spec.arguments?.artifacts || []}
-                            templateAnnotations={template.metadata.annotations}
+                            entrypoint={template.spec?.entrypoint || ''}
+                            templates={template.spec?.templates || []}
+                            workflowParameters={template.spec?.arguments?.parameters || []}
+                            workflowArtifacts={template.spec?.arguments?.artifacts || []}
+                            templateAnnotations={template.metadata?.annotations}
                             history={history}
-                            onCancel={() => setSidePanel(null)}
+                            onCancel={() => setSidePanel(undefined)}
                         />
                     )}
                     {sidePanel === 'share' && <WidgetGallery namespace={namespace} label={'workflows.argoproj.io/workflow-template=' + name} />}
@@ -219,7 +254,7 @@ export function WorkflowTemplateDetails({history, location, match}: RouteCompone
                 </AccessibleSlidingPanel>
             )}
             <>
-                {!workflows ? (
+                {workflows.length === 0 ? (
                     <ZeroState title='No completed workflow templates'>
                         <p> You can create new workflow templates here or using the CLI. </p>
                     </ZeroState>
@@ -231,7 +266,7 @@ export function WorkflowTemplateDetails({history, location, match}: RouteCompone
                                 Recent runs
                             </h2>
                         </div>
-                        <JobOperations key={namespace + name} namespace={namespace} name={name} kind='WorkflowTemplate' />
+                        <JobOperations key={`${namespace}/${name}`} namespace={namespace} name={name} kind='WorkflowTemplate' />
                         <JobRunStats workflows={workflows} />
                         <WorkflowDetailsList workflows={workflows} columns={columns} />
                     </section>

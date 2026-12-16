@@ -1,7 +1,6 @@
 import * as React from 'react';
-import {useState} from 'react';
+import {useEffect, useState} from 'react';
 
-import {Button} from '../shared/components/button';
 import {ErrorNotice} from '../shared/components/error-notice';
 import {UploadButton} from '../shared/components/upload-button';
 import {exampleEventSource} from '../shared/examples';
@@ -12,30 +11,83 @@ import {useEditableObject} from '../shared/use-editable-object';
 import {EventSourceEditor} from './event-source-editor';
 
 export function EventSourceCreator({onCreate, namespace}: {namespace: string; onCreate: (eventSource: EventSource) => void}) {
-    const {object: eventSource, setObject: setEventSource, serialization, lang, setLang} = useEditableObject(exampleEventSource(nsUtils.getNamespaceWithDefault(namespace)));
+    const {
+        object: eventSource,
+        setObject: setEventSource,
+        resetObject: resetEventSource,
+        edited,
+        serialization,
+        lang,
+        setLang
+    } = useEditableObject(exampleEventSource(nsUtils.getNamespaceWithDefault(namespace)));
     const [error, setError] = useState<Error>();
+    const [isSubmitting, setIsSubmitting] = useState(false);
+    const targetNamespace = nsUtils.getNamespaceWithDefault(eventSource?.metadata?.namespace || namespace);
+
+    useEffect(() => {
+        if (edited || !namespace || !eventSource) return;
+        const nextNamespace = nsUtils.getNamespaceWithDefault(namespace);
+        if (eventSource.metadata?.namespace !== nextNamespace) {
+            resetEventSource({...eventSource, metadata: {...(eventSource.metadata || {}), namespace: nextNamespace}});
+        }
+    }, [namespace]);
+
     return (
         <>
             <div className='console-creator-bar'>
-                <span className='console-form__pill console-form__pill--mono'>ns/{nsUtils.getNamespaceWithDefault(eventSource.metadata.namespace)}</span>
+                <span className='console-form__pill console-form__pill--mono'>ns/{targetNamespace}</span>
                 <div className='console-creator-bar__actions'>
-                    <UploadButton onUpload={setEventSource} onError={setError} />
-                    <Button
-                        icon='plus'
+                    <UploadButton
+                        onUpload={(value: EventSource) => {
+                            if (!value || typeof value !== 'object') {
+                                setError(new Error('Uploaded manifest must be an object'));
+                                return;
+                            }
+                            setEventSource({...value, metadata: value.metadata || {}, spec: value.spec || {}});
+                        }}
+                        onError={setError}
+                    />
+                    <button
+                        type='button'
+                        className='argo-button argo-button--base'
+                        style={{marginBottom: 2, marginRight: 2}}
+                        disabled={isSubmitting}
+                        aria-busy={isSubmitting}
                         onClick={async () => {
+                            if (isSubmitting) return;
+                            const name = eventSource?.metadata?.name?.trim();
+                            if (!name) {
+                                setError(new Error('Event source name is required'));
+                                return;
+                            }
+                            setIsSubmitting(true);
+                            setError(undefined);
                             try {
-                                const newEventSource = await services.eventSource.create(eventSource, nsUtils.getNamespaceWithDefault(eventSource.metadata.namespace));
+                                const createNamespace = nsUtils.getNamespaceWithDefault(eventSource?.metadata?.namespace || namespace);
+                                const newEventSource = await services.eventSource.create(
+                                    {...eventSource, metadata: {...(eventSource?.metadata || {}), name, namespace: eventSource?.metadata?.namespace || createNamespace}},
+                                    createNamespace
+                                );
                                 onCreate(newEventSource);
                             } catch (err) {
                                 setError(err);
+                            } finally {
+                                setIsSubmitting(false);
                             }
                         }}>
-                        Create
-                    </Button>
+                        <i className='fa fa-plus' aria-hidden='true' /> Create
+                    </button>
                 </div>
             </div>
             <ErrorNotice error={error} />
-            <EventSourceEditor eventSource={eventSource} serialization={serialization} lang={lang} onChange={setEventSource} onLangChange={setLang} onError={setError} />
+            <EventSourceEditor
+                eventSource={{...eventSource, metadata: eventSource?.metadata || {}, spec: eventSource?.spec || {}}}
+                serialization={serialization}
+                lang={lang}
+                onChange={setEventSource}
+                onLangChange={setLang}
+                onError={setError}
+            />
             <p>
                 <a href='https://github.com/argoproj/argo-events/tree/stable/examples/event-sources' target='_blank' rel='noreferrer'>
                     Example event sources <i className='fa fa-external-link-alt' />

@@ -8,34 +8,56 @@ import {ConcurrencyPolicy, CronWorkflowSpec} from '../shared/models';
 import {ScheduleValidator} from './schedule-validator';
 
 export function CronWorkflowSpecEditor({onChange, spec}: {spec: CronWorkflowSpec; onChange: (spec: CronWorkflowSpec) => void}) {
+    const safeSpec = spec || ({schedules: []} as CronWorkflowSpec);
+    const schedules = safeSpec.schedules || [];
     return (
         <div className='white-box'>
             <div className='white-box__details'>
                 <div className='row white-box__details-row'>
                     <div className='columns small-3'>Schedules</div>
                     <div className='columns small-9'>
-                        {spec.schedules.map((schedule, index) => (
-                            <>
-                                <TextInput value={schedule} onChange={newSchedule => onChange({...spec, schedules: updateScheduleAtIndex(spec.schedules, index, newSchedule)})} />
+                        {schedules.map((schedule, index) => (
+                            <React.Fragment key={index}>
+                                <div style={{display: 'flex', alignItems: 'center', gap: 4}}>
+                                    <TextInput
+                                        ariaLabel={`Schedule ${index + 1}`}
+                                        value={schedule}
+                                        onChange={newSchedule => onChange({...safeSpec, schedules: updateScheduleAtIndex(schedules, index, newSchedule)})}
+                                    />
+                                    <button
+                                        type='button'
+                                        className='argo-button argo-button--base-o'
+                                        aria-label={`Remove schedule ${index + 1}`}
+                                        onClick={() => onChange({...safeSpec, schedules: removeScheduleAtIndex(schedules, index)})}>
+                                        <i className='fa fa-times' aria-hidden='true' />
+                                    </button>
+                                </div>
                                 <ScheduleValidator schedule={schedule} />
-                            </>
+                            </React.Fragment>
                         ))}
+                        <button
+                            type='button'
+                            className='argo-button argo-button--base-o'
+                            aria-label='Add schedule'
+                            onClick={() => onChange({...safeSpec, schedules: [...schedules, '* * * * *']})}>
+                            <i className='fa fa-plus' aria-hidden='true' /> Add schedule
+                        </button>
                     </div>
                 </div>
                 <div className='row white-box__details-row'>
                     <div className='columns small-3'>When</div>
                     <div className='columns small-9'>
-                        {spec.when ? (
-                            <TextInput value={spec.when} onChange={newCondition => onChange({...spec, when: newCondition})} />
-                        ) : (
-                            <TextInput value='' onChange={newCondition => onChange({...spec, when: newCondition})} />
-                        )}
+                        <TextInput ariaLabel='When' value={safeSpec.when || ''} onChange={newCondition => onChange({...safeSpec, when: newCondition})} />
                     </div>
                 </div>
                 <div className='row white-box__details-row'>
                     <div className='columns small-3'>Timezone</div>
                     <div className='columns small-9'>
-                        <TextInput value={spec.timezone} onChange={timezone => onChange({...spec, timezone})} />
+                        <TextInput
+                            ariaLabel='Timezone'
+                            value={safeSpec.timezone || ''}
+                            onChange={timezone => onChange({...safeSpec, timezone: timezone === '' ? undefined : timezone})}
+                        />
                     </div>
                 </div>
                 <div className='row white-box__details-row'>
@@ -44,10 +66,10 @@ export function CronWorkflowSpecEditor({onChange, spec}: {spec: CronWorkflowSpec
                         <Select
                             placeholder='Select concurrency policy'
                             options={['Allow', 'Forbid', 'Replace']}
-                            value={spec.concurrencyPolicy}
+                            value={safeSpec.concurrencyPolicy}
                             onChange={x =>
                                 onChange({
-                                    ...spec,
+                                    ...safeSpec,
                                     concurrencyPolicy: x.value as ConcurrencyPolicy
                                 })
                             }
@@ -58,10 +80,10 @@ export function CronWorkflowSpecEditor({onChange, spec}: {spec: CronWorkflowSpec
                     <div className='columns small-3'>Starting Deadline Seconds</div>
                     <div className='columns small-9'>
                         <NumberInput
-                            value={spec.startingDeadlineSeconds}
+                            value={safeSpec.startingDeadlineSeconds}
                             onChange={startingDeadlineSeconds =>
                                 onChange({
-                                    ...spec,
+                                    ...safeSpec,
                                     startingDeadlineSeconds
                                 })
                             }
@@ -72,10 +94,10 @@ export function CronWorkflowSpecEditor({onChange, spec}: {spec: CronWorkflowSpec
                     <div className='columns small-3'>Successful Runs History Limit</div>
                     <div className='columns small-9'>
                         <NumberInput
-                            value={spec.successfulJobsHistoryLimit}
+                            value={safeSpec.successfulJobsHistoryLimit}
                             onChange={successfulJobsHistoryLimit =>
                                 onChange({
-                                    ...spec,
+                                    ...safeSpec,
                                     successfulJobsHistoryLimit
                                 })
                             }
@@ -86,10 +108,10 @@ export function CronWorkflowSpecEditor({onChange, spec}: {spec: CronWorkflowSpec
                     <div className='columns small-3'>Failed Runs History Limit</div>
                     <div className='columns small-9'>
                         <NumberInput
-                            value={spec.failedJobsHistoryLimit}
+                            value={safeSpec.failedJobsHistoryLimit}
                             onChange={failedJobsHistoryLimit =>
                                 onChange({
-                                    ...spec,
+                                    ...safeSpec,
                                     failedJobsHistoryLimit
                                 })
                             }
@@ -99,7 +121,7 @@ export function CronWorkflowSpecEditor({onChange, spec}: {spec: CronWorkflowSpec
                 <div className='row white-box__details-row'>
                     <div className='columns small-3'>Suspended</div>
                     <div className='columns small-9'>
-                        <Checkbox checked={spec.suspend} onChange={suspend => onChange({...spec, suspend})} />
+                        <Checkbox checked={safeSpec.suspend} onChange={suspend => onChange({...safeSpec, suspend})} />
                     </div>
                 </div>
             </div>
@@ -112,4 +134,8 @@ function updateScheduleAtIndex(schedules: string[], index: number, newSchedule: 
     newSchedules[index] = newSchedule;
 
     return newSchedules;
+}
+
+function removeScheduleAtIndex(schedules: string[], index: number): string[] {
+    return schedules.filter((_, i) => i !== index);
 }

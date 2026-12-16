@@ -126,10 +126,7 @@ export class RunActionMonitor {
         const entry = this.active.get(uid);
         if (entry) {
             const changed =
-                entry.run.namespace !== updated.namespace ||
-                entry.run.name !== updated.name ||
-                entry.run.marker !== updated.marker ||
-                entry.run.container !== updated.container;
+                entry.run.namespace !== updated.namespace || entry.run.name !== updated.name || entry.run.marker !== updated.marker || entry.run.container !== updated.container;
             entry.run = updated;
             if (changed) {
                 if (entry.timer) {

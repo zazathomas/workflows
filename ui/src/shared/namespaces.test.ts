@@ -3,7 +3,7 @@ import * as nsUtils from './namespaces';
 describe('namespaces', () => {
     beforeEach(() => {
         localStorage.clear();
-        nsUtils.setOnNamespaceChange(() => undefined);
+        nsUtils.setOnNamespaceChange((): void => undefined);
     });
 
     afterEach(() => {
@@ -64,14 +64,9 @@ describe('namespaces', () => {
 
     test('returns unique sorted namespaces from metadata', () => {
         expect(nsUtils.getUniqueNamespaces(null)).toEqual([]);
-        expect(
-            nsUtils.getUniqueNamespaces([
-                {metadata: {namespace: 'zeta'}},
-                {metadata: {namespace: 'alpha'}},
-                {metadata: {namespace: 'zeta'}},
-                {},
-                undefined
-            ])
-        ).toEqual(['alpha', 'zeta']);
+        expect(nsUtils.getUniqueNamespaces([{metadata: {namespace: 'zeta'}}, {metadata: {namespace: 'alpha'}}, {metadata: {namespace: 'zeta'}}, {}, undefined])).toEqual([
+            'alpha',
+            'zeta'
+        ]);
     });
 });

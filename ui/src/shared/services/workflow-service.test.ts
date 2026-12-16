@@ -340,10 +340,11 @@ describe('workflow service', () => {
 
     test('encodes namespace, name, uid and artifact path segments', async () => {
         const get = (requests.get as jest.Mock).mockClear().mockResolvedValue({body: {}});
+        const del = (requests.delete as jest.Mock).mockClear().mockResolvedValue({body: {}});
         await service.get('team/a', 'run 1', 'uid+=');
         expect(get).toHaveBeenLastCalledWith('api/v1/workflows/team%2Fa/run%201?uid=uid%2B%3D');
         await service.deleteArchived('uid/1', 'team a');
-        expect(get).toHaveBeenLastCalledWith('api/v1/archived-workflows/uid%2F1?namespace=team+a');
+        expect(del).toHaveBeenLastCalledWith('api/v1/archived-workflows/uid%2F1?namespace=team+a');
         expect(service.getArtifactLogsPath(workflow('run/1', 'team a', 'uid 1'), 'node/1', 'side car', false)).toBe(
             'artifact-files/team%20a/workflows/run%2F1/node%2F1/outputs/side%20car-logs'
         );
@@ -351,7 +352,7 @@ describe('workflow service', () => {
 
     test('uses the selected nodeId rather than podName when checking whether logs should reconnect', async () => {
         const wf = workflow('job', 'argo', 'uid');
-        jest.spyOn(service, 'get').mockResolvedValue({...wf, status: {phase: 'Succeeded', nodes: {'node-1': {id: 'node-1', phase: 'Running'}}}} as Workflow);
+        jest.spyOn(service, 'get').mockResolvedValue({...wf, status: {phase: 'Succeeded', nodes: {'node-1': {id: 'node-1', phase: 'Running'}}}} as unknown as Workflow);
         const pending = jest.spyOn(service, 'getWorkflowNodePendingOrRunning');
         const load = (requests.loadEventSource as jest.Mock)
             .mockClear()
@@ -375,16 +376,14 @@ describe('workflow service', () => {
     });
 
     test('ignores malformed SSE frames instead of terminating watches', () => {
-        (requests.loadEventSource as jest.Mock).mockClear().mockReturnValue(
-            of('not json', JSON.stringify({result: {type: 'ADDED', object: {metadata: {name: 'run'}}}}), JSON.stringify({noResult: true}), '{"broken')
-        );
+        (requests.loadEventSource as jest.Mock)
+            .mockClear()
+            .mockReturnValue(of('not json', JSON.stringify({result: {type: 'ADDED', object: {metadata: {name: 'run'}}}}), JSON.stringify({noResult: true}), '{"broken'));
         const events: any[] = [];
         service.watch({namespace: 'argo'}).subscribe(event => events.push(event));
         expect(events).toEqual([{type: 'ADDED', object: {metadata: {name: 'run'}}}]);
 
-        (requests.loadEventSource as jest.Mock).mockReturnValue(
-            of(JSON.stringify({result: {content: 'one'}}), 'bad json', JSON.stringify({result: {content: 'two'}}))
-        );
+        (requests.loadEventSource as jest.Mock).mockReturnValue(of(JSON.stringify({result: {content: 'one'}}), 'bad json', JSON.stringify({result: {content: 'two'}})));
         const lines: any[] = [];
         service.watchRunActionLogs('argo', 'job', 'MARK:', 'main').subscribe(entry => lines.push(entry));
         expect(lines.map(entry => entry.content)).toEqual(['one', 'two']);

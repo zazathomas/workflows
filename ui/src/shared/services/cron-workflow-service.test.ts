@@ -35,7 +35,7 @@ describe('cron workflow service', () => {
             const result = await CronWorkflowService.list('ns', ['foo', 'bar']);
 
             expect(result).toStrictEqual(items);
-            expect(requests.get).toHaveBeenCalledWith('api/v1/cron-workflows/ns?listOptions.labelSelector=foo,bar');
+            expect(requests.get).toHaveBeenCalledWith('api/v1/cron-workflows/ns?listOptions.labelSelector=foo%2Cbar');
         });
     });
 

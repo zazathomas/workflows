@@ -78,7 +78,7 @@ export function getUniqueNamespaces<T extends {metadata?: {namespace?: string}}>
     }
     const set = new Set<string>();
     for (const item of items) {
-        if (item.metadata?.namespace) {
+        if (item?.metadata?.namespace) {
             set.add(item.metadata.namespace);
         }
     }

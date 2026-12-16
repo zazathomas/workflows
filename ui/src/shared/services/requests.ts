@@ -42,7 +42,7 @@ function eventSourceUrl(url: string): string {
     if (base && url.startsWith(base)) {
         return url;
     }
-    return apiUrl(url);
+    return apiUrl(url.replace(/^\/+/, ''));
 }
 
 export default {

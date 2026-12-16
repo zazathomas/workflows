@@ -81,15 +81,7 @@ describe('ParameterOptionsService', () => {
         const controller = new AbortController();
         controller.abort();
 
-        const result = ParameterOptionsService.get(
-            {url: 'https://api.github.com/repos'},
-            {},
-            'argo',
-            'WorkflowTemplate',
-            'sample',
-            'repository',
-            controller.signal
-        );
+        const result = ParameterOptionsService.get({url: 'https://api.github.com/repos'}, {}, 'argo', 'WorkflowTemplate', 'sample', 'repository', controller.signal);
         expect(request.abort).toHaveBeenCalledTimes(1);
         resolveRequest({body: {items: []}});
         await expect(result).resolves.toEqual([]);
@@ -102,15 +94,7 @@ describe('ParameterOptionsService', () => {
         (requests.get as jest.Mock).mockReturnValue(request);
         const controller = new AbortController();
 
-        const result = ParameterOptionsService.get(
-            {url: 'https://api.github.com/repos'},
-            {},
-            'argo',
-            'WorkflowTemplate',
-            'sample',
-            'repository',
-            controller.signal
-        );
+        const result = ParameterOptionsService.get({url: 'https://api.github.com/repos'}, {}, 'argo', 'WorkflowTemplate', 'sample', 'repository', controller.signal);
         controller.abort();
         expect(request.abort).toHaveBeenCalledTimes(1);
         resolveRequest({body: {items: [{label: 'Argo', value: 'argo'}]}});

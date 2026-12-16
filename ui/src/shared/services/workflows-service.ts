@@ -150,12 +150,10 @@ export const WorkflowsService = {
 
     watchEvents(namespace: string, fieldSelector: string): Observable<Event> {
         const params = new URLSearchParams({'listOptions.fieldSelector': fieldSelector});
-        return requests
-            .loadEventSource(`api/v1/stream/events/${encodeSegment(namespace)}?${params}`)
-            .pipe(
-                map(data => (data ? parseEventData(data) : null)),
-                filter(event => event !== undefined)
-            );
+        return requests.loadEventSource(`api/v1/stream/events/${encodeSegment(namespace)}?${params}`).pipe(
+            map(data => (data ? parseEventData(data) : null)),
+            filter(event => event !== undefined)
+        );
     },
 
     watchFields(query: {
@@ -288,14 +286,7 @@ export const WorkflowsService = {
         return this.getContainerLogsFromClusterWithRetry(workflow, podName, container, grep, 0, nodeId);
     },
 
-    getContainerLogsFromClusterWithRetry(
-        workflow: Workflow,
-        podName: string,
-        container: string,
-        grep: string,
-        reconnectCount: number,
-        nodeId?: string
-    ): Observable<LogEntry> {
+    getContainerLogsFromClusterWithRetry(workflow: Workflow, podName: string, container: string, grep: string, reconnectCount: number, nodeId?: string): Observable<LogEntry> {
         const namespace = workflow.metadata?.namespace || '';
         const name = workflow.metadata?.name || '';
         const params = new URLSearchParams({

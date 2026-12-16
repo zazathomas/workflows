@@ -43,16 +43,12 @@ describe('workflow query parameters', () => {
 
     it('filters archived workflows server-side', () => {
         const raw = queryParams({archiveFilter: 'archived'});
-        expect(raw).toEqual(['listOptions.labelSelector=workflows.argoproj.io%2Fworkflow-archiving-status%20in%20%28Archived%2CPersisted%29']);
-        expect(decoded({archiveFilter: 'archived'}).get('listOptions.labelSelector')).toBe(
-            'workflows.argoproj.io/workflow-archiving-status in (Archived,Persisted)'
-        );
+        expect(raw).toEqual(['listOptions.labelSelector=workflows.argoproj.io%2Fworkflow-archiving-status%20in%20(Archived%2CPersisted)']);
+        expect(decoded({archiveFilter: 'archived'}).get('listOptions.labelSelector')).toBe('workflows.argoproj.io/workflow-archiving-status in (Archived,Persisted)');
     });
 
     it('filters live workflows server-side while retaining workflows without an archive label', () => {
-        expect(decoded({archiveFilter: 'live'}).get('listOptions.labelSelector')).toBe(
-            'workflows.argoproj.io/workflow-archiving-status notin (Archived,Persisted)'
-        );
+        expect(decoded({archiveFilter: 'live'}).get('listOptions.labelSelector')).toBe('workflows.argoproj.io/workflow-archiving-status notin (Archived,Persisted)');
     });
 
     it('encodes every query parameter value containing reserved characters', () => {

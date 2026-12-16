@@ -183,6 +183,25 @@ describe('DynamicParametersInput', () => {
         expect(getOptions.mock.calls[1][1].organization).toBe('second');
     });
 
+    it('does not visually preselect the first enum option when no value is set', () => {
+        const {container, getByLabelText} = render(
+            <DynamicParametersInput
+                namespace='argo'
+                templateKind='WorkflowTemplate'
+                templateName='sample'
+                parameters={[{name: 'region', enum: ['eu', 'us']}]}
+                sources={{}}
+                onChange={() => undefined}
+            />
+        );
+        const select = getByLabelText(/region/) as HTMLSelectElement;
+        expect(select).toHaveValue('');
+        const empty = container.querySelector('select option[value=""]') as HTMLOptionElement;
+        expect(empty).toBeTruthy();
+        expect(empty).toBeDisabled();
+        expect(empty).toHaveAttribute('hidden');
+    });
+
     it('exposes source failures and leaves a manual input available', async () => {
         jest.spyOn(services.parameterOptions, 'get').mockRejectedValue(new Error('source unavailable'));
 

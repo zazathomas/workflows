@@ -314,6 +314,7 @@ export function DynamicParametersInput(props: Props) {
                                 aria-required={required}
                                 aria-describedby={parameter.description ? descriptionId : undefined}
                                 onChange={event => onParameterChange(parameter, event.target.value)}>
+                                {(!value || !parameter.enum.includes(value)) && <option value='' disabled hidden />}
                                 {parameter.enum.map(enumValue => (
                                     <option key={enumValue} value={enumValue}>
                                         {enumValue}

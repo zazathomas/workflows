@@ -176,8 +176,7 @@ export function Reports({match, location, history}: RouteComponentProps<any>) {
                     {title: 'Reports', path: uiUrl('reports')},
                     {title: namespace, path: uiUrl('reports/' + namespace)}
                 ]
-            }}
-        >
+            }}>
             <PageHero title='Reports' subtitle='Compare runtimes and resource consumption across your most recently completed runs.' pills={heroPills} />
             <div>
                 <ReportFilters namespace={namespace} labels={labels} onChange={onChange} />
@@ -226,8 +225,7 @@ export function Reports({match, location, history}: RouteComponentProps<any>) {
                                             ) : (
                                                 <div
                                                     role='img'
-                                                    aria-label={`${isResourcesChart ? 'Resource consumption' : 'Workflow duration'} chart for ${chart.data.labels.length} workflows`}
-                                                >
+                                                    aria-label={`${isResourcesChart ? 'Resource consumption' : 'Workflow duration'} chart for ${chart.data.labels.length} workflows`}>
                                                     <Bar
                                                         data={chart.data}
                                                         options={chart.options}

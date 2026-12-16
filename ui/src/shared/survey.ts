@@ -37,6 +37,8 @@ export interface SurveyQuestion {
     prompt?: boolean;
 }
 
+const STRICT_DECIMAL = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+
 export function parseSurvey(annotations?: Record<string, string>): SurveyQuestion[] {
     const raw = annotations?.[ANNOTATION_SURVEY];
     if (!raw) {
@@ -83,7 +85,61 @@ export function parseSurvey(annotations?: Record<string, string>): SurveyQuestio
         questions.push(question);
     }
     // later questions win if names collide, matching how duplicate parameters behave
-    return questions.filter((question, index) => questions.findIndex(other => other.name === question.name) === index);
+    const byName = new Map<string, SurveyQuestion>();
+    for (const question of questions) {
+        byName.set(question.name, question);
+    }
+    return Array.from(byName.values());
+}
+
+function optionsMayContainCommas(options?: string[]): boolean {
+    return Array.isArray(options) && options.some(option => option.includes(','));
+}
+
+/**
+ * Split a multiselect answer into selected options. Plain comma-separated
+ * values remain supported for questions whose options contain no commas;
+ * answers for options with commas are encoded as a JSON string array.
+ */
+export function parseMultiSelectAnswer(value: string, options?: string[]): string[] {
+    if (!value) {
+        return [];
+    }
+    if (optionsMayContainCommas(options)) {
+        try {
+            const parsed: unknown = JSON.parse(value);
+            if (Array.isArray(parsed) && parsed.every(item => typeof item === 'string')) {
+                return parsed;
+            }
+        } catch {
+            // Fall back to plain comma-separated values below.
+        }
+        if (options?.includes(value)) {
+            return [value];
+        }
+        const selected: string[] = [];
+        let remaining = value;
+        while (remaining) {
+            const next = options?.find(option => option && remaining === option) || options?.find(option => option && remaining.startsWith(option + ','));
+            if (!next) {
+                break;
+            }
+            selected.push(next);
+            remaining = remaining.slice(next.length + 1);
+        }
+        if (selected.length && !remaining) {
+            return selected;
+        }
+    }
+    return value.split(',').filter(Boolean);
+}
+
+/** Serialize multiselect choices, keeping plain comma-separated answers when unambiguous. */
+export function formatMultiSelectAnswer(values: string[], options?: string[]): string {
+    if (optionsMayContainCommas(options) || values.some(value => value.includes(','))) {
+        return JSON.stringify(values);
+    }
+    return values.join(',');
 }
 
 /**
@@ -95,8 +151,20 @@ export function validateSurveyAnswer(question: SurveyQuestion, value?: string): 
     if (!answer) {
         return question.required ? `${questionLabel(question)} is required` : undefined;
     }
-    if (question.type === 'number' && Number.isNaN(Number(answer))) {
+    if (question.type === 'number' && (!STRICT_DECIMAL.test(answer) || !Number.isFinite(Number(answer)))) {
         return `${questionLabel(question)} must be a number`;
+    }
+    if (question.type === 'boolean' && answer !== 'true' && answer !== 'false') {
+        return `${questionLabel(question)} must be true or false`;
+    }
+    if (question.type === 'select' && Array.isArray(question.options) && !question.options.includes(answer)) {
+        return `${questionLabel(question)} must be one of: ${question.options.join(', ')}`;
+    }
+    if (question.type === 'multiselect' && Array.isArray(question.options)) {
+        const selected = parseMultiSelectAnswer(answer, question.options);
+        if (!selected.length || selected.some(item => !question.options?.includes(item))) {
+            return `${questionLabel(question)} must be one of: ${question.options.join(', ')}`;
+        }
     }
     if (question.pattern) {
         try {

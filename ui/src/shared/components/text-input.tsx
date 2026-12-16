@@ -8,10 +8,19 @@ export const TextInput = ({
     onChange,
     readOnly
 }: {
-    value: string;
+    value?: string;
     onChange: (value: string) => void;
     readOnly?: boolean;
     placeholder?: string;
     ariaLabel?: string;
     id?: string;
-}) => (readOnly ? <>{value}</> : <input id={id} aria-label={ariaLabel} className='argo-field' value={value} onChange={e => onChange(e.target.value)} placeholder={placeholder} />);
+}) => {
+    const text = value ?? '';
+    return readOnly ? (
+        <span id={id} aria-label={ariaLabel}>
+            {text}
+        </span>
+    ) : (
+        <input id={id} aria-label={ariaLabel} className='argo-field' value={text} onChange={e => onChange(e.target.value)} placeholder={placeholder} />
+    );
+};

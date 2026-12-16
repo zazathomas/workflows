@@ -52,20 +52,22 @@ export function Select(props: SelectProps) {
         );
     }
 
-    const value = Array.isArray(props.value) ? props.value[0] : props.value;
+    const rawValue = Array.isArray(props.value) ? props.value[0] : props.value;
+    const value = rawValue === undefined || rawValue === null ? '' : rawValue;
+    const matched = options.some(option => option.value === value);
     return (
         <select
             id={props.id}
             aria-label={props.ariaLabel}
             className='argo-field'
-            value={value === undefined || value === null ? '' : value}
+            value={value}
             onChange={event => {
                 const selected = options.find(option => option.value === event.target.value);
                 if (props.onChange) {
                     props.onChange(selected || {value: event.target.value, title: event.target.value});
                 }
             }}>
-            {props.placeholder && <option value=''>{props.placeholder}</option>}
+            {props.placeholder ? <option value=''>{props.placeholder}</option> : (!value || !matched) && <option value='' disabled hidden />}
             {options.map(option => (
                 <option key={option.value} value={option.value}>
                     {option.title}

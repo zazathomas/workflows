@@ -1,9 +1,9 @@
-import {fireEvent, render, waitFor} from '@testing-library/react';
+import {act, fireEvent, render, waitFor} from '@testing-library/react';
 import React from 'react';
 
 import {Parameter} from '../models';
 import {services} from '../services';
-import {DynamicParametersInput} from './dynamic-parameters-input';
+import {DynamicParametersInput, getSourceDependencyNames} from './dynamic-parameters-input';
 
 describe('DynamicParametersInput', () => {
     afterEach(() => {
@@ -40,8 +40,121 @@ describe('DynamicParametersInput', () => {
 
         expect(onChange).toHaveBeenLastCalledWith([
             {name: 'organization', value: 'other-org'},
-            {name: 'repository', value: ''}
+            {name: 'repository', value: undefined}
         ]);
+    });
+
+    it('does not write values onto valueFrom parameters and keeps sibling defaults implicit', () => {
+        const parameters: Parameter[] = [
+            {name: 'output', valueFrom: {path: '/tmp/value'}},
+            {name: 'first', value: 'one'},
+            {name: 'second', default: 'two'}
+        ];
+        const onChange = jest.fn();
+        const {getByLabelText} = render(
+            <DynamicParametersInput namespace='argo' templateKind='WorkflowTemplate' templateName='sample' parameters={parameters} sources={{}} onChange={onChange} />
+        );
+        expect(getByLabelText('output')).toHaveAttribute('readonly');
+        expect(getByLabelText('output').textContent).not.toContain('required');
+        fireEvent.change(getByLabelText('first'), {target: {value: 'updated'}});
+        expect(onChange).toHaveBeenLastCalledWith([parameters[0], {name: 'first', value: 'updated'}, parameters[2]]);
+        expect(onChange.mock.calls[0][0][0]).toBe(parameters[0]);
+        expect(onChange.mock.calls[0][0][2]).toBe(parameters[2]);
+    });
+
+    it('ignores non-array dependsOn values and avoids character iteration', () => {
+        expect(getSourceDependencyNames({url: 'https://example.test/options', dependsOn: 'org' as any})).toEqual([]);
+        expect(getSourceDependencyNames({url: 'https://example.test/{{org}}/options', dependsOn: 'org' as any})).toEqual(['org']);
+        expect(getSourceDependencyNames({url: 'https://example.test/options', dependsOn: ['org']})).toEqual(['org']);
+    });
+
+    it('explains empty contract choices and disables the selector', async () => {
+        const sources = {};
+        const contract = {zone: {dependsOn: 'region', choices: {eu: ['eu-a']}} as any};
+        const {getByLabelText, getByText, rerender} = render(
+            <DynamicParametersInput
+                namespace='argo'
+                templateKind='WorkflowTemplate'
+                templateName='sample'
+                parameters={[{name: 'zone'}]}
+                sources={sources}
+                contract={contract}
+                onChange={() => undefined}
+            />
+        );
+        const zone = getByLabelText(/zone/) as HTMLSelectElement;
+        expect(zone).toBeDisabled();
+        expect(getByText(/Select region to load options/)).toBeInTheDocument();
+        rerender(
+            <DynamicParametersInput
+                namespace='argo'
+                templateKind='WorkflowTemplate'
+                templateName='sample'
+                parameters={[{name: 'zone'}]}
+                resolvedValues={{region: 'us'}}
+                sources={sources}
+                contract={contract}
+                onChange={() => undefined}
+            />
+        );
+        expect(getByLabelText(/zone/)).toBeDisabled();
+        expect(getByText(/No permitted options are available/)).toBeInTheDocument();
+    });
+
+    it('keeps loaded options visible while refreshing and evicts removed sources', async () => {
+        const getOptions = jest
+            .spyOn(services.parameterOptions, 'get')
+            .mockResolvedValueOnce([{label: 'First', value: 'first'}])
+            .mockImplementationOnce(() => new Promise(() => undefined))
+            .mockResolvedValueOnce([{label: 'Again', value: 'again'}]);
+        const props = {
+            namespace: 'argo',
+            templateKind: 'WorkflowTemplate' as const,
+            templateName: 'sample',
+            parameters: [{name: 'repository'}],
+            sources: {repository: {url: 'https://example.test/repositories'}},
+            onChange: () => undefined
+        };
+        const {getByRole, queryByRole, rerender} = render(<DynamicParametersInput {...props} />);
+        await waitFor(() => expect(getByRole('option', {name: 'First'})).toBeInTheDocument());
+        fireEvent.click(getByRole('button', {name: /Refresh options/}));
+        expect(getByRole('combobox', {name: 'repository'})).toBeDisabled();
+        expect(getByRole('option', {name: 'First'})).toBeInTheDocument();
+        rerender(<DynamicParametersInput {...props} sources={{}} />);
+        expect(queryByRole('option', {name: 'First'})).not.toBeInTheDocument();
+        rerender(<DynamicParametersInput {...props} />);
+        await waitFor(() => expect(getByRole('option', {name: 'Again'})).toBeInTheDocument());
+        expect(getOptions).toHaveBeenCalledTimes(3);
+    });
+
+    it('suppresses aborted request errors', async () => {
+        jest.spyOn(services.parameterOptions, 'get').mockImplementation((_source, _values, _ns, _kind, _name, _parameter, signal) => {
+            return new Promise((_resolve, reject) => {
+                signal?.addEventListener('abort', () => {
+                    const error = new Error('aborted');
+                    error.name = 'AbortError';
+                    reject(error);
+                });
+            });
+        });
+        const view = (organization: string) => (
+            <DynamicParametersInput
+                namespace='argo'
+                templateKind='WorkflowTemplate'
+                templateName='sample'
+                parameters={[{name: 'organization', value: organization}, {name: 'repository'}]}
+                sources={{repository: {url: 'https://example.test/{{organization}}', dependsOn: ['organization']}}}
+                onChange={() => undefined}
+            />
+        );
+        const {rerender, queryByRole} = render(view('first'));
+        await waitFor(() => expect(services.parameterOptions.get).toHaveBeenCalledTimes(1));
+        rerender(view('second'));
+        await act(async () => {
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+        expect(queryByRole('alert')).not.toBeInTheDocument();
     });
 
     it('aborts superseded requests and debounces text dependencies', async () => {

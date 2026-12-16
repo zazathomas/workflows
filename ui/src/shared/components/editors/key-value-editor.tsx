@@ -24,15 +24,15 @@ export function KeyValueEditor({onChange, keyValues = {}, hide, source}: KeyValu
     const [value, setValue] = useState('');
 
     function deleteItem(k: string) {
-        delete keyValues[k];
-        onChange(keyValues);
+        const next = {...keyValues};
+        delete next[k];
+        onChange(next);
     }
     function addItem() {
-        if (!name || !value) {
+        if (!name) {
             return;
         }
-        keyValues[name] = value;
-        onChange(keyValues);
+        onChange({...keyValues, [name]: value});
         setName('');
         setValue('');
     }

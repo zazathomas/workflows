@@ -36,6 +36,19 @@ describe('SearchableSelect', () => {
         expect(input).toHaveAttribute('aria-expanded', 'false');
     });
 
+    it('keeps the current selection visible on focus and does not consume Enter without a highlighted option', () => {
+        const onChange = jest.fn();
+        render(<SearchableSelect ariaLabel='Job' value='alpha' options={['alpha', 'beta']} onChange={onChange} />);
+        const input = screen.getByRole('combobox', {name: 'Job'});
+        fireEvent.focus(input);
+        expect(input).toHaveValue('alpha');
+        expect(screen.getByRole('option', {name: 'alpha'})).toBeInTheDocument();
+        expect(screen.getByRole('option', {name: 'beta'})).toBeInTheDocument();
+        const notPrevented = fireEvent.keyDown(input, {key: 'Enter'});
+        expect(notPrevented).toBe(true);
+        expect(onChange).not.toHaveBeenCalled();
+    });
+
     it('shows an unavailable existing value without making it selectable', () => {
         const onChange = jest.fn();
         render(<SearchableSelect ariaLabel='Job' value='missing' options={['alpha']} onChange={onChange} allowClear />);

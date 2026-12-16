@@ -1,7 +1,7 @@
 import * as React from 'react';
-import {useRef, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 
-import {uiUrl} from '../../base';
+import {uiUrl, uiUrlWithParams} from '../../base';
 
 import './artifacts-input.scss';
 
@@ -21,19 +21,42 @@ export interface ArtifactUploadResponse {
 
 type UploadStatus = 'idle' | 'uploading' | 'success' | 'error';
 
+function redirectToLoginOnUnauthorized() {
+    if (!document.location.href.includes('login')) {
+        const params = new URLSearchParams({
+            redirect: document.location.pathname + document.location.search
+        });
+        document.location.href = uiUrlWithParams('login', params);
+    }
+}
+
 export function ArtifactsInput({namespace, workflowTemplateName, artifactName, onUploadStart, onUploadComplete, onError}: ArtifactsInputProps) {
     const [status, setStatus] = useState<UploadStatus>('idle');
     const [progress, setProgress] = useState(0);
     const [fileName, setFileName] = useState<string | null>(null);
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
+    const xhrRef = useRef<XMLHttpRequest | null>(null);
+    const uploadId = useRef(0);
     const [isDragging, setIsDragging] = useState(false);
+
+    useEffect(
+        () => () => {
+            uploadId.current++;
+            xhrRef.current?.abort?.();
+            xhrRef.current = null;
+        },
+        []
+    );
 
     const handleFileSelect = () => {
         fileInputRef.current?.click();
     };
 
     const uploadFile = async (file: File) => {
+        const currentUploadId = ++uploadId.current;
+        xhrRef.current?.abort?.();
+        xhrRef.current = null;
         if (onUploadStart) {
             onUploadStart();
         }
@@ -47,40 +70,72 @@ export function ArtifactsInput({namespace, workflowTemplateName, artifactName, o
             formData.append('file', file);
 
             const xhr = new XMLHttpRequest();
+            xhrRef.current = xhr;
 
             xhr.upload.addEventListener('progress', event => {
-                if (event.lengthComputable) {
+                if (currentUploadId === uploadId.current && event.lengthComputable) {
                     const percentComplete = Math.round((event.loaded / event.total) * 100);
                     setProgress(percentComplete);
                 }
             });
 
             await new Promise<ArtifactUploadResponse>((resolve, reject) => {
+                const clearXhr = () => {
+                    if (xhrRef.current === xhr) {
+                        xhrRef.current = null;
+                    }
+                };
                 xhr.onload = () => {
+                    clearXhr();
+                    if (currentUploadId !== uploadId.current) {
+                        reject(new Error('Upload cancelled'));
+                        return;
+                    }
                     if (xhr.status >= 200 && xhr.status < 300) {
+                        let response: ArtifactUploadResponse;
                         try {
-                            const response = JSON.parse(xhr.responseText) as ArtifactUploadResponse;
-                            setStatus('success');
-                            if (onUploadComplete) {
-                                onUploadComplete(response);
-                            }
-                            resolve(response);
-                        } catch (e) {
+                            response = JSON.parse(xhr.responseText) as ArtifactUploadResponse;
+                        } catch {
                             reject(new Error('Failed to parse response'));
+                            return;
                         }
+                        Promise.resolve()
+                            .then(() => onUploadComplete?.(response))
+                            .then(() => {
+                                if (currentUploadId === uploadId.current) {
+                                    setStatus('success');
+                                }
+                                resolve(response);
+                            })
+                            .catch(error => {
+                                reject(error instanceof Error ? error : new Error('Failed to complete upload'));
+                            });
                     } else {
-                        reject(new Error(`Upload failed: ${xhr.statusText}`));
+                        if (xhr.status === 401) {
+                            redirectToLoginOnUnauthorized();
+                        }
+                        const statusText = xhr.statusText || `HTTP ${xhr.status}`;
+                        reject(new Error(`Upload failed: ${statusText}`));
                     }
                 };
 
                 xhr.onerror = () => {
+                    clearXhr();
                     reject(new Error('Network error'));
+                };
+
+                xhr.onabort = () => {
+                    clearXhr();
+                    reject(new Error('Upload cancelled'));
                 };
 
                 xhr.open('POST', uiUrl(`upload-artifacts/${encodeURIComponent(namespace)}/${encodeURIComponent(workflowTemplateName)}/${encodeURIComponent(artifactName)}`));
                 xhr.send(formData);
             });
         } catch (error) {
+            if (currentUploadId !== uploadId.current) {
+                return;
+            }
             setStatus('error');
             const errorMsg = error instanceof Error ? error.message : 'Unknown error';
             setErrorMessage(errorMsg);
@@ -90,8 +145,9 @@ export function ArtifactsInput({namespace, workflowTemplateName, artifactName, o
         }
     };
 
-    const handleFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
         const file = event.target.files?.[0];
+        event.target.value = '';
         if (!file) {
             return;
         }
@@ -121,6 +177,9 @@ export function ArtifactsInput({namespace, workflowTemplateName, artifactName, o
     };
 
     const handleReset = () => {
+        uploadId.current++;
+        xhrRef.current?.abort?.();
+        xhrRef.current = null;
         setStatus('idle');
         setProgress(0);
         setFileName(null);

@@ -69,10 +69,11 @@ export function ObjectEditor<T>({type, value, text, lang, onChange, onLangChange
     const editor = useRef<MonacoEditor>(null);
 
     useEffect(() => {
-        if (!editor.current || text === editor.current.editor.getValue()) {
+        const instance = editor.current?.editor;
+        if (!instance || text === instance.getValue()) {
             return;
         }
-        editor.current.editor.setValue(text);
+        instance.setValue(text);
     }, [editor, text]);
 
     useEffect(() => {
@@ -125,7 +126,8 @@ export function ObjectEditor<T>({type, value, text, lang, onChange, onLangChange
         monaco.focus();
     }
 
-    const stepPalette = !!(type && TEMPLATE_KINDS.has(type) && lang === 'yaml' && onChange !== null);
+    const readOnly = !onChange;
+    const stepPalette = !!(type && TEMPLATE_KINDS.has(type) && lang === 'yaml' && !readOnly);
 
     return (
         <>
@@ -134,7 +136,7 @@ export function ObjectEditor<T>({type, value, text, lang, onChange, onLangChange
                     <span style={{fontWeight: lang === 'json' ? 'bold' : 'normal'}}>JSON</span>/<span style={{fontWeight: lang === 'yaml' ? 'bold' : 'normal'}}>YAML</span>
                 </Button>
 
-                {Object.keys(value).map(x => (
+                {(value == null ? [] : Object.keys(value)).map(x => (
                     <Button
                         key={x}
                         icon='caret-right'
@@ -145,12 +147,13 @@ export function ObjectEditor<T>({type, value, text, lang, onChange, onLangChange
 
                             // find the line for the section in either YAML or JSON
                             const index = text.split('\n').findIndex(y => (lang === 'yaml' ? y.startsWith(x + ':') : y.includes('"' + x + '":')));
+                            const instance = editor.current?.editor;
 
-                            if (index >= 0) {
+                            if (index >= 0 && instance) {
                                 const lineNumber = index + 1;
-                                editor.current.editor.revealLineInCenter(lineNumber);
-                                editor.current.editor.setPosition({lineNumber, column: 0});
-                                editor.current.editor.focus();
+                                instance.revealLineInCenter(lineNumber);
+                                instance.setPosition({lineNumber, column: 0});
+                                instance.focus();
                             }
                         }}>
                         {x}
@@ -175,7 +178,7 @@ export function ObjectEditor<T>({type, value, text, lang, onChange, onLangChange
                     language={lang}
                     height={height + 'px'}
                     options={{
-                        readOnly: onChange === null,
+                        readOnly,
                         minimap: {enabled: false},
                         guides: {
                             indentation: false

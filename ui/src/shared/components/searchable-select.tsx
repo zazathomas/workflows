@@ -23,7 +23,8 @@ export function SearchableSelect(props: {
     const [query, setQuery] = useState(displayValue);
     const [open, setOpen] = useState(false);
     const [active, setActive] = useState(-1);
-    const matches = options.filter(option => option.title.toLocaleLowerCase().includes(query.toLocaleLowerCase().trim()));
+    const filtering = query !== displayValue;
+    const matches = filtering ? options.filter(option => option.title.toLocaleLowerCase().includes(query.toLocaleLowerCase().trim())) : options;
 
     useEffect(() => {
         if (!open) setQuery(displayValue);
@@ -60,7 +61,6 @@ export function SearchableSelect(props: {
                 value={query}
                 placeholder={props.placeholder}
                 onFocus={() => {
-                    setQuery('');
                     setOpen(true);
                     setActive(-1);
                 }}
@@ -77,8 +77,10 @@ export function SearchableSelect(props: {
                         if (matches.length)
                             setActive(current => (event.key === 'ArrowDown' ? Math.min(current + 1, matches.length - 1) : current <= 0 ? matches.length - 1 : current - 1));
                     } else if (event.key === 'Enter' && open) {
-                        event.preventDefault();
-                        if (active >= 0 && matches[active]) choose(matches[active]);
+                        if (active >= 0 && matches[active]) {
+                            event.preventDefault();
+                            choose(matches[active]);
+                        }
                     } else if (event.key === 'Escape' && open) {
                         event.preventDefault();
                         event.stopPropagation();

@@ -20,16 +20,19 @@ interface ParametersInputProps {
 }
 
 function isRequired(parameter: Parameter): boolean {
-    return parameter.default === undefined && parameter.value === undefined;
+    return !parameter.valueFrom && parameter.default === undefined && parameter.value === undefined;
 }
 
 export function ParametersInput(props: ParametersInputProps) {
     function onParameterChange(parameter: Parameter, value: string) {
-        const newParameters: Parameter[] = props.parameters.map(p => ({
-            ...p,
-            value: p.name === parameter.name ? value : getValueFromParameter(p)
-        }));
-        props.onChange(newParameters);
+        props.onChange(
+            props.parameters.map(p => {
+                if (p.name !== parameter.name || p.valueFrom) {
+                    return p;
+                }
+                return {...p, value};
+            })
+        );
     }
 
     return (
@@ -38,7 +41,7 @@ export function ParametersInput(props: ParametersInputProps) {
                 const inputId = `parameter-${parameter.name}-${index}`;
                 const descriptionId = `${inputId}-description`;
                 const required = isRequired(parameter);
-                const value = getValueFromParameter(parameter);
+                const value = getValueFromParameter(parameter) ?? '';
                 return (
                     <div key={parameter.name + '_' + index} className='console-form__field parameter-field'>
                         <div className='parameter-label'>
@@ -61,6 +64,7 @@ export function ParametersInput(props: ParametersInputProps) {
                                 className='argo-field parameter-field__input'
                                 rows={1}
                                 value={value}
+                                readOnly={!!parameter.valueFrom}
                                 autoCorrect='off'
                                 autoCapitalize='none'
                                 spellCheck={false}

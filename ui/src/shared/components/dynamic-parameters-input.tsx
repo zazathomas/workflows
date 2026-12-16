@@ -33,7 +33,8 @@ interface CachedOptions {
 }
 
 function getSourceDependencyNames(source: ParameterSource): string[] {
-    const dependencies = new Set(source.dependsOn || []);
+    const declared = Array.isArray(source.dependsOn) ? source.dependsOn.filter(name => typeof name === 'string' && !!name) : [];
+    const dependencies = new Set(declared);
     const interpolationPattern = /\{\{\s*([\w.-]+)\s*\}\}|\$\{\s*([\w.-]+)\s*\}/g;
     let match: RegExpExecArray | null;
     while (source.url && (match = interpolationPattern.exec(source.url))) {
@@ -48,7 +49,14 @@ function getSourceRequestKey(source: ParameterSource, values: Record<string, str
 }
 
 function isRequired(parameter: Parameter): boolean {
-    return parameter.default === undefined && parameter.value === undefined;
+    return !parameter.valueFrom && parameter.default === undefined && parameter.value === undefined;
+}
+
+function isAbortError(error: unknown): boolean {
+    if (!(error instanceof Error)) {
+        return false;
+    }
+    return error.name === 'AbortError' || error.message === 'Request superseded' || /aborted/i.test(error.message);
 }
 
 export function dependentNames(changed: string[], contract: Contract, sources: ParameterSources) {
@@ -85,10 +93,20 @@ export function DynamicParametersInput(props: Props) {
                 delete inFlight.current[name];
             }
         }
+        for (const name of Object.keys(cache.current)) {
+            if (!(name in props.sources)) {
+                delete cache.current[name];
+            }
+        }
+        for (const name of Object.keys(previousKeys.current)) {
+            if (!(name in props.sources)) {
+                delete previousKeys.current[name];
+            }
+        }
         const nextOptions: Record<string, Option[]> = {};
         const nextErrors: Record<string, string> = {};
         const loadingNames: Record<string, boolean> = {};
-        const requests: Array<Promise<{name: string; sourceOptions?: Option[]; error?: string; key: string}>> = [];
+        const requests: Array<Promise<{name: string; sourceOptions?: Option[]; error?: string; key: string; aborted?: boolean}>> = [];
 
         sourceEntries.forEach(([name, source]) => {
             const key = getSourceRequestKey(source, values, props.namespace, props.templateKind, props.templateName, refreshKeys[name] || 0);
@@ -114,6 +132,9 @@ export function DynamicParametersInput(props: Props) {
             }
 
             loadingNames[name] = true;
+            if (cached?.options ?? options[name]) {
+                nextOptions[name] = (cached?.options ?? options[name]) as Option[];
+            }
             let entry = inFlight.current[name];
             if (entry && entry.key !== key) {
                 entry.controller.abort();
@@ -145,10 +166,16 @@ export function DynamicParametersInput(props: Props) {
                     })
                     .catch((): void => undefined);
             }
+            const requestEntry = entry;
             requests.push(
-                entry.promise
-                    .then(sourceOptions => ({name, sourceOptions, key}))
-                    .catch(error => ({name, error: error instanceof Error ? error.message : 'Failed to load options', key}))
+                requestEntry.promise
+                    .then(sourceOptions => ({name, sourceOptions, key, aborted: false}))
+                    .catch(error => {
+                        if (requestEntry.controller.signal.aborted || isAbortError(error)) {
+                            return {name, key, aborted: true};
+                        }
+                        return {name, error: error instanceof Error ? error.message : 'Failed to load options', key, aborted: false};
+                    })
             );
         });
 
@@ -164,6 +191,9 @@ export function DynamicParametersInput(props: Props) {
             const resolvedErrors = {...nextErrors};
             const resolvedLoading = {...loadingNames};
             results.forEach(result => {
+                if (result.aborted) {
+                    return;
+                }
                 cache.current[result.name] = {
                     key: result.key,
                     options: result.sourceOptions,
@@ -196,10 +226,18 @@ export function DynamicParametersInput(props: Props) {
         }
 
         props.onChange(
-            props.parameters.map(current => ({
-                ...current,
-                value: current.name === parameter.name ? value : cleared.has(current.name) ? '' : getValueFromParameter(current)
-            }))
+            props.parameters.map(current => {
+                if (current.name === parameter.name) {
+                    if (current.valueFrom) {
+                        return current;
+                    }
+                    return {...current, value};
+                }
+                if (cleared.has(current.name)) {
+                    return {...current, value: undefined};
+                }
+                return current;
+            })
         );
     }
 
@@ -213,13 +251,24 @@ export function DynamicParametersInput(props: Props) {
                 const rule = props.contract?.[parameter.name];
                 const allowed = choices(rule, currentValues);
                 const sourceOptions = allowed?.map(v => ({label: v, value: v})) ?? options[parameter.name];
-                const value = getValueFromParameter(parameter) || '';
+                const value = getValueFromParameter(parameter) ?? '';
                 const inputId = `workflow-parameter-${parameter.name}-${index}`;
                 const descriptionId = `${inputId}-description`;
                 const errorId = `${inputId}-error`;
+                const choicesHelpId = `${inputId}-choices-help`;
                 const isLoading = !!loading[parameter.name];
                 const required = rule ? !!rule.required : isRequired(parameter);
-                const hasSourceSelect = !!allowed || (!!source && sourceOptions !== undefined && !errors[parameter.name]);
+                const choicesUnavailable = allowed !== undefined && allowed.length === 0;
+                const unmetDependency = choicesUnavailable && !!rule?.dependsOn && !currentValues[rule.dependsOn];
+                const choicesHelp = choicesUnavailable
+                    ? unmetDependency
+                        ? `Select ${rule.dependsOn} to load options for ${parameter.name}.`
+                        : `No permitted options are available for ${parameter.name}.`
+                    : undefined;
+                const describedBy =
+                    [parameter.description ? descriptionId : null, errors[parameter.name] ? errorId : null, choicesHelp ? choicesHelpId : null].filter(Boolean).join(' ') ||
+                    undefined;
+                const hasSourceSelect = allowed !== undefined || (!!source && sourceOptions !== undefined && !errors[parameter.name]);
                 return (
                     <div key={parameter.name + '_' + index} style={{marginBottom: 14}}>
                         <div className='parameter-label'>
@@ -237,13 +286,20 @@ export function DynamicParametersInput(props: Props) {
                                 value={value}
                                 name={parameter.name}
                                 required={!!rule?.required}
-                                disabled={!allowed && isLoading}
+                                disabled={choicesUnavailable || (!allowed && isLoading)}
                                 aria-busy={isLoading}
                                 aria-required={required}
-                                aria-describedby={[parameter.description ? descriptionId : null, errors[parameter.name] ? errorId : null].filter(Boolean).join(' ') || undefined}
-                                onChange={event => onParameterChange(parameter, event.target.value)}
-                            >
-                                <option value=''>{isLoading ? 'Loading options...' : 'Select a value...'}</option>
+                                aria-describedby={describedBy}
+                                onChange={event => onParameterChange(parameter, event.target.value)}>
+                                <option value=''>
+                                    {isLoading
+                                        ? 'Loading options...'
+                                        : choicesUnavailable
+                                          ? unmetDependency
+                                              ? `Select ${rule.dependsOn} first`
+                                              : 'No options available'
+                                          : 'Select a value...'}
+                                </option>
                                 {sourceOptions.map(option => (
                                     <option key={`${option.value}/${option.label}`} value={option.value}>
                                         {option.label}
@@ -257,8 +313,7 @@ export function DynamicParametersInput(props: Props) {
                                 value={value}
                                 aria-required={required}
                                 aria-describedby={parameter.description ? descriptionId : undefined}
-                                onChange={event => onParameterChange(parameter, event.target.value)}
-                            >
+                                onChange={event => onParameterChange(parameter, event.target.value)}>
                                 {parameter.enum.map(enumValue => (
                                     <option key={enumValue} value={enumValue}>
                                         {enumValue}
@@ -270,13 +325,19 @@ export function DynamicParametersInput(props: Props) {
                                 name={parameter.name}
                                 required={!!rule?.required}
                                 inputMode={rule?.type === 'integer' ? 'numeric' : undefined}
+                                readOnly={!!parameter.valueFrom}
                                 id={inputId}
                                 className='argo-field'
                                 value={value}
                                 aria-required={required}
-                                aria-describedby={[parameter.description ? descriptionId : null, errors[parameter.name] ? errorId : null].filter(Boolean).join(' ') || undefined}
+                                aria-describedby={describedBy}
                                 onChange={event => onParameterChange(parameter, event.target.value)}
                             />
+                        )}
+                        {choicesHelp && (
+                            <small id={choicesHelpId} className='parameter-help'>
+                                {choicesHelp}
+                            </small>
                         )}
                         {source && (
                             <div style={{marginTop: 4}}>
@@ -294,8 +355,7 @@ export function DynamicParametersInput(props: Props) {
                                     type='button'
                                     className='argo-button argo-button--secondary'
                                     disabled={isLoading}
-                                    onClick={() => setRefreshKeys(current => ({...current, [parameter.name]: (current[parameter.name] || 0) + 1}))}
-                                >
+                                    onClick={() => setRefreshKeys(current => ({...current, [parameter.name]: (current[parameter.name] || 0) + 1}))}>
                                     <i className='fa fa-sync-alt' aria-hidden='true' /> Refresh options
                                 </button>
                             </div>

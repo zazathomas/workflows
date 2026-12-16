@@ -31,3 +31,16 @@ test('contract selectors enforce local choices without remote suggestions or val
     expect(() => validateAnswers(contract, ['enabled=false', 'count=-2', 'region=us', 'zone=b'])).not.toThrow();
     expect(() => validateAnswers(parseContract(), ['region=free-text'])).not.toThrow();
 });
+
+test('validateAnswers handles answers without an equals sign safely', () => {
+    const contract = parseContract({
+        'workflows.argoproj.io/parameter-contract': JSON.stringify({
+            fo: {enum: ['foo'], required: true},
+            flag: {type: 'boolean'}
+        })
+    });
+    expect(() => validateAnswers(contract, ['foo'])).toThrow('Enter a value for fo.');
+    expect(() => validateAnswers(contract, ['fo=foo', 'flag'])).not.toThrow();
+    expect(() => validateAnswers(contract, ['fo=foo', 'flag'])).not.toThrow();
+    expect(() => validateAnswers(contract, ['fo=foo', 'flag=maybe'])).toThrow('Select a permitted value for flag.');
+});

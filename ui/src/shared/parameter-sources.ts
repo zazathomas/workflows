@@ -39,7 +39,8 @@ export function parseParameterSources(annotations?: Record<string, string>): Par
         return Object.entries(parsed).reduce<ParameterSources>((sources, [name, source]) => {
             const hasURL = source && typeof source.url === 'string';
             const hasConfigMap = source?.configMap && typeof source.configMap.name === 'string' && typeof source.configMap.key === 'string';
-            if (source && hasURL !== !!hasConfigMap) {
+            const hasValidDependsOn = source?.dependsOn === undefined || (Array.isArray(source.dependsOn) && source.dependsOn.every(dependsOn => typeof dependsOn === 'string'));
+            if (source && hasURL !== !!hasConfigMap && hasValidDependsOn) {
                 sources[name] = source;
             }
             return sources;

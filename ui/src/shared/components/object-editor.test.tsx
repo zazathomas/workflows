@@ -36,6 +36,16 @@ describe('ObjectEditor', () => {
         expect(getByRole('button', {name: 'baz'})).toBeInTheDocument();
     });
 
+    it('hides the step palette when read-only and handles undefined values and missing editor refs', () => {
+        const onLangChange = jest.fn();
+        const {queryByText, getByRole, rerender} = render(<ObjectEditor type='WorkflowTemplate' value={value} text={text} lang='yaml' onLangChange={onLangChange} />);
+        expect(queryByText(/Insert:/)).not.toBeInTheDocument();
+        expect(() => getByRole('button', {name: 'foo'})).toBeTruthy();
+        fireEvent.click(getByRole('button', {name: 'foo'}));
+        rerender(<ObjectEditor value={undefined} text={''} lang='json' onLangChange={onLangChange} />);
+        expect(queryByText(/Insert:/)).not.toBeInTheDocument();
+    });
+
     it('calls onChange when editor text changes', () => {
         const onLangChange = jest.fn();
         const onChange = jest.fn();

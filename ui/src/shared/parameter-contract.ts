@@ -56,7 +56,15 @@ export function choices(rule: Rule, values: Record<string, string>) {
     );
 }
 export function validateAnswers(contract: Contract, answers: string[]) {
-    const values = Object.fromEntries(answers.map(pair => [pair.slice(0, pair.indexOf('=')), pair.slice(pair.indexOf('=') + 1)]));
+    const values: Record<string, string> = {};
+    for (const pair of answers) {
+        const index = pair.indexOf('=');
+        if (index === -1) {
+            values[pair] = '';
+        } else {
+            values[pair.slice(0, index)] = pair.slice(index + 1);
+        }
+    }
     for (const [name, rule] of Object.entries(contract)) {
         const value = values[name];
         if (!value) {

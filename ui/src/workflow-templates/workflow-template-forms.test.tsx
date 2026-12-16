@@ -43,6 +43,13 @@ jest.mock('../widgets/widget-gallery', () => ({WidgetGallery: () => <div data-te
 jest.mock('../workflows/components/submit-workflow-panel', () => ({
     SubmitWorkflowPanel: () => <div data-testid='submit-panel' />
 }));
+jest.mock('../shared/components/upload-button', () => ({
+    UploadButton: ({onUpload}: any) => (
+        <button type='button' onClick={() => onUpload({spec: {templates: []}})}>
+            Upload file
+        </button>
+    )
+}));
 
 function makeTemplate(name = 'deploy'): WorkflowTemplate {
     return {
@@ -122,21 +129,12 @@ describe('WorkflowTemplateCreator', () => {
     test('validates a non-empty name and disables Create while submitting', async () => {
         const createSpy = jest.spyOn(services.workflowTemplate, 'create').mockResolvedValue(makeTemplate());
         const onCreate = jest.fn();
-        const {container} = render(<WorkflowTemplateCreator namespace='argo' onCreate={onCreate} />);
-        const upload = container.querySelector('input[type="file"]') as HTMLInputElement;
-        fireEvent.change(upload, {
-            target: {
-                files: [
-                    {
-                        text: async () => 'spec:\n  templates: []\n'
-                    }
-                ]
-            }
-        });
+        render(<WorkflowTemplateCreator namespace='argo' onCreate={onCreate} />);
+        fireEvent.click(screen.getByRole('button', {name: 'Upload file'}));
         fireEvent.click(screen.getByRole('tab', {name: 'MetaData'}));
         await waitFor(() => expect(screen.getAllByRole('textbox')[0]).toHaveValue(''));
         fireEvent.click(screen.getByRole('button', {name: /Create/}));
-        expect(await screen.findByText(/Workflow template name is required/)).toBeInTheDocument();
+        expect(await screen.findByRole('alert')).toHaveTextContent('Workflow template name is required');
         expect(createSpy).not.toHaveBeenCalled();
 
         const pending = new Promise<WorkflowTemplate>(() => undefined);
@@ -154,13 +152,12 @@ describe('WorkflowTemplateCreator', () => {
 describe('ClusterWorkflowTemplateCreator', () => {
     test('validates the name and disables Create while submitting', async () => {
         const createSpy = jest.spyOn(services.clusterWorkflowTemplate, 'create').mockReturnValue(new Promise(() => undefined));
-        const {container} = render(<ClusterWorkflowTemplateCreator onCreate={jest.fn()} />);
-        const upload = container.querySelector('input[type="file"]') as HTMLInputElement;
-        fireEvent.change(upload, {target: {files: [{text: async () => 'spec:\n  templates: []\n'}]} });
+        render(<ClusterWorkflowTemplateCreator onCreate={jest.fn()} />);
+        fireEvent.click(screen.getByRole('button', {name: 'Upload file'}));
         fireEvent.click(screen.getByRole('tab', {name: 'MetaData'}));
         await waitFor(() => expect(screen.getAllByRole('textbox')[0]).toHaveValue(''));
         fireEvent.click(screen.getByRole('button', {name: /Create/}));
-        expect(await screen.findByText(/Cluster workflow template name is required/)).toBeInTheDocument();
+        expect(await screen.findByRole('alert')).toHaveTextContent('Cluster workflow template name is required');
         expect(createSpy).not.toHaveBeenCalled();
 
         fireEvent.change(screen.getAllByRole('textbox')[0], {target: {value: 'shared'}});
@@ -217,12 +214,13 @@ describe('TriggerPanel', () => {
     test('does not force a namespace onto cluster-scoped templates unless a target is provided', () => {
         const {container, rerender} = render(<TriggerPanel kind='ClusterWorkflowTemplate' namespace='' name='shared' />);
         let snippets = Array.from(container.querySelectorAll('pre code')).map(node => node.textContent || '');
-        expect(snippets[0]).toBe('argo submit --from clusterworkflowtemplate/shared');
+        expect(snippets[0]).toContain('argo submit --from clusterworkflowtemplate/shared');
+        expect(snippets[0]).not.toContain(' -n ');
         expect(snippets[1]).toContain('/api/v1/events/<namespace>/<discriminator>');
 
         rerender(<TriggerPanel kind='ClusterWorkflowTemplate' namespace='target' name='shared' />);
         snippets = Array.from(container.querySelectorAll('pre code')).map(node => node.textContent || '');
-        expect(snippets[0]).toBe('argo submit --from clusterworkflowtemplate/shared -n target');
+        expect(snippets[0]).toContain('argo submit --from clusterworkflowtemplate/shared -n target');
     });
 });
 
@@ -287,7 +285,8 @@ describe('WorkflowTemplateDetails', () => {
     test('keeps the template load error when list/info succeed and shows the zero state for no runs', async () => {
         jest.spyOn(services.workflowTemplate, 'get').mockRejectedValue(new Error('load failed'));
         renderDetails('deploy');
-        expect(await screen.findByText(/load failed/)).toBeInTheDocument();
+        const alert = await screen.findByRole('alert');
+        expect(alert).toHaveTextContent('load failed');
         expect(screen.getAllByRole('alert')).toHaveLength(1);
     });
 

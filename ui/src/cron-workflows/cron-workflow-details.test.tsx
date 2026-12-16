@@ -181,7 +181,7 @@ test('catches spawned workflow list failures', async () => {
     jest.spyOn(services.cronWorkflows, 'get').mockResolvedValue(makeCron());
     jest.spyOn(services.workflows, 'list').mockRejectedValue(new Error('list failed'));
     renderDetails();
-    expect(await screen.findByText(/list failed/)).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent('list failed');
 });
 
 test('refreshes the spawned list after suspend/resume', async () => {

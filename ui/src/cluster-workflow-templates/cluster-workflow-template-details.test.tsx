@@ -98,6 +98,8 @@ test('mounts SubmitWorkflowPanel only when Submit is open and passes workflow ar
     expect(panel).toHaveAttribute('data-name', 'shared');
     expect(JSON.parse(panel.getAttribute('data-artifacts') || '[]')).toEqual([{name: 'input', path: '/tmp/input'}]);
 
+    fireEvent.click(screen.getByRole('button', {name: 'Close job panel'}));
+    expect(screen.queryByTestId('submit-panel')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', {name: 'Trigger'}));
     expect(await screen.findByTestId('trigger-panel')).toBeInTheDocument();
     expect(screen.queryByTestId('submit-panel')).not.toBeInTheDocument();
@@ -164,7 +166,8 @@ test('updates using the route name and disables actions while in flight', async 
 test('keeps a template load error and removes the duplicate error notice', async () => {
     jest.spyOn(services.clusterWorkflowTemplate, 'get').mockRejectedValue(new Error('load failed'));
     renderDetails();
-    expect(await screen.findByText(/load failed/)).toBeInTheDocument();
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('load failed');
     expect(screen.getAllByRole('alert')).toHaveLength(1);
 });
 

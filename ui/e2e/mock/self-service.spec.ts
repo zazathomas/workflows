@@ -44,6 +44,7 @@ async function mockApi(
         let json: unknown = {};
         let status = 200;
         if (path.endsWith('/extensions/run-action-policy')) json = {allowedHosts: []};
+        else if (path.endsWith('/extensions/jobs/preview')) json = {policy: 'replace', requested: 0, capacity: 1, active: 0};
         else if (path.endsWith('/info')) json = {managedNamespace: '', columns: [], links: [], modals: {}};
         else if (path.endsWith('/userinfo')) json = {subject: 'test-user', serviceAccountNamespace: 'argo'};
         else if (path.endsWith('/version')) json = {version: 'test'};
@@ -486,6 +487,10 @@ test('cluster job submission retains the selected namespace', async ({page}) => 
     const submissions = await mockApi(page);
     await page.goto('/workflow-templates/argo');
     await page.getByRole('link', {name: 'Run cluster job shared-job'}).click();
+    const legacyPanel = page.getByRole('dialog', {name: 'job panel'});
+    await legacyPanel.getByRole('button', {name: 'Close job panel'}).click();
+    await expect(legacyPanel).toBeHidden();
+    await page.getByRole('button', {name: /Submit$/}).click();
     const dialog = page.getByRole('dialog', {name: 'job panel'});
     await expect(dialog.getByLabel('Namespace')).toHaveValue('argo');
     await page.reload();

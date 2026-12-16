@@ -4,7 +4,7 @@ import React from 'react';
 import {TagsInput} from './tags-input';
 
 jest.mock('argo-ui/src/components/autocomplete/autocomplete', () => {
-    const ReactLib = require('react');
+    const ReactLib = jest.requireActual('react');
     return {
         // eslint-disable-next-line react/display-name
         Autocomplete: (props: any) =>
@@ -15,8 +15,8 @@ jest.mock('argo-ui/src/components/autocomplete/autocomplete', () => {
                     ? props.renderInput({
                           value: props.value,
                           onChange: props.onChange,
-                          onFocus: () => undefined,
-                          onBlur: () => undefined,
+                          onFocus: (): void => undefined,
+                          onBlur: (): void => undefined,
                           onKeyDown: (event: any) => {
                               if (event.key === 'Enter' && Array.isArray(props.items) && props.items.length > 0 && props.onSelect) {
                                   event.preventDefault();
@@ -25,7 +25,15 @@ jest.mock('argo-ui/src/components/autocomplete/autocomplete', () => {
                           }
                       })
                     : null,
-                ReactLib.createElement('button', {type: 'button', 'aria-label': 'Pick first', onClick: () => props.onSelect?.(typeof props.items?.[0] === 'string' ? props.items[0] : props.items?.[0]?.value)}, 'pick'),
+                ReactLib.createElement(
+                    'button',
+                    {
+                        'type': 'button',
+                        'aria-label': 'Pick first',
+                        'onClick': () => props.onSelect?.(typeof props.items?.[0] === 'string' ? props.items[0] : props.items?.[0]?.value)
+                    },
+                    'pick'
+                ),
                 ReactLib.createElement('div', {'data-testid': 'items'}, JSON.stringify(props.items || []))
             )
     };

@@ -113,7 +113,7 @@ describe('DynamicParametersInput', () => {
             templateName: 'sample',
             parameters: [{name: 'repository'}],
             sources: {repository: {url: 'https://example.test/repositories'}},
-            onChange: () => undefined
+            onChange: (): void => undefined
         };
         const {getByRole, queryByRole, rerender} = render(<DynamicParametersInput {...props} />);
         await waitFor(() => expect(getByRole('option', {name: 'First'})).toBeInTheDocument());

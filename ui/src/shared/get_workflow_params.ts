@@ -15,13 +15,15 @@ function extractKey(inputString: string): string | null {
 /**
  * Returns the workflow parameters from the query parameters.
  */
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 export function getWorkflowParametersFromQuery(history: History): {[key: string]: string} {
     const queryParams = new URLSearchParams(history.location.search);
 
-    const parameters: {[key: string]: string} = {};
+    const parameters: {[key: string]: string} = Object.create(null);
     for (const [key, value] of queryParams.entries()) {
         const q = extractKey(key);
-        if (q) {
+        if (q && !UNSAFE_KEYS.has(q)) {
             parameters[q] = value;
         }
     }

@@ -6,7 +6,7 @@ import {MetadataEditor} from '../../shared/components/editors/metadata-editor';
 import {WorkflowParametersEditor} from '../../shared/components/editors/workflow-parameters-editor';
 import {ObjectEditor} from '../../shared/components/object-editor';
 import type {Lang} from '../../shared/components/object-parser';
-import {Workflow} from '../../shared/models';
+import {Workflow, WorkflowSpec} from '../../shared/models';
 
 export function WorkflowEditor({
     selectedTabKey,
@@ -27,6 +27,9 @@ export function WorkflowEditor({
     onLangChange: (lang: Lang) => void;
     selectedTabKey?: string;
 }) {
+    const safeWorkflow = workflow || ({} as Workflow);
+    const spec = safeWorkflow.spec || ({templates: []} as WorkflowSpec);
+    const metadata = safeWorkflow.metadata || {};
     return (
         <Tabs
             key='tabs'
@@ -40,7 +43,7 @@ export function WorkflowEditor({
                     content: (
                         <ObjectEditor
                             type='io.argoproj.workflow.v1alpha1.Workflow'
-                            value={workflow}
+                            value={safeWorkflow}
                             text={serialization}
                             lang={lang}
                             onLangChange={onLangChange}
@@ -51,17 +54,17 @@ export function WorkflowEditor({
                 {
                     key: 'parameters',
                     title: 'Parameters',
-                    content: <WorkflowParametersEditor value={workflow.spec} onChange={spec => onChange({...workflow, spec})} onError={onError} />
+                    content: <WorkflowParametersEditor value={spec} onChange={nextSpec => onChange({...safeWorkflow, spec: nextSpec})} onError={onError} />
                 },
                 {
                     key: 'metadata',
                     title: 'MetaData',
-                    content: <MetadataEditor value={workflow.metadata} onChange={metadata => onChange({...workflow, metadata})} />
+                    content: <MetadataEditor value={metadata} onChange={nextMetadata => onChange({...safeWorkflow, metadata: nextMetadata})} />
                 },
                 {
                     key: 'graph',
                     title: 'Graph',
-                    content: <GraphViewer workflowDefinition={workflow} />
+                    content: <GraphViewer workflowDefinition={{...safeWorkflow, metadata, spec}} />
                 }
             ]}
         />

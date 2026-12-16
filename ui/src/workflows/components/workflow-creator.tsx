@@ -2,7 +2,6 @@ import {History} from 'history';
 import * as React from 'react';
 import {useContext, useEffect, useRef, useState} from 'react';
 
-import {Button} from '../../shared/components/button';
 import {ErrorNotice} from '../../shared/components/error-notice';
 import {ExampleManifests} from '../../shared/components/example-manifests';
 import {SearchableSelect} from '../../shared/components/searchable-select';
@@ -47,6 +46,9 @@ export function WorkflowCreator({namespace, onCreate, onCancel, history}: {names
     const [templateError, setTemplateError] = useState<Error>();
     const [clusterTemplateError, setClusterTemplateError] = useState<Error>();
     const appliedQueryRef = useRef(false);
+    const pendingTemplateResetRef = useRef(false);
+    const creatingRef = useRef(false);
+    const [isSubmitting, setIsSubmitting] = useState(false);
     const [stage, setStage] = useState<Stage>('choose-method');
     const {object: workflow, setObject: setWorkflow, serialization, lang, setLang} = useEditableObject<Workflow>();
     const [error, setError] = useState<Error>();
@@ -92,13 +94,15 @@ export function WorkflowCreator({namespace, onCreate, onCancel, history}: {names
 
     useEffect(() => {
         if (stage !== 'full-editor') return;
+        if (!pendingTemplateResetRef.current && workflow) return;
+        pendingTemplateResetRef.current = false;
         if (!selectedTemplate) {
             setWorkflow(exampleWorkflow(nsUtils.getNamespaceWithDefault(namespace)));
             return;
         }
 
         setWorkflow(workflowFromTemplate(targetNamespace, selectedTemplate));
-    }, [stage]);
+    }, [stage, selectedTemplate, namespace, targetNamespace, workflow, setWorkflow]);
 
     useEffect(() => {
         if (selectedTemplate) {
@@ -111,11 +115,14 @@ export function WorkflowCreator({namespace, onCreate, onCancel, history}: {names
         const name = queryParams.get('template');
         const kind = queryParams.get('templateKind') === 'ClusterWorkflowTemplate' ? 'ClusterWorkflowTemplate' : 'WorkflowTemplate';
         const options = kind === 'ClusterWorkflowTemplate' ? clusterTemplates : workflowTemplates;
-        if (appliedQueryRef.current || !name || !options) return;
-        appliedQueryRef.current = true;
+        const loadError = kind === 'ClusterWorkflowTemplate' ? clusterTemplateError : templateError;
+        if (appliedQueryRef.current || !name || !options || loadError) return;
         const template = options.find(item => item.metadata.name === name);
-        if (template) setSelectedTemplate({kind, template});
-    }, [workflowTemplates, clusterTemplates, history]);
+        if (!template) return;
+        appliedQueryRef.current = true;
+        pendingTemplateResetRef.current = true;
+        setSelectedTemplate({kind, template});
+    }, [workflowTemplates, clusterTemplates, templateError, clusterTemplateError, history]);
 
     return (
         <div className='workflow-creator'>
@@ -160,6 +167,7 @@ export function WorkflowCreator({namespace, onCreate, onCancel, history}: {names
                                     const template = (scope === 'cluster' ? clusterTemplates || [] : workflowTemplates || []).find(item => item.metadata.name === name);
                                     if (template) {
                                         appliedQueryRef.current = true;
+                                        pendingTemplateResetRef.current = true;
                                         setSelectedTemplate({kind: scope === 'cluster' ? 'ClusterWorkflowTemplate' : 'WorkflowTemplate', template});
                                     }
                                 }}
@@ -189,6 +197,7 @@ export function WorkflowCreator({namespace, onCreate, onCancel, history}: {names
                             type='button'
                             className='workflow-creator__text-button'
                             onClick={() => {
+                                pendingTemplateResetRef.current = false;
                                 setSelectedTemplate(undefined);
                                 setStage('choose-method');
                             }}>
@@ -220,19 +229,30 @@ export function WorkflowCreator({namespace, onCreate, onCancel, history}: {names
                         </button>
                         <div className='console-creator-bar__actions'>
                             <UploadButton onUpload={setWorkflow} onError={setError} />
-                            <Button
-                                icon='plus'
+                            <button
+                                type='button'
+                                style={{marginBottom: 2, marginRight: 2}}
+                                className='argo-button argo-button--base'
+                                disabled={isSubmitting}
+                                aria-busy={isSubmitting}
                                 onClick={async () => {
+                                    if (creatingRef.current) return;
+                                    creatingRef.current = true;
+                                    setIsSubmitting(true);
+                                    setError(undefined);
                                     try {
-                                        const newWorkflow = await services.workflows.create(workflow, nsUtils.getNamespaceWithDefault(workflow.metadata.namespace));
+                                        const newWorkflow = await services.workflows.create(workflow, nsUtils.getNamespaceWithDefault(workflow?.metadata?.namespace));
                                         showReplaceWarning(notifications, newWorkflow);
                                         onCreate(newWorkflow);
                                     } catch (err) {
                                         setError(err);
+                                    } finally {
+                                        creatingRef.current = false;
+                                        setIsSubmitting(false);
                                     }
                                 }}>
-                                Create
-                            </Button>
+                                <i className='fa fa-plus' aria-hidden='true' /> {isSubmitting ? 'Creating...' : 'Create'}
+                            </button>
                         </div>
                     </div>
                     <ErrorNotice error={error} />

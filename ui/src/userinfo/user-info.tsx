@@ -2,7 +2,7 @@ import {Page} from 'argo-ui/src/components/page/page';
 import * as React from 'react';
 import {useEffect, useState} from 'react';
 
-import {uiUrl} from '../shared/base';
+import {uiUrl, uiUrlWithParams} from '../shared/base';
 import {ErrorNotice} from '../shared/components/error-notice';
 import {Loading} from '../shared/components/loading';
 import {PageHero} from '../shared/components/page-hero';
@@ -17,16 +17,28 @@ export function UserInfo() {
     const [userInfo, setUserInfo] = useState<GetUserInfoResponse>();
 
     useEffect(() => {
+        let cancelled = false;
         (async function getUserInfoWrapper() {
             try {
                 const newUserInfo = await services.info.getUserInfo();
+                if (cancelled) return;
                 setUserInfo(newUserInfo);
                 setError(null);
             } catch (newError) {
-                setError(newError);
+                if (!cancelled) setError(newError);
             }
         })();
+        return () => {
+            cancelled = true;
+        };
     }, []);
+
+    const currentLocation = typeof window !== 'undefined' ? window.location.pathname + window.location.search : '';
+    const loginParams = new URLSearchParams();
+    if (currentLocation.startsWith('/') && !currentLocation.startsWith('//')) {
+        loginParams.set('redirect', currentLocation);
+    }
+    const loginHref = loginParams.toString() ? uiUrlWithParams('login', loginParams) : uiUrl('login');
 
     return (
         <Page title='User Info' toolbar={{breadcrumbs: [{title: 'User Info'}]}}>
@@ -92,7 +104,7 @@ export function UserInfo() {
                             )}
                         </dl>
                     )}
-                    <a className='argo-button argo-button--base-o' href={uiUrl('login')}>
+                    <a className='argo-button argo-button--base-o' href={loginHref}>
                         <i className='fa fa-shield-alt' aria-hidden='true' /> Login / Logout
                     </a>
                 </section>

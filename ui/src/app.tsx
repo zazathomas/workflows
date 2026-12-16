@@ -3,6 +3,7 @@ import {NotificationsManager} from 'argo-ui/src/components/notifications/notific
 import {PageContext} from 'argo-ui/src/components/page/page';
 import type {History} from 'history';
 import * as React from 'react';
+import {useMemo} from 'react';
 
 import 'argo-ui/src/styles/main.scss';
 // Design tokens and element overrides. Must load after argo-ui's stylesheet so
@@ -14,16 +15,19 @@ import {ContextApis, Provider} from './shared/context';
 import {DialogPopupManager} from './shared/dialog-popup-manager';
 
 export function App({history}: {history: History}) {
-    const popupManager = new DialogPopupManager();
-    const notificationsManager: NotificationsManager = new NotificationsManager();
-    const navigationManager: NavigationManager = new NavigationManager(history);
+    const popupManager = useMemo(() => new DialogPopupManager(), []);
+    const notificationsManager: NotificationsManager = useMemo(() => new NotificationsManager(), []);
+    const navigationManager: NavigationManager = useMemo(() => new NavigationManager(history), [history]);
 
-    const providerContext: ContextApis = {
-        notifications: notificationsManager,
-        popup: popupManager,
-        navigation: navigationManager,
-        history
-    };
+    const providerContext: ContextApis = useMemo(
+        () => ({
+            notifications: notificationsManager,
+            popup: popupManager,
+            navigation: navigationManager,
+            history
+        }),
+        [notificationsManager, popupManager, navigationManager, history]
+    );
 
     return (
         <Provider value={providerContext}>

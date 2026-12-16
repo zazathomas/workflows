@@ -4,6 +4,7 @@ import {useEffect, useLayoutEffect, useRef} from 'react';
 import './modal.scss';
 
 let modalIdCounter = 0;
+const fallbackModalStack: HTMLDialogElement[] = [];
 
 export type ModalSize = 'sm' | 'md' | 'lg' | 'xl';
 
@@ -37,25 +38,58 @@ export function attachBackdropDismissFallback(dialog: HTMLDialogElement): () => 
     if (typeof HTMLDialogElement === 'undefined' || 'closedBy' in HTMLDialogElement.prototype) {
         return (): void => undefined;
     }
+    const isOpen = () => dialog.open || dialog.hasAttribute('open');
     const isOutside = (event: PointerEvent) => {
         const r = dialog.getBoundingClientRect();
         return event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom;
     };
     let pressedOutside = false;
+    let pressedPointer: number | null = null;
     const onPointerDown = (event: PointerEvent) => {
+        if (!isOpen()) {
+            return;
+        }
+        if (event.button !== undefined && event.button !== 0) {
+            return;
+        }
+        if (event.isPrimary === false) {
+            return;
+        }
         pressedOutside = isOutside(event);
+        pressedPointer = pressedOutside ? event.pointerId ?? null : null;
     };
     const onPointerUp = (event: PointerEvent) => {
-        if (pressedOutside && isOutside(event)) {
-            dialog.close();
+        if (!pressedOutside || !isOpen()) {
+            pressedOutside = false;
+            pressedPointer = null;
+            return;
         }
+        if (pressedPointer !== null && event.pointerId !== undefined && event.pointerId !== pressedPointer) {
+            return;
+        }
+        const outside = isOutside(event);
         pressedOutside = false;
+        pressedPointer = null;
+        if (!outside) {
+            return;
+        }
+        if (typeof dialog.close === 'function') {
+            dialog.close();
+        } else {
+            dialog.removeAttribute('open');
+        }
+    };
+    const onPointerCancel = () => {
+        pressedOutside = false;
+        pressedPointer = null;
     };
     dialog.addEventListener('pointerdown', onPointerDown);
-    dialog.addEventListener('pointerup', onPointerUp);
+    document.addEventListener('pointerup', onPointerUp);
+    dialog.addEventListener('pointercancel', onPointerCancel);
     return () => {
         dialog.removeEventListener('pointerdown', onPointerDown);
-        dialog.removeEventListener('pointerup', onPointerUp);
+        document.removeEventListener('pointerup', onPointerUp);
+        dialog.removeEventListener('pointercancel', onPointerCancel);
     };
 }
 
@@ -76,6 +110,17 @@ export function Modal({eyebrow, title, subtitle, dismiss, footer, size = 'md', c
     const titleId = titleIdRef.current;
     const dismissRef = useRef(dismiss);
     dismissRef.current = dismiss;
+    const dismissedRef = useRef(false);
+    const restoreFocusRef = useRef<HTMLElement | null>(null);
+    const dismissOnce = () => {
+        if (dismissedRef.current) {
+            return;
+        }
+        dismissedRef.current = true;
+        dismissRef.current();
+    };
+    const dismissOnceRef = useRef(dismissOnce);
+    dismissOnceRef.current = dismissOnce;
 
     useLayoutEffect(() => {
         const dialog = dialogRef.current;
@@ -83,32 +128,61 @@ export function Modal({eyebrow, title, subtitle, dismiss, footer, size = 'md', c
             return;
         }
         const native = typeof dialog.showModal === 'function';
+        dismissedRef.current = false;
+        restoreFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
         if (native) {
             if (!dialog.open) {
                 dialog.showModal();
             }
         } else {
             dialog.setAttribute('open', '');
+            dialog.setAttribute('aria-modal', 'true');
+            fallbackModalStack.push(dialog);
         }
-        dialog.querySelector<HTMLElement>('[data-autofocus]')?.focus();
+        const focusable = native
+            ? null
+            : dialog.querySelector<HTMLElement>('[data-autofocus], button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])');
+        const target = dialog.querySelector<HTMLElement>('[data-autofocus]') || focusable || (!native ? dialog : null);
+        let addedTabIndex = false;
+        if (target === dialog && !dialog.hasAttribute('tabindex')) {
+            dialog.setAttribute('tabindex', '-1');
+            addedTabIndex = true;
+        }
+        target?.focus();
 
         const close = () => {
             dialog.returnValue = '';
-            dismissRef.current();
+            dismissOnceRef.current();
         };
         const cancel = (event: Event) => {
             event.preventDefault();
-            dismissRef.current();
+            dismissOnceRef.current();
         };
         dialog.addEventListener('close', close);
         dialog.addEventListener('cancel', cancel);
-        const detachBackdrop = native ? attachBackdropDismissFallback(dialog) : (): void => undefined;
+        const detachBackdrop = attachBackdropDismissFallback(dialog);
         return () => {
             detachBackdrop();
             dialog.removeEventListener('close', close);
             dialog.removeEventListener('cancel', cancel);
+            const wasTop = !native && fallbackModalStack[fallbackModalStack.length - 1] === dialog;
+            if (!native) {
+                const index = fallbackModalStack.indexOf(dialog);
+                if (index !== -1) {
+                    fallbackModalStack.splice(index, 1);
+                }
+            }
             if (native && dialog.open) {
                 dialog.close();
+            }
+            if (addedTabIndex) {
+                dialog.removeAttribute('tabindex');
+            }
+            if (!native && wasTop) {
+                const previousFocus = restoreFocusRef.current;
+                if (previousFocus && document.contains(previousFocus) && document.activeElement !== previousFocus) {
+                    previousFocus.focus();
+                }
             }
         };
     }, []);
@@ -119,9 +193,36 @@ export function Modal({eyebrow, title, subtitle, dismiss, footer, size = 'md', c
             return;
         }
         const onKeyDown = (event: KeyboardEvent) => {
+            if (fallbackModalStack[fallbackModalStack.length - 1] !== dialog) {
+                return;
+            }
             if (event.key === 'Escape') {
                 event.preventDefault();
-                dismissRef.current();
+                event.stopPropagation();
+                event.stopImmediatePropagation();
+                dismissOnceRef.current();
+                return;
+            }
+            if (event.key !== 'Tab') {
+                return;
+            }
+            const focusable = Array.from(
+                dialog.querySelectorAll<HTMLElement>(
+                    'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+                )
+            ).filter(el => el.getClientRects().length > 0 && el.getAttribute('aria-hidden') !== 'true');
+            if (focusable.length === 0) {
+                event.preventDefault();
+                return;
+            }
+            const first = focusable[0];
+            const last = focusable[focusable.length - 1];
+            if (event.shiftKey && (document.activeElement === first || document.activeElement === dialog)) {
+                event.preventDefault();
+                last.focus();
+            } else if (!event.shiftKey && document.activeElement === last) {
+                event.preventDefault();
+                first.focus();
             }
         };
         document.addEventListener('keydown', onKeyDown);
@@ -146,7 +247,7 @@ export function Modal({eyebrow, title, subtitle, dismiss, footer, size = 'md', c
                     </h1>
                     {subtitle && <div className='modal-dialog__subtitle'>{subtitle}</div>}
                 </div>
-                <button type='button' className='modal-dialog__close' onClick={() => dismissRef.current()} aria-label={closeLabel}>
+                <button type='button' className='modal-dialog__close' onClick={dismissOnce} aria-label={closeLabel}>
                     <i className='fa fa-times' aria-hidden='true' />
                 </button>
             </header>

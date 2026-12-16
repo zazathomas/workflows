@@ -1,4 +1,5 @@
 import * as React from 'react';
+import {useId} from 'react';
 
 import {DataLoaderDropdown} from '../shared/components/data-loader-dropdown';
 import {NamespaceFilter} from '../shared/components/namespace-filter';
@@ -19,9 +20,13 @@ interface ReportFiltersProps {
 }
 
 export function ReportFilters({namespace, labels, onChange}: ReportFiltersProps) {
+    const phaseGroupName = useId();
+    const phasePrefix = labelKeyPhase + '=';
+
     function getLabel(name: string) {
         const prefix = name + '=';
-        return (labels.find(label => label.startsWith(prefix)) || '').slice(prefix.length);
+        const match = labels.find(label => label.startsWith(prefix) && label.length > prefix.length);
+        return match ? match.slice(prefix.length) : '';
     }
 
     function setLabel(name: string, value: string) {
@@ -45,7 +50,9 @@ export function ReportFilters({namespace, labels, onChange}: ReportFiltersProps)
         setLabel(labelKeyCronWorkflow, value);
     }
 
-    const activeFilterCount = labels.filter(label => label && !label.startsWith(labelKeyPhase)).length + (getPhase() ? 1 : 0);
+    const nonEmptyLabels = labels.filter(label => typeof label === 'string' && label.trim() !== '');
+    const hasPhaseFilter = nonEmptyLabels.some(label => label.startsWith(phasePrefix) && label.slice(phasePrefix.length) !== '');
+    const activeFilterCount = nonEmptyLabels.filter(label => !label.startsWith(phasePrefix)).length + (hasPhaseFilter ? 1 : 0);
 
     return (
         <section className='filter-bar' aria-labelledby='report-filters-heading'>
@@ -120,7 +127,7 @@ export function ReportFilters({namespace, labels, onChange}: ReportFiltersProps)
                             {value: NODE_PHASE.FAILED, label: NODE_PHASE.FAILED}
                         ].map(phase => (
                             <label className='filter-bar__option' key={phase.value || 'all'}>
-                                <input type='radio' name='report-phase' checked={phase.value === getPhase()} onChange={() => setPhase(phase.value)} />
+                                <input type='radio' name={phaseGroupName} checked={phase.value === getPhase()} onChange={() => setPhase(phase.value)} />
                                 {phase.label}
                             </label>
                         ))}

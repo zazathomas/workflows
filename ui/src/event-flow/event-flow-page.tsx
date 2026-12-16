@@ -58,7 +58,7 @@ export function EventFlowPage({history, location, match}: RouteComponentProps<an
     useEffect(
         useQueryParams(history, p => {
             setShowFlow(p.get('showFlow') === 'true');
-            setShowWorkflows(p.get('showWorkflows') === 'true');
+            setShowWorkflows(p.get('showWorkflows') !== 'false');
             setExpanded(p.get('expanded') === 'true');
             setSelectedNode(p.get('selectedNode'));
             setTab(p.get('tab'));
@@ -75,13 +75,13 @@ export function EventFlowPage({history, location, match}: RouteComponentProps<an
             historyUrl('event-flow' + (nsUtils.getManagedNamespace() ? '' : '/{namespace}'), {
                 namespace,
                 showFlow,
-                showWorkflows,
+                showWorkflows: showWorkflows ? undefined : 'false',
                 expanded,
                 selectedNode,
                 tab
             })
         );
-    }, [namespace, showFlow, showWorkflows, expanded, expanded, tab]);
+    }, [namespace, showFlow, showWorkflows, expanded, selectedNode, tab]);
 
     // internal state
     const [error, setError] = useState<Error>();

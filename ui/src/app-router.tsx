@@ -63,6 +63,7 @@ export function AppRouter({popupManager, history, notificationsManager}: {popupM
     const [modals, setModals] = useState<{string: boolean}>();
     const [version, setVersion] = useState<Version>();
     const [namespace, setNamespace] = useState<string>();
+    const [managedNamespace, setManagedNamespaceState] = useState<string>(() => nsUtils.getManagedNamespace() || '');
     const [userName, setUserName] = useState<string>();
     const [actionSubject, setActionSubject] = useState<string>();
     const [navBarBackgroundColor, setNavBarBackgroundColor] = useState<string>();
@@ -72,42 +73,65 @@ export function AppRouter({popupManager, history, notificationsManager}: {popupM
             type: NotificationType.Error
         });
     };
-    nsUtils.setOnNamespaceChange(setNamespace);
     const [showShortcuts, setShowShortcuts] = useState(false);
     useKeyboardNavigation(
         () => setShowShortcuts(value => !value),
         path => history.push(path)
     );
     useEffect(() => {
+        nsUtils.setOnNamespaceChange(setNamespace);
+        return () => {
+            nsUtils.setOnNamespaceChange((value: string) => value);
+        };
+    }, []);
+    useEffect(() => {
         const sub = popupManager.requests.subscribe(setConfirmRequest);
         return () => sub.unsubscribe();
     }, [popupManager]);
     useEffect(() => {
+        let cancelled = false;
+        const resolveNamespace = () => nsUtils.getManagedNamespace() || nsUtils.getCurrentNamespace();
         services.info
             .getUserInfo()
             .then(userInfo => {
+                if (cancelled) return;
                 nsUtils.setUserNamespace(userInfo.serviceAccountNamespace);
-                setNamespace(nsUtils.getCurrentNamespace());
+                setNamespace(resolveNamespace());
                 setUserName(userInfo.subject);
                 // Client and server auth modes do not return OIDC claims. Scope
                 // those monitors to this browser tab; the login route clears them.
                 setActionSubject(userInfo.subject ? `${userInfo.issuer || 'sso'}:${userInfo.subject}` : 'browser-session');
             })
-            .catch(setError);
+            .catch(err => {
+                if (!cancelled) setError(err);
+            });
         services.info
             .getInfo()
             .then(info => {
+                if (cancelled) return;
                 nsUtils.setManagedNamespace(info.managedNamespace);
-                setNamespace(nsUtils.getCurrentNamespace());
+                setManagedNamespaceState(info.managedNamespace || '');
+                setNamespace(resolveNamespace());
                 setModals(info.modals);
                 setNavBarBackgroundColor(info.navColor);
             })
-            .catch(setError);
-        services.info.getVersion().then(setVersion).catch(setError);
+            .catch(err => {
+                if (!cancelled) setError(err);
+            });
+        services.info
+            .getVersion()
+            .then(newVersion => {
+                if (!cancelled) setVersion(newVersion);
+            })
+            .catch(err => {
+                if (!cancelled) setError(err);
+            });
+        return () => {
+            cancelled = true;
+        };
     }, []);
 
-    const managedNamespace = nsUtils.getManagedNamespace();
-    const namespaceSuffix = managedNamespace ? '' : '/' + (namespace || '');
+    const namespaceSuffix = managedNamespace ? '' : namespace ? '/' + namespace : '';
     return (
         <RunActionProvider key={actionSubject || 'loading'} subject={actionSubject} history={history}>
             {confirmRequest && <ConfirmDialog key={confirmRequest.id} request={confirmRequest} />}

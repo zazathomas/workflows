@@ -25,6 +25,18 @@ interface Page {
     continue?: string;
 }
 
+function expiryTime(expires?: string): number {
+    if (!expires) {
+        return NaN;
+    }
+    return Date.parse(expires);
+}
+
+function isExpired(expires: string | undefined, now: number): boolean {
+    const expiry = expiryTime(expires);
+    return !Number.isFinite(expiry) || expiry <= now;
+}
+
 export function ApprovalInbox({namespace}: {namespace: string}) {
     const [page, setPage] = React.useState<Page>();
     const [confirm, setConfirm] = React.useState<{item: Approval; decision: string}>();
@@ -36,36 +48,48 @@ export function ApprovalInbox({namespace}: {namespace: string}) {
     }, [page]);
     const [busy, setBusy] = React.useState(false);
     const [error, setError] = React.useState('');
+    const loadSeq = React.useRef(0);
+    const currentCursor = React.useRef('');
     const url = 'api/v1/extensions/jobs/approvals?' + new URLSearchParams({namespace});
     async function load(cursor = '') {
+        const request = ++loadSeq.current;
         setConfirm(undefined);
-        setPage(undefined);
         setBusy(true);
         setError('');
         try {
             const response = await requests.get(url + '&continue=' + encodeURIComponent(cursor));
+            if (request !== loadSeq.current) return;
             if (!Array.isArray(response.body?.items)) throw new Error();
+            currentCursor.current = cursor;
             setPage(response.body);
         } catch {
+            if (request !== loadSeq.current) return;
             setError('Cannot load approvals for this namespace.');
         } finally {
-            setBusy(false);
+            if (request === loadSeq.current) {
+                setBusy(false);
+            }
         }
     }
     async function decide({name, uid, node, version, expires}: Approval, decision: string) {
         setConfirm(undefined);
-        if (!(Date.parse(expires) > Date.now())) {
+        const expiry = expiryTime(expires);
+        if (!Number.isFinite(expiry) || expiry <= Date.now()) {
             setError('Approval expired. Refresh to check the current state.');
             return;
         }
+        const request = ++loadSeq.current;
         setBusy(true);
         setError('');
         try {
             await requests.post(url).send({name, uid, node, version, decision});
-            await load();
+            if (request !== loadSeq.current) return;
+            await load(currentCursor.current);
         } catch {
-            setError('Decision not confirmed. Refresh to check permissions, expiry and current state.');
-            setBusy(false);
+            if (request === loadSeq.current) {
+                setError('Decision not confirmed. Refresh to check permissions, expiry and current state.');
+                setBusy(false);
+            }
         }
     }
     if (!namespace) return null;
@@ -77,24 +101,26 @@ export function ApprovalInbox({namespace}: {namespace: string}) {
         >
             <summary>Approval inbox · {namespace}</summary>
             <p>Opted-in suspend steps and recorded decisions on retained workflows. Expiry leaves the step suspended.</p>
-            <button type='button' disabled={busy} className='argo-button' onClick={() => load()}>
+            <button type='button' disabled={busy} className='argo-button' onClick={() => load(currentCursor.current)}>
                 Refresh approvals
             </button>
             <div role='alert'>{error}</div>
             {!!page?.unreadable && <p role='status'>Partial inbox: {page.unreadable} workflow(s) could not be inspected. Refresh or contact an administrator.</p>}
             {page?.items.length === 0 && !page.unreadable && <p>No approvals on this page.</p>}
             <ul>
-                {page?.items.map((item, i) => (
-                    <li key={i}>
+                {page?.items.map(item => {
+                    const expired = isExpired(item.expires, now);
+                    return (
+                    <li key={`${item.uid}:${item.node}`}>
                         <a href={uiUrl('workflows/' + namespace + '/' + item.name + '?uid=' + encodeURIComponent(item.uid))}>{item.name}</a> · {item.step || item.node} ·{' '}
-                        {item.decision === 'pending' && !(Date.parse(item.expires) > now) ? 'expired' : item.decision}{' '}
+                        {item.decision === 'pending' && expired ? 'expired' : item.decision}{' '}
                         <p>
                             Job: {item.job || 'unknown'} · Environment: {item.environment || 'not declared'} · Creator label: {item.requester || 'unknown'} · Requested:{' '}
                             {item.started || 'unknown'}
                         </p>
-                        {item.actor ? item.actor + ' · ' + item.at : '· expires ' + item.expires}
+                        {item.actor ? item.actor + ' · ' + item.at : '· expires ' + (item.expires || 'unknown')}
                         {item.decision === 'pending' &&
-                            Date.parse(item.expires) > now &&
+                            !expired &&
                             page.canDecide &&
                             (confirm?.item === item ? (
                                 <div role='group' aria-label='Confirm decision'>
@@ -116,7 +142,8 @@ export function ApprovalInbox({namespace}: {namespace: string}) {
                                 ))
                             ))}
                     </li>
-                ))}
+                    );
+                })}
             </ul>
             {page?.continue && (
                 <button type='button' className='argo-button' disabled={busy} onClick={() => load(page.continue)}>

@@ -70,7 +70,14 @@ export function Dashboard({match, history}: RouteComponentProps<any>) {
     const [error, setError] = useState<Error>();
     const [next, setNext] = useState<string>();
     const namespaceRef = useRef(namespace);
-    namespaceRef.current = namespace;
+    const loadingMoreRef = useRef(false);
+    const loadMoreSeq = useRef(0);
+
+    useEffect(() => {
+        namespaceRef.current = namespace;
+        loadMoreSeq.current++;
+        loadingMoreRef.current = false;
+    }, [namespace]);
 
     useEffect(() => {
         if (isFirstRender.current) {
@@ -83,6 +90,7 @@ export function Dashboard({match, history}: RouteComponentProps<any>) {
     useEffect(() => {
         let disposed = false;
         setWorkflows(undefined);
+        setCronWorkflows(undefined);
         setError(undefined);
         setNext(undefined);
         Promise.all([services.workflows.runView(namespace, 'summary'), services.cronWorkflows.list(namespace, [])])
@@ -97,23 +105,37 @@ export function Dashboard({match, history}: RouteComponentProps<any>) {
             });
         return () => {
             disposed = true;
+            loadMoreSeq.current++;
+            loadingMoreRef.current = false;
         };
     }, [namespace]);
 
     function loadMore(cursor: string) {
+        if (loadingMoreRef.current) {
+            return;
+        }
+        loadingMoreRef.current = true;
+        const requestNamespace = namespace;
+        const requestSeq = ++loadMoreSeq.current;
         services.workflows
             .runView(namespace, 'summary', cursor)
             .then(list => {
-                if (namespaceRef.current !== namespace) return;
+                if (namespaceRef.current !== requestNamespace || requestSeq !== loadMoreSeq.current) return;
                 setWorkflows(current => {
                     const rows = new Map((current || []).map(workflow => [workflow.metadata.uid, workflow]));
                     (list.items || []).forEach(workflow => rows.set(workflow.metadata.uid, workflow));
                     return [...rows.values()];
                 });
                 setNext(list.metadata?.continue);
+                setError(undefined);
             })
             .catch(err => {
-                if (namespaceRef.current === namespace) setError(err);
+                if (namespaceRef.current === requestNamespace && requestSeq === loadMoreSeq.current) setError(err);
+            })
+            .finally(() => {
+                if (requestSeq === loadMoreSeq.current) {
+                    loadingMoreRef.current = false;
+                }
             });
     }
 
@@ -124,42 +146,63 @@ export function Dashboard({match, history}: RouteComponentProps<any>) {
     const weekAgo = now.getTime() - 7 * MS_PER_DAY;
     const dayAgo = now.getTime() - MS_PER_DAY;
 
+    const timestampMs = (value?: string): number => {
+        if (!value) return NaN;
+        return Date.parse(value);
+    };
     const active = (workflows || []).filter(wf => wf.status?.phase === NODE_PHASE.RUNNING);
     const pending = (workflows || []).filter(wf => wf.status?.phase === NODE_PHASE.PENDING);
-    const todayRuns = (workflows || []).filter(wf => wf.status?.startedAt && new Date(wf.status.startedAt).getTime() >= startOfToday);
-    const finishedLastWeek = (workflows || []).filter(wf => wf.status?.finishedAt && new Date(wf.status.finishedAt).getTime() >= weekAgo);
+    const todayRuns = (workflows || []).filter(wf => {
+        const started = timestampMs(wf.status?.startedAt);
+        return Number.isFinite(started) && started >= startOfToday;
+    });
+    const finishedLastWeek = (workflows || []).filter(wf => {
+        const finished = timestampMs(wf.status?.finishedAt);
+        return Number.isFinite(finished) && finished >= weekAgo;
+    });
     const outcomes = finishedLastWeek.filter(wf => wf.status.phase === NODE_PHASE.SUCCEEDED || wf.status.phase === NODE_PHASE.FAILED || wf.status.phase === NODE_PHASE.ERROR);
     const successes = outcomes.filter(wf => wf.status.phase === NODE_PHASE.SUCCEEDED).length;
     const successRate = outcomes.length > 0 ? Math.round((successes / outcomes.length) * 100) : undefined;
-    const averageDuration = finishedLastWeek.length > 0 ? finishedLastWeek.reduce((sum, wf) => sum + wfDuration(wf.status), 0) / finishedLastWeek.length : undefined;
+    const durations = finishedLastWeek.map(wf => wfDuration(wf.status)).filter(Number.isFinite);
+    const averageDuration = durations.length > 0 ? durations.reduce((sum, duration) => sum + duration, 0) / durations.length : undefined;
     const needsAttention = (workflows || [])
-        .filter(
-            wf => (wf.status?.phase === NODE_PHASE.FAILED || wf.status?.phase === NODE_PHASE.ERROR) && wf.status?.finishedAt && new Date(wf.status.finishedAt).getTime() >= dayAgo
-        )
-        .sort((a, b) => new Date(b.status.finishedAt).getTime() - new Date(a.status.finishedAt).getTime());
+        .filter(wf => {
+            if (wf.status?.phase !== NODE_PHASE.FAILED && wf.status?.phase !== NODE_PHASE.ERROR) return false;
+            const finished = timestampMs(wf.status?.finishedAt);
+            return Number.isFinite(finished) && finished >= dayAgo;
+        })
+        .sort((a, b) => timestampMs(b.status.finishedAt) - timestampMs(a.status.finishedAt));
 
     const [failedFirst, setFailedFirst] = useState(false);
     const recentRuns = [...(workflows || [])]
         .filter(wf => wf.status?.startedAt)
-        .sort((a, b) => new Date(b.status.startedAt).getTime() - new Date(a.status.startedAt).getTime())
         .sort((a, b) => {
-            if (!failedFirst) return 0;
-            const aFailed = a.status.phase === NODE_PHASE.FAILED || a.status.phase === NODE_PHASE.ERROR ? 1 : 0;
-            const bFailed = b.status.phase === NODE_PHASE.FAILED || b.status.phase === NODE_PHASE.ERROR ? 1 : 0;
-            return bFailed - aFailed;
+            if (failedFirst) {
+                const aFailed = a.status.phase === NODE_PHASE.FAILED || a.status.phase === NODE_PHASE.ERROR ? 1 : 0;
+                const bFailed = b.status.phase === NODE_PHASE.FAILED || b.status.phase === NODE_PHASE.ERROR ? 1 : 0;
+                if (aFailed !== bFailed) return bFailed - aFailed;
+            }
+            const aStarted = timestampMs(a.status.startedAt);
+            const bStarted = timestampMs(b.status.startedAt);
+            const aValue = Number.isFinite(aStarted) ? aStarted : -Infinity;
+            const bValue = Number.isFinite(bStarted) ? bStarted : -Infinity;
+            if (aValue !== bValue) return bValue - aValue;
+            return (a.metadata.uid || '').localeCompare(b.metadata.uid || '');
         })
         .slice(0, RECENT_RUNS);
 
     // Most-run Jobs (grouped by the workflow-template label), with the last
     // run's status.
-    const jobRuns = new Map<string, {count: number; lastPhase: string; lastFinished: string}>();
+    const jobRuns = new Map<string, {count: number; lastPhase: string; lastFinished: string; lastFinishedMs: number}>();
     (workflows || []).forEach(wf => {
         const job = wf.metadata.labels?.[labels.workflowTemplate] || wf.metadata.labels?.[labels.clusterWorkflowTemplate];
         if (!job) return;
-        const entry = jobRuns.get(job) || {count: 0, lastPhase: '', lastFinished: ''};
+        const entry = jobRuns.get(job) || {count: 0, lastPhase: '', lastFinished: '', lastFinishedMs: -Infinity};
         entry.count++;
-        if (wf.status?.finishedAt && wf.status.finishedAt > entry.lastFinished) {
+        const finishedMs = timestampMs(wf.status?.finishedAt);
+        if (Number.isFinite(finishedMs) && finishedMs > entry.lastFinishedMs) {
             entry.lastFinished = wf.status.finishedAt;
+            entry.lastFinishedMs = finishedMs;
             entry.lastPhase = wf.status.phase || '';
         }
         jobRuns.set(job, entry);
@@ -167,9 +210,9 @@ export function Dashboard({match, history}: RouteComponentProps<any>) {
     const mostRunJobs = [...jobRuns.entries()].sort((a, b) => b[1].count - a[1].count).slice(0, 5);
 
     const upcoming = (cronWorkflows || [])
-        .filter(cron => !cron.spec.suspend)
+        .filter(cron => !cron.spec?.suspend)
         .map(cron => ({cron, next: getCronNextScheduledTime(cron.spec)}))
-        .filter(entry => entry.next)
+        .filter(entry => entry.next instanceof Date && Number.isFinite(entry.next.getTime()))
         .sort((a, b) => a.next.getTime() - b.next.getTime())
         .slice(0, UPCOMING_SCHEDULES);
 

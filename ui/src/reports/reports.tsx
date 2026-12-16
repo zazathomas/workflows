@@ -37,6 +37,21 @@ interface Chart {
 
 const limit = 100;
 
+function parseLabels(raw: string | null): string[] {
+    if (!raw) {
+        return [];
+    }
+    try {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.every(value => typeof value === 'string')) {
+            return parsed.filter(value => value !== '');
+        }
+    } catch {
+        // Older links encode labels as a comma-separated list.
+    }
+    return raw.split(',').filter(value => value !== '');
+}
+
 const roundedHistogramBars = {
     beforeDatasetsDraw(chart: any) {
         const ctx = chart.chart.ctx;
@@ -89,8 +104,11 @@ export function Reports({match, location, history}: RouteComponentProps<any>) {
 
     // state for URL, query, and label parameters
     const isFirstRender = useRef(true);
+    const lastHistoryKey = useRef<string>();
+    const syncingFromLocation = useRef(false);
     const [namespace, setNamespace] = useState<string>(nsUtils.getNamespace(match.params.namespace) || '');
-    const [labels, setLabels] = useState((queryParams.get('labels') || '').split(',').filter(v => v !== ''));
+    const [labels, setLabels] = useState<string[]>(() => parseLabels(queryParams.get('labels')));
+    const labelsKey = JSON.stringify(labels);
     // internal state
     const [sample, setSample] = useState<Workflow[]>();
     const [loading, setLoading] = useState(false);
@@ -100,12 +118,40 @@ export function Reports({match, location, history}: RouteComponentProps<any>) {
     const charts: Chart[] = React.useMemo(() => sample && workflowsToChartData(sample, limit, darkMode), [sample, darkMode]);
     // save history
     useEffect(() => {
+        const key = JSON.stringify({namespace, labels});
         if (isFirstRender.current) {
             isFirstRender.current = false;
+            lastHistoryKey.current = key;
             return;
         }
-        history.push(historyUrl('reports' + (nsUtils.getManagedNamespace() ? '' : '/{namespace}'), {namespace, labels: labels.join(',')}));
+        if (syncingFromLocation.current) {
+            syncingFromLocation.current = false;
+            lastHistoryKey.current = key;
+            return;
+        }
+        if (key === lastHistoryKey.current) {
+            return;
+        }
+        lastHistoryKey.current = key;
+        history.push(
+            historyUrl('reports' + (nsUtils.getManagedNamespace() ? '' : '/{namespace}'), {
+                namespace,
+                labels: labels.length > 0 ? JSON.stringify(labels) : ''
+            })
+        );
     }, [namespace, labels]);
+
+    useEffect(() => {
+        const params = new URLSearchParams(location.search);
+        const nextNamespace = nsUtils.getNamespace(match.params.namespace) || '';
+        const nextLabels = parseLabels(params.get('labels'));
+        if (nextNamespace !== namespace || JSON.stringify(nextLabels) !== JSON.stringify(labels)) {
+            syncingFromLocation.current = true;
+            setNamespace(nextNamespace);
+            setLabels(nextLabels);
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [location.search, match.params.namespace]);
 
     function onChange(newNamespace: string, newLabels: string[]) {
         setNamespace(newNamespace);
@@ -156,13 +202,15 @@ export function Reports({match, location, history}: RouteComponentProps<any>) {
         return () => {
             cancelled = true;
         };
-    }, [namespace, labels.toString()]); // referential equality, so use values, not refs
+    }, [namespace, labelsKey]); // referential equality, so use values, not refs
 
     useCollectEvent('openedReports');
 
     // Both charts describe the same completed runs, so the first one's label
     // count is the size of the whole report.
-    const runCount = charts ? charts[0].data.labels.length : undefined;
+    const hasCharts = !!charts && charts.length > 0;
+    const hasCompletedRuns = hasCharts && charts[0].data.labels.length > 0;
+    const runCount = hasCharts ? charts[0].data.labels.length : undefined;
     const heroPills: PageHeroPill[] = [{label: namespace ? `ns/${namespace}` : 'all namespaces', mono: true}];
     if (runCount !== undefined) {
         heroPills.push({label: `${runCount} ${runCount === 1 ? 'run' : 'runs'}`});
@@ -182,7 +230,7 @@ export function Reports({match, location, history}: RouteComponentProps<any>) {
             <div>
                 <ReportFilters namespace={namespace} labels={labels} onChange={onChange} />
                 <div className='filter-bar__results'>
-                    {namespace && <RetainedReport key={namespace + ':' + labels.join(',')} namespace={namespace} labels={labels} />}
+                    {namespace && <RetainedReport key={namespace + ':' + JSON.stringify(labels)} namespace={namespace} labels={labels} />}
                     {namespace && <h2>Chart sample: completions among the latest {limit} retrieved runs</h2>}
                     <ErrorNotice error={error} />
                     {loading ? (
@@ -191,11 +239,11 @@ export function Reports({match, location, history}: RouteComponentProps<any>) {
                         <ZeroState title='Workflow report'>
                             <p>Select a namespace to view a report.</p>
                         </ZeroState>
-                    ) : charts && charts[0].data.labels.length === 0 ? (
+                    ) : charts && !hasCompletedRuns ? (
                         <ZeroState title='No completed runs'>
                             <p>No completed runs match these filters among the {limit} most recently retrieved runs.</p>
                         </ZeroState>
-                    ) : charts ? (
+                    ) : hasCharts ? (
                         <>
                             {charts.map(chart => {
                                 const isResourcesChart = chart.data.name === 'resources';
@@ -233,11 +281,14 @@ export function Reports({match, location, history}: RouteComponentProps<any>) {
                                                         options={chart.options}
                                                         plugins={[roundedHistogramBars]}
                                                         onElementsClick={(e: any[]) => {
-                                                            const activePoint = e[0];
+                                                            const activePoint = e?.[0];
                                                             if (activePoint === undefined) {
                                                                 return;
                                                             }
-                                                            const workflowName = chart.workflowNames[activePoint._index];
+                                                            const workflowName = chart.workflowNames?.[activePoint._index];
+                                                            if (!workflowName) {
+                                                                return;
+                                                            }
                                                             navigation.goto(uiUrl('workflows/' + namespace + '/' + workflowName));
                                                         }}
                                                     />

@@ -1206,6 +1206,12 @@ func (s *workflowServer) SubmitWorkflow(ctx context.Context, req *workflowpkg.Wo
 		if err != nil {
 			return nil, sutils.ToStatusError(err, codes.Internal)
 		}
+		// These Gets bypass the instance-ID-filtered template stores, so enforce the
+		// instance-ID boundary here to avoid running a Job managed by another Argo
+		// Server instance.
+		if validateErr := s.instanceIDService.Validate(cronWf); validateErr != nil {
+			return nil, sutils.ToStatusError(fmt.Errorf("CronWorkflow %q not found", req.ResourceName), codes.NotFound)
+		}
 		wf = common.ConvertCronWorkflowToWorkflow(cronWf)
 		jobAnnotations = cronWf.Annotations
 		defaults = cronWf.Spec.WorkflowSpec.Arguments.Parameters
@@ -1214,6 +1220,9 @@ func (s *workflowServer) SubmitWorkflow(ctx context.Context, req *workflowpkg.Wo
 		if err != nil {
 			return nil, sutils.ToStatusError(err, codes.Internal)
 		}
+		if validateErr := s.instanceIDService.Validate(wftmpl); validateErr != nil {
+			return nil, sutils.ToStatusError(fmt.Errorf("WorkflowTemplate %q not found", req.ResourceName), codes.NotFound)
+		}
 		wf = common.NewWorkflowFromWorkflowTemplate(req.ResourceName, false)
 		jobAnnotations = wftmpl.Annotations
 		defaults = wftmpl.Spec.Arguments.Parameters
@@ -1221,6 +1230,9 @@ func (s *workflowServer) SubmitWorkflow(ctx context.Context, req *workflowpkg.Wo
 		cwftmpl, err := wfClient.ArgoprojV1alpha1().ClusterWorkflowTemplates().Get(ctx, req.ResourceName, metav1.GetOptions{})
 		if err != nil {
 			return nil, sutils.ToStatusError(err, codes.Internal)
+		}
+		if validateErr := s.instanceIDService.Validate(cwftmpl); validateErr != nil {
+			return nil, sutils.ToStatusError(fmt.Errorf("ClusterWorkflowTemplate %q not found", req.ResourceName), codes.NotFound)
 		}
 		wf = common.NewWorkflowFromWorkflowTemplate(req.ResourceName, true)
 		jobAnnotations = cwftmpl.Annotations
@@ -1258,7 +1270,7 @@ func (s *workflowServer) SubmitWorkflow(ctx context.Context, req *workflowpkg.Wo
 
 	err := util.ApplySubmitOpts(wf, req.SubmitOptions)
 	if err != nil {
-		return nil, sutils.ToStatusError(err, codes.Internal)
+		return nil, sutils.ToStatusError(err, codes.InvalidArgument)
 	}
 	for _, key := range []string{common.LabelKeyWorkflowTemplate, common.LabelKeyClusterWorkflowTemplate, common.LabelKeyCronWorkflow} {
 		delete(wf.Labels, key)

@@ -43,6 +43,7 @@ import (
 	artifactscommon "github.com/argoproj/argo-workflows/v4/workflow/artifacts/common"
 	"github.com/argoproj/argo-workflows/v4/workflow/artifacts/resource"
 	"github.com/argoproj/argo-workflows/v4/workflow/common"
+	"github.com/argoproj/argo-workflows/v4/workflow/hydrator"
 	hydratorfake "github.com/argoproj/argo-workflows/v4/workflow/hydrator/fake"
 )
 
@@ -58,6 +59,27 @@ type fakeArtifactDriver struct {
 	artifactscommon.ArtifactDriver
 	data            []byte
 	saveStreamError error
+}
+
+type stubHydrator struct {
+	hydrate func(context.Context, *wfv1.Workflow) error
+}
+
+func (h stubHydrator) IsHydrated(wf *wfv1.Workflow) bool {
+	return wf.Status.CompressedNodes == "" && wf.Status.OffloadNodeStatusVersion == ""
+}
+
+func (h stubHydrator) Hydrate(ctx context.Context, wf *wfv1.Workflow) error {
+	if h.hydrate != nil {
+		return h.hydrate(ctx, wf)
+	}
+	return nil
+}
+
+func (h stubHydrator) Dehydrate(context.Context, *wfv1.Workflow) error { return nil }
+
+func (h stubHydrator) HydrateWithNodes(wf *wfv1.Workflow, nodes wfv1.Nodes) {
+	wf.Status.Nodes = nodes
 }
 
 func (a *fakeArtifactDriver) Load(_ context.Context, _ *wfv1.Artifact, path string) error {
@@ -416,6 +438,16 @@ func TestArtifactServer_GetArtifactFile(t *testing.T) {
 			location:   "/artifact-files/my-ns/workflows/my-wf/my-node-1/outputs/my-s3-artifact-directory/index.html",
 		},
 		{
+			path:       "/artifact-files/my-ns/workflows/my-wf/my-node-1/outputs/my-s3-artifact-directory?download=1",
+			statusCode: 307, // redirect preserves query string
+			location:   "/artifact-files/my-ns/workflows/my-wf/my-node-1/outputs/my-s3-artifact-directory/?download=1",
+		},
+		{
+			path:       "/artifact-files/my-ns/workflows/my-wf/my-node-1/outputs/my-s3-artifact-directory/?download=1",
+			statusCode: 307, // index redirect preserves query string
+			location:   "/artifact-files/my-ns/workflows/my-wf/my-node-1/outputs/my-s3-artifact-directory/index.html?download=1",
+		},
+		{
 			path:        "/artifact-files/my-ns/workflows/my-wf/my-node-1/outputs/my-s3-artifact-directory/subdirectory/",
 			statusCode:  200,
 			isDirectory: true,
@@ -555,6 +587,21 @@ func TestArtifactServer_RenderDirectoryListings(t *testing.T) {
 			"dir/dir/bar.html",
 			"dir/dir2/baz.html",
 			"dir/dir/bar2.html",
+		}, "dir")
+		require.NoError(t, err)
+		assert.Equal(t, expected, string(actual))
+	})
+
+	t.Run("Ignores Objects Outside Key Prefix", func(t *testing.T) {
+		expected := `<html><body><ul>
+<li><a href="..">..</a></li>
+<li><a href="./foo.html">foo.html</a></li>
+</ul></body></html>`
+		actual, err := s.renderDirectoryListing([]string{
+			"dir/foo.html",
+			"dir/",
+			"other/bar.html",
+			"dir2/baz.html",
 		}, "dir")
 		require.NoError(t, err)
 		assert.Equal(t, expected, string(actual))
@@ -714,14 +761,14 @@ func TestArtifactServer_GetInputArtifact(t *testing.T) {
 // when trying to get an artifact from a node result without any artifacts
 func TestArtifactServer_NodeWithoutArtifact(t *testing.T) {
 	s := newServer(t)
-	r := &http.Request{}
-	r.URL = mustParse(fmt.Sprintf("/input-artifacts/my-ns/my-wf/my-node-no-artifacts/%s", "my-artifact"))
-	recorder := httptest.NewRecorder()
-	s.GetInputArtifact(recorder, r)
-	// make sure there is no nil pointer panic
-	assert.Equal(t, 500, recorder.Result().StatusCode)
-	s.GetOutputArtifact(recorder, r)
-	assert.Equal(t, 500, recorder.Result().StatusCode)
+	for _, get := range []func(http.ResponseWriter, *http.Request){s.GetInputArtifact, s.GetOutputArtifact} {
+		r := &http.Request{}
+		r.URL = mustParse(fmt.Sprintf("/input-artifacts/my-ns/my-wf/my-node-no-artifacts/%s", "my-artifact"))
+		recorder := httptest.NewRecorder()
+		get(recorder, r)
+		// make sure there is no nil pointer panic and a missing artifact is a 404
+		assert.Equal(t, http.StatusNotFound, recorder.Result().StatusCode)
+	}
 }
 
 func TestArtifactServer_GetOutputArtifactWithoutInstanceID(t *testing.T) {
@@ -876,6 +923,189 @@ func TestArtifactServer_GetArtifactFile_ArchivedWorkflowNotFound(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	s.GetArtifactFile(recorder, r)
 	assert.Equal(t, http.StatusNotFound, recorder.Result().StatusCode)
+}
+
+func TestArtifactServer_HydratesArchivedWorkflow(t *testing.T) {
+	cases := []struct {
+		name  string
+		path  string
+		serve func(*ArtifactServer, http.ResponseWriter, *http.Request)
+	}{
+		{
+			name:  "GetArtifactFile archived",
+			path:  "/artifact-files/my-ns/archived-workflows/archived-uid/my-node-1/outputs/my-s3-artifact",
+			serve: (*ArtifactServer).GetArtifactFile,
+		},
+		{
+			name:  "GetOutputArtifactByUID",
+			path:  "/artifacts-by-uid/archived-uid/my-node-1/my-s3-artifact",
+			serve: (*ArtifactServer).GetOutputArtifactByUID,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			wf := &wfv1.Workflow{
+				ObjectMeta: metav1.ObjectMeta{
+					Namespace: "my-ns",
+					Name:      "my-wf",
+					UID:       "archived-uid",
+					Labels:    map[string]string{common.LabelKeyControllerInstanceID: "my-instanceid"},
+				},
+				Status: wfv1.WorkflowStatus{OffloadNodeStatusVersion: "offloaded"},
+			}
+			hydrated := false
+			h := stubHydrator{hydrate: func(_ context.Context, wf *wfv1.Workflow) error {
+				hydrated = true
+				wf.Status.OffloadNodeStatusVersion = ""
+				wf.Status.Nodes = wfv1.Nodes{
+					"my-node-1": {
+						Outputs: &wfv1.Outputs{Artifacts: wfv1.Artifacts{{
+							Name: "my-s3-artifact",
+							ArtifactLocation: wfv1.ArtifactLocation{S3: &wfv1.S3Artifact{
+								Key: "my-wf/my-node-1/my-s3-artifact.tgz",
+							}},
+						}}},
+					},
+				}
+				return nil
+			}}
+			s := newArchivedArtifactServer(t, wf, h)
+			recorder := httptest.NewRecorder()
+			tc.serve(s, recorder, &http.Request{URL: mustParse(tc.path)})
+			require.Equal(t, http.StatusOK, recorder.Result().StatusCode, recorder.Body.String())
+			assert.True(t, hydrated, "archived workflow must be hydrated before reading nodes")
+			assert.Equal(t, "my-data", recorder.Body.String())
+		})
+	}
+
+	t.Run("hydration failure is an internal error", func(t *testing.T) {
+		wf := &wfv1.Workflow{
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace: "my-ns",
+				Name:      "my-wf",
+				UID:       "archived-uid",
+				Labels:    map[string]string{common.LabelKeyControllerInstanceID: "my-instanceid"},
+			},
+			Status: wfv1.WorkflowStatus{OffloadNodeStatusVersion: "offloaded"},
+		}
+		h := stubHydrator{hydrate: func(context.Context, *wfv1.Workflow) error {
+			return errors.New("offload database unavailable")
+		}}
+		s := newArchivedArtifactServer(t, wf, h)
+		recorder := httptest.NewRecorder()
+		s.GetArtifactFile(recorder, &http.Request{URL: mustParse("/artifact-files/my-ns/archived-workflows/archived-uid/my-node-1/outputs/my-s3-artifact")})
+		assert.Equal(t, http.StatusInternalServerError, recorder.Result().StatusCode)
+		assert.NotContains(t, recorder.Body.String(), "offload database unavailable")
+	})
+}
+
+func TestArtifactServer_RejectsUnsafePathSegments(t *testing.T) {
+	s := newServer(t)
+	cases := []struct {
+		name  string
+		path  string
+		serve func(*ArtifactServer, http.ResponseWriter, *http.Request)
+	}{
+		{
+			name:  "GetArtifactFile encoded slash in namespace",
+			path:  "/artifact-files/my%2Fns/workflows/my-wf/my-node-1/outputs/my-s3-artifact",
+			serve: (*ArtifactServer).GetArtifactFile,
+		},
+		{
+			name:  "GetArtifactFile encoded slash in workflow name",
+			path:  "/artifact-files/my-ns/workflows/my%2Fwf/my-node-1/outputs/my-s3-artifact",
+			serve: (*ArtifactServer).GetArtifactFile,
+		},
+		{
+			name:  "GetArtifactFile encoded slash in artifact name",
+			path:  "/artifact-files/my-ns/workflows/my-wf/my-node-1/outputs/my%2Fartifact",
+			serve: (*ArtifactServer).GetArtifactFile,
+		},
+		{
+			name:  "GetArtifactFile traversal in id",
+			path:  "/artifact-files/my-ns/workflows/../my-node-1/outputs/my-s3-artifact",
+			serve: (*ArtifactServer).GetArtifactFile,
+		},
+		{
+			name:  "GetArtifactFile encoded slash in file path",
+			path:  "/artifact-files/my-ns/workflows/my-wf/my-node-1/outputs/my-s3-artifact-directory/a%2Fb.txt",
+			serve: (*ArtifactServer).GetArtifactFile,
+		},
+		{
+			name:  "GetArtifactFile traversal in file path",
+			path:  "/artifact-files/my-ns/workflows/my-wf/my-node-1/outputs/my-s3-artifact-directory/../secret",
+			serve: (*ArtifactServer).GetArtifactFile,
+		},
+		{
+			name:  "UploadInputArtifact encoded slash in namespace",
+			path:  "/upload-artifacts/my%2Fns/my-wft/input-artifact",
+			serve: (*ArtifactServer).UploadInputArtifact,
+		},
+		{
+			name:  "UploadInputArtifact traversal in template name",
+			path:  "/upload-artifacts/my-ns/../input-artifact",
+			serve: (*ArtifactServer).UploadInputArtifact,
+		},
+		{
+			name:  "GetOutputArtifact encoded slash in namespace",
+			path:  "/artifacts/my%2Fns/my-wf/my-node-1/my-s3-artifact",
+			serve: (*ArtifactServer).GetOutputArtifact,
+		},
+		{
+			name:  "GetOutputArtifactByUID encoded slash in artifact name",
+			path:  "/artifacts-by-uid/my-uuid/my-node-1/my%2Fartifact",
+			serve: (*ArtifactServer).GetOutputArtifactByUID,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			tc.serve(s, recorder, &http.Request{Method: http.MethodPost, URL: mustParse(tc.path)})
+			assert.Equal(t, http.StatusBadRequest, recorder.Result().StatusCode)
+		})
+	}
+}
+
+func TestArtifactServer_MissingArtifactIsNotFoundWithoutStatusLeak(t *testing.T) {
+	s := newServer(t)
+	ctx := context.WithValue(logging.TestContext(t.Context()), auth.KubeKey, kubefake.NewClientset())
+	wf := &wfv1.Workflow{Status: wfv1.WorkflowStatus{
+		Message: "private-status-marker",
+		Nodes:   wfv1.Nodes{"my-node-1": {Name: "my-node-1"}},
+	}}
+	_, _, err := s.getArtifactAndDriver(ctx, "my-node-1", "missing-artifact", false, wf, nil)
+	require.Error(t, err)
+	assert.True(t, argoerrors.IsCode(argoerrors.CodeNotFound, err))
+	assert.NotContains(t, err.Error(), "private-status-marker")
+	recorder := httptest.NewRecorder()
+	s.httpFromError(ctx, err, recorder)
+	assert.Equal(t, http.StatusNotFound, recorder.Result().StatusCode)
+}
+
+func newArchivedArtifactServer(t *testing.T, wf *wfv1.Workflow, h hydrator.Interface) *ArtifactServer {
+	t.Helper()
+	gatekeeper := &authmocks.Gatekeeper{}
+	kube := kubefake.NewClientset()
+	kube.PrependReactor("create", "selfsubjectaccessreviews", func(_ ktesting.Action) (bool, runtime.Object, error) {
+		return true, &authorizationv1.SelfSubjectAccessReview{
+			Status: authorizationv1.SubjectAccessReviewStatus{Allowed: true},
+		}, nil
+	})
+	instanceID := "my-instanceid"
+	argo := fakewfv1.NewClientset()
+	ctx := context.WithValue(context.WithValue(logging.TestContext(t.Context()), auth.KubeKey, kube), auth.WfKey, argo)
+	gatekeeper.On("ContextWithRequest", mock.Anything, mock.Anything).Return(ctx, nil)
+	archive := &sqldbmocks.WorkflowArchive{}
+	archive.On("GetWorkflow", mock.Anything, string(wf.UID), "", "").Return(wf, nil)
+	fakeArtifactDriverFactory := func(_ context.Context, _ *wfv1.Artifact, _ resource.Interface) (artifactscommon.ArtifactDriver, error) {
+		return &fakeArtifactDriver{data: []byte("my-data")}, nil
+	}
+	artifactRepositories := armocks.DummyArtifactRepositories(&wfv1.ArtifactRepository{
+		S3: &wfv1.S3ArtifactRepository{
+			S3Bucket: wfv1.S3Bucket{Endpoint: "my-endpoint", Bucket: "my-bucket"},
+		},
+	})
+	return newArtifactServer(gatekeeper, h, archive, instanceid.NewService(instanceID), fakeArtifactDriverFactory, artifactRepositories, logging.RequireLoggerFromContext(ctx))
 }
 
 // newServerForUpload creates a test server with WorkflowTemplate for upload tests
@@ -1077,6 +1307,7 @@ func TestArtifactServer_UploadInputArtifact(t *testing.T) {
 		s.UploadInputArtifact(recorder, req)
 
 		assert.Equal(t, http.StatusNotFound, recorder.Result().StatusCode)
+		assert.Equal(t, "Not Found\n", recorder.Body.String())
 	})
 
 	t.Run("Error - artifact not found in template", func(t *testing.T) {
@@ -1097,6 +1328,8 @@ func TestArtifactServer_UploadInputArtifact(t *testing.T) {
 		s.UploadInputArtifact(recorder, req)
 
 		assert.Equal(t, http.StatusInternalServerError, recorder.Result().StatusCode)
+		assert.Equal(t, "Internal Server Error\n", recorder.Body.String())
+		assert.NotContains(t, recorder.Body.String(), "storage error")
 	})
 
 	t.Run("Error - path traversal in filename", func(t *testing.T) {
@@ -1155,6 +1388,27 @@ func TestArtifactServer_UploadInputArtifact(t *testing.T) {
 		assert.NotContains(t, key, `\`)
 		assert.NotContains(t, key, "..")
 	})
+
+	for _, filename := range []string{"..", "bad..name"} {
+		t.Run("Error - invalid filename "+filename+" returns bad request", func(t *testing.T) {
+			s := newServerForUpload(t, nil)
+			recorder := httptest.NewRecorder()
+			body := &bytes.Buffer{}
+			writer := multipart.NewWriter(body)
+			part, err := writer.CreateFormFile("file", filename)
+			require.NoError(t, err)
+			_, err = part.Write([]byte("malicious content"))
+			require.NoError(t, err)
+			err = writer.Close()
+			require.NoError(t, err)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/upload-artifacts/my-ns/my-wft/input-artifact", body)
+			req.Header.Set("Content-Type", writer.FormDataContentType())
+
+			s.UploadInputArtifact(recorder, req)
+
+			assert.Equal(t, http.StatusBadRequest, recorder.Result().StatusCode)
+		})
+	}
 
 	t.Run("Error - missing file in form", func(t *testing.T) {
 		s := newServerForUpload(t, nil)

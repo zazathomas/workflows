@@ -297,3 +297,93 @@ func Test_archivedWorkflowServer(t *testing.T) {
 		assert.NotNil(t, wf)
 	})
 }
+
+func TestArchivedWorkflowLabelValuesRequiresListOptions(t *testing.T) {
+	repo := &mocks.WorkflowArchive{}
+	w := NewWorkflowArchiveServer(repo, &mocks.OffloadNodeStatusRepo{}, nil)
+	_, err := w.ListArchivedWorkflowLabelValues(logging.TestContext(t.Context()), &workflowarchivepkg.ListArchivedWorkflowLabelValuesRequest{})
+	require.Error(t, err)
+	assert.Equal(t, codes.InvalidArgument, status.Code(err))
+}
+
+func TestArchivedWorkflowUIDOperationsUseWorkflowNamespace(t *testing.T) {
+	allowAll := func(kube *kubefake.Clientset) {
+		kube.PrependReactor("create", "selfsubjectaccessreviews", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			return true, &authorizationv1.SelfSubjectAccessReview{
+				Status: authorizationv1.SubjectAccessReviewStatus{Allowed: true},
+			}, nil
+		})
+	}
+
+	t.Run("Resubmit", func(t *testing.T) {
+		repo := &mocks.WorkflowArchive{}
+		offloads := &mocks.OffloadNodeStatusRepo{}
+		w := NewWorkflowArchiveServer(repo, offloads, nil)
+		archived := &v1alpha1.Workflow{
+			ObjectMeta: metav1.ObjectMeta{Name: "resubmit-wf", Namespace: "archived-ns", UID: "resubmit-uid"},
+			Spec: v1alpha1.WorkflowSpec{
+				Entrypoint: "main",
+				Templates: []v1alpha1.Template{
+					{Name: "main", Container: &apiv1.Container{Image: "alpine"}},
+				},
+			},
+		}
+		repo.On("GetWorkflow", mock.Anything, "resubmit-uid", "", "").Return(archived, nil)
+
+		kube := kubefake.NewClientset()
+		allowAll(kube)
+		wfClient := argofake.NewClientset()
+		var createdNamespace, createdObjectNamespace string
+		wfClient.PrependReactor("create", "workflows", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			create := action.(k8stesting.CreateAction)
+			obj := create.GetObject().(*v1alpha1.Workflow)
+			createdNamespace = create.GetNamespace()
+			createdObjectNamespace = obj.Namespace
+			return true, obj, nil
+		})
+		ctx := context.WithValue(context.WithValue(logging.TestContext(t.Context()), auth.WfKey, wfClient), auth.KubeKey, kube)
+		_, err := w.ResubmitArchivedWorkflow(ctx, &workflowarchivepkg.ResubmitArchivedWorkflowRequest{Uid: "resubmit-uid"})
+		require.NoError(t, err)
+		assert.Equal(t, "archived-ns", createdNamespace)
+		assert.Equal(t, "archived-ns", createdObjectNamespace)
+	})
+
+	t.Run("Retry", func(t *testing.T) {
+		repo := &mocks.WorkflowArchive{}
+		offloads := &mocks.OffloadNodeStatusRepo{}
+		w := NewWorkflowArchiveServer(repo, offloads, nil)
+		archived := &v1alpha1.Workflow{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "failed-wf",
+				Namespace: "archived-ns",
+				UID:       "failed-uid",
+				Labels:    map[string]string{common.LabelKeyCompleted: "true"},
+			},
+			Spec: v1alpha1.WorkflowSpec{
+				Entrypoint: "main",
+				Templates: []v1alpha1.Template{
+					{Name: "main", Container: &apiv1.Container{Image: "alpine"}},
+				},
+			},
+			Status: v1alpha1.WorkflowStatus{Phase: v1alpha1.WorkflowFailed},
+		}
+		repo.On("GetWorkflow", mock.Anything, "failed-uid", "", "").Return(archived, nil)
+
+		kube := kubefake.NewClientset()
+		allowAll(kube)
+		wfClient := argofake.NewClientset()
+		var createdNamespace, createdObjectNamespace string
+		wfClient.PrependReactor("create", "workflows", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			create := action.(k8stesting.CreateAction)
+			obj := create.GetObject().(*v1alpha1.Workflow)
+			createdNamespace = create.GetNamespace()
+			createdObjectNamespace = obj.Namespace
+			return true, obj, nil
+		})
+		ctx := context.WithValue(context.WithValue(logging.TestContext(t.Context()), auth.WfKey, wfClient), auth.KubeKey, kube)
+		_, err := w.RetryArchivedWorkflow(ctx, &workflowarchivepkg.RetryArchivedWorkflowRequest{Uid: "failed-uid"})
+		require.NoError(t, err)
+		assert.Equal(t, "archived-ns", createdNamespace)
+		assert.Equal(t, "archived-ns", createdObjectNamespace)
+	})
+}

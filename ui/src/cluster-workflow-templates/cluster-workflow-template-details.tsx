@@ -181,8 +181,7 @@ export function ClusterWorkflowTemplateDetails({history, location, match}: Route
                         }
                     ]
                 }
-            }}
-        >
+            }}>
             <>
                 <ErrorNotice error={loadError || error} />
                 {!template ? (

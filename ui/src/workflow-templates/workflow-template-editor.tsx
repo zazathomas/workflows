@@ -70,10 +70,7 @@ export function WorkflowTemplateEditor({
                     key: 'workflow-metadata',
                     title: 'Workflow MetaData',
                     content: (
-                        <LabelsAndAnnotationsEditor
-                            value={spec.workflowMetadata}
-                            onChange={workflowMetadata => onChange({...safeTemplate, spec: {...spec, workflowMetadata}})}
-                        />
+                        <LabelsAndAnnotationsEditor value={spec.workflowMetadata} onChange={workflowMetadata => onChange({...safeTemplate, spec: {...spec, workflowMetadata}})} />
                     )
                 },
                 {

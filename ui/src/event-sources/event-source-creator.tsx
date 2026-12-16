@@ -11,9 +11,15 @@ import {useEditableObject} from '../shared/use-editable-object';
 import {EventSourceEditor} from './event-source-editor';
 
 export function EventSourceCreator({onCreate, namespace}: {namespace: string; onCreate: (eventSource: EventSource) => void}) {
-    const {object: eventSource, setObject: setEventSource, resetObject: resetEventSource, edited, serialization, lang, setLang} = useEditableObject(
-        exampleEventSource(nsUtils.getNamespaceWithDefault(namespace))
-    );
+    const {
+        object: eventSource,
+        setObject: setEventSource,
+        resetObject: resetEventSource,
+        edited,
+        serialization,
+        lang,
+        setLang
+    } = useEditableObject(exampleEventSource(nsUtils.getNamespaceWithDefault(namespace)));
     const [error, setError] = useState<Error>();
     const [isSubmitting, setIsSubmitting] = useState(false);
     const targetNamespace = nsUtils.getNamespaceWithDefault(eventSource?.metadata?.namespace || namespace);

@@ -208,8 +208,7 @@ export function WorkflowTemplateDetails({history, location, match}: RouteCompone
                         }
                     ]
                 }
-            }}
-        >
+            }}>
             <>
                 <ErrorNotice error={loadError || error} />
                 {!template ? (

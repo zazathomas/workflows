@@ -12,9 +12,15 @@ import {useEditableObject} from '../shared/use-editable-object';
 import {CronWorkflowEditor} from './cron-workflow-editor';
 
 export function CronWorkflowCreator({onCreate, namespace}: {namespace: string; onCreate: (cronWorkflow: CronWorkflow) => void}) {
-    const {object: cronWorkflow, setObject: setCronWorkflow, resetObject: resetCronWorkflow, edited, serialization, lang, setLang} = useEditableObject(
-        exampleCronWorkflow(nsUtils.getNamespaceWithDefault(namespace))
-    );
+    const {
+        object: cronWorkflow,
+        setObject: setCronWorkflow,
+        resetObject: resetCronWorkflow,
+        edited,
+        serialization,
+        lang,
+        setLang
+    } = useEditableObject(exampleCronWorkflow(nsUtils.getNamespaceWithDefault(namespace)));
     const [error, setError] = useState<Error>();
     const [isSubmitting, setIsSubmitting] = useState(false);
     const targetNamespace = nsUtils.getNamespaceWithDefault(cronWorkflow?.metadata?.namespace || namespace);

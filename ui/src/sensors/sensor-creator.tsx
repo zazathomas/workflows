@@ -11,9 +11,15 @@ import {useEditableObject} from '../shared/use-editable-object';
 import {SensorEditor} from './sensor-editor';
 
 export function SensorCreator({namespace, onCreate}: {namespace: string; onCreate: (sensor: Sensor) => void}) {
-    const {object: sensor, setObject: setSensor, resetObject: resetSensor, edited, serialization, lang, setLang} = useEditableObject(
-        exampleSensor(nsUtils.getNamespaceWithDefault(namespace))
-    );
+    const {
+        object: sensor,
+        setObject: setSensor,
+        resetObject: resetSensor,
+        edited,
+        serialization,
+        lang,
+        setLang
+    } = useEditableObject(exampleSensor(nsUtils.getNamespaceWithDefault(namespace)));
     const [error, setError] = useState<Error>();
     const [isSubmitting, setIsSubmitting] = useState(false);
     const targetNamespace = nsUtils.getNamespaceWithDefault(sensor?.metadata?.namespace || namespace);

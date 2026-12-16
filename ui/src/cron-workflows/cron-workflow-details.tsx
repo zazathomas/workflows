@@ -334,8 +334,7 @@ export function CronWorkflowDetails({match, location, history}: RouteComponentPr
                 actionMenu: {
                     items: getItems()
                 }
-            }}
-        >
+            }}>
             <>
                 <ErrorNotice error={loadError || error} />
                 {cronWorkflow && <JobOperations key={`${namespace}/${name}`} namespace={namespace} kind='CronWorkflow' name={name} />}

@@ -12,9 +12,15 @@ import {useEditableObject} from '../shared/use-editable-object';
 import {WorkflowTemplateEditor} from './workflow-template-editor';
 
 export function WorkflowTemplateCreator({namespace, onCreate}: {namespace: string; onCreate: (workflow: WorkflowTemplate) => void}) {
-    const {object: template, setObject: setTemplate, resetObject: resetTemplate, edited, serialization, lang, setLang} = useEditableObject(
-        exampleWorkflowTemplate(nsUtils.getNamespaceWithDefault(namespace))
-    );
+    const {
+        object: template,
+        setObject: setTemplate,
+        resetObject: resetTemplate,
+        edited,
+        serialization,
+        lang,
+        setLang
+    } = useEditableObject(exampleWorkflowTemplate(nsUtils.getNamespaceWithDefault(namespace)));
     const [error, setError] = useState<Error>();
     const [isSubmitting, setIsSubmitting] = useState(false);
     const targetNamespace = nsUtils.getNamespaceWithDefault(template?.metadata?.namespace || namespace);

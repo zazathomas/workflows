@@ -27,7 +27,7 @@ jest.mock('argo-ui/src/components/page/page', () => ({
     )
 }));
 
-jest.mock('../shared/components/job-operations', () => ({JobOperations: () => null}));
+jest.mock('../shared/components/job-operations', () => ({JobOperations: (): null => null}));
 jest.mock('../shared/components/suspense-monaco-editor', () => ({
     // eslint-disable-next-line react/display-name, @typescript-eslint/no-unused-vars
     SuspenseMonacoEditor: (): null => null

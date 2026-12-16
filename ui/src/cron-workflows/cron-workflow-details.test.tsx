@@ -23,7 +23,7 @@ jest.mock('argo-ui/src/components/page/page', () => ({
     )
 }));
 
-jest.mock('../shared/components/job-operations', () => ({JobOperations: () => null}));
+jest.mock('../shared/components/job-operations', () => ({JobOperations: (): null => null}));
 jest.mock('../shared/components/suspense-monaco-editor', () => ({
     // eslint-disable-next-line react/display-name, @typescript-eslint/no-unused-vars
     SuspenseMonacoEditor: (): null => null
@@ -90,7 +90,9 @@ afterEach(() => {
 });
 
 test('survives invalid schedules and timezones during render', async () => {
-    jest.spyOn(services.cronWorkflows, 'get').mockResolvedValue(makeCron({spec: {schedules: ['not valid'], timezone: 'Bad/Zone', workflowSpec: {entrypoint: 'main', templates: []}} as any}));
+    jest.spyOn(services.cronWorkflows, 'get').mockResolvedValue(
+        makeCron({spec: {schedules: ['not valid'], timezone: 'Bad/Zone', workflowSpec: {entrypoint: 'main', templates: []}} as any})
+    );
     (getNextScheduledTimes as jest.Mock).mockImplementationOnce(() => {
         throw new Error('boom');
     });
@@ -113,7 +115,7 @@ test('targets the route name/namespace on Update and preserves server metadata',
             annotations: {team: 'a', server: 'x'},
             finalizers: ['server-finalizer'],
             managedFields: [{manager: 'server'}]
-        }
+        } as any
     });
     const getSpy = jest.spyOn(services.cronWorkflows, 'get').mockResolvedValueOnce(initial).mockResolvedValueOnce(latest);
     const updateSpy = jest.spyOn(services.cronWorkflows, 'update').mockImplementation(async (cw: CronWorkflow) => cw);
@@ -135,7 +137,7 @@ test('targets the route name/namespace on Update and preserves server metadata',
     expect(payload.metadata.namespace).toBe('argo');
     expect(payload.metadata.resourceVersion).toBe('2');
     expect(payload.metadata.finalizers).toEqual(['server-finalizer']);
-    expect(payload.metadata.managedFields).toEqual([{manager: 'server'}]);
+    expect((payload.metadata as any).managedFields).toEqual([{manager: 'server'}]);
     expect(payload.metadata.labels).toEqual({server: 'new'});
     expect(payload.metadata.annotations).toEqual({team: 'a', server: 'x'});
     await waitFor(() => expect(listSpy).toHaveBeenCalledTimes(2));

@@ -187,6 +187,49 @@ test('continues from the opaque cursor the server returns without repeating load
     expect(within(recent).getByRole('link', {name: 'nightly-next'})).toHaveAttribute('href', expect.stringContaining('uid=uid-next'));
 });
 
+test('ignores non-finite durations instead of showing NaN', async () => {
+    const badDuration = {
+        metadata: {uid: 'uid-bad', name: 'bad-run', namespace: 'argo', labels: {}},
+        status: {phase: NODE_PHASE.SUCCEEDED, startedAt: 'not-a-date', finishedAt: ago(MINUTE)}
+    } as unknown as Workflow;
+    jest.spyOn(services.workflows, 'runView').mockResolvedValue({items: [badDuration], metadata: {}} as any);
+    jest.spyOn(services.cronWorkflows, 'list').mockResolvedValue([]);
+    jest.spyOn(services.info, 'collectEvent').mockResolvedValue(undefined);
+    render(
+        <MemoryRouter>
+            <Context.Provider value={{popup: {confirm: jest.fn()}, notifications: {show: jest.fn()}, navigation: {goto: jest.fn()}} as any}>
+                <Dashboard match={{params: {}} as any} history={{} as any} location={{} as any} />
+            </Context.Provider>
+        </MemoryRouter>
+    );
+    await waitFor(() => expect(screen.getByRole('region', {name: 'Recent runs'})).toBeInTheDocument());
+    expect(within(tile('Avg duration (7d)')).getByText('-')).toBeInTheDocument();
+});
+
+test('ignores a second Load more click while a page request is in flight', async () => {
+    let resolveNext: (value: any) => void = () => undefined;
+    const pending = new Promise(resolve => (resolveNext = resolve));
+    const runView = jest
+        .spyOn(services.workflows, 'runView')
+        .mockResolvedValueOnce({items: [running], metadata: {continue: 'cursor-1'}} as any)
+        .mockReturnValueOnce(pending as any);
+    jest.spyOn(services.cronWorkflows, 'list').mockResolvedValue([]);
+    jest.spyOn(services.info, 'collectEvent').mockResolvedValue(undefined);
+    render(
+        <MemoryRouter>
+            <Context.Provider value={{popup: {confirm: jest.fn()}, notifications: {show: jest.fn()}, navigation: {goto: jest.fn()}} as any}>
+                <Dashboard match={{params: {}} as any} history={{} as any} location={{} as any} />
+            </Context.Provider>
+        </MemoryRouter>
+    );
+    const button = await screen.findByRole('button', {name: 'Load more runs'});
+    fireEvent.click(button);
+    fireEvent.click(button);
+    await waitFor(() => expect(runView).toHaveBeenCalledTimes(2));
+    resolveNext({items: [], metadata: {}});
+    await waitFor(() => expect(screen.queryByRole('button', {name: 'Load more runs'})).not.toBeInTheDocument());
+});
+
 test('ranks jobs by run count with the last phase as a chip, and lists only active schedules', async () => {
     await renderLoaded();
 

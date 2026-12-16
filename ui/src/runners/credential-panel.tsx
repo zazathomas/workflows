@@ -128,6 +128,9 @@ function parseEnvValue(raw: string): {value: string} | {error: string} {
 }
 
 function utf8Length(text: string): number {
+    if (typeof TextEncoder !== 'undefined') {
+        return new TextEncoder().encode(text).length;
+    }
     let bytes = 0;
     for (let i = 0; i < text.length; i++) {
         const code = text.charCodeAt(i);
@@ -136,8 +139,14 @@ function utf8Length(text: string): number {
         } else if (code < 0x800) {
             bytes += 2;
         } else if (code >= 0xd800 && code <= 0xdbff) {
-            bytes += 4;
-            i++;
+            const next = text.charCodeAt(i + 1);
+            if (next >= 0xdc00 && next <= 0xdfff) {
+                bytes += 4;
+                i++;
+            } else {
+                // A lone high surrogate is encoded as U+FFFD, three bytes.
+                bytes += 3;
+            }
         } else {
             bytes += 3;
         }
@@ -230,6 +239,7 @@ export function CredentialPanel({namespace, pool, permissions}: Props) {
     const [saving, setSaving] = useState(false);
     const [deleting, setDeleting] = useState<string | null>(null);
     const loadSeq = useRef(0);
+    const identitySeq = useRef(0);
 
     // Reading metadata is a permission of its own: without it the list is never
     // requested. Only the newest request lands; one that a later request or a
@@ -251,6 +261,7 @@ export function CredentialPanel({namespace, pool, permissions}: Props) {
             if (request !== loadSeq.current) {
                 return;
             }
+            setCredentials(null);
             setLoadError(describeLoadError(err));
         } finally {
             if (request === loadSeq.current) {
@@ -258,6 +269,20 @@ export function CredentialPanel({namespace, pool, permissions}: Props) {
             }
         }
     }, [namespace, pool, canRead]);
+
+    // Changing pool or namespace invalidates any mutation or reply that started for
+    // the previous one and brings the panel back to a clean state.
+    useEffect(() => {
+        setCredentials(null);
+        setLoadError(null);
+        setFormOpen(false);
+        setSaving(false);
+        setDeleting(null);
+        resetForm();
+        return () => {
+            identitySeq.current++;
+        };
+    }, [namespace, pool]);
 
     useEffect(() => {
         load();
@@ -268,17 +293,25 @@ export function CredentialPanel({namespace, pool, permissions}: Props) {
 
     // Replacing a credential replaces its scope as well, so the form shows the
     // stored scope of the credential named in it unless the user edited a field.
+    const existingName = existing?.name;
+    const existingServiceAccounts = formatScopeList(existing?.allowedServiceAccounts);
+    const existingTemplates = formatScopeList(existing?.allowedTemplates);
     useEffect(() => {
-        if (!existing) {
+        if (!existingName) {
             return;
         }
         if (!scopeEdited.serviceAccounts) {
-            setServiceAccountsText(formatScopeList(existing.allowedServiceAccounts));
+            setServiceAccountsText(existingServiceAccounts);
+        }
+    }, [existingName, existingServiceAccounts, scopeEdited.serviceAccounts]);
+    useEffect(() => {
+        if (!existingName) {
+            return;
         }
         if (!scopeEdited.templates) {
-            setTemplatesText(formatScopeList(existing.allowedTemplates));
+            setTemplatesText(existingTemplates);
         }
-    }, [existing, scopeEdited]);
+    }, [existingName, existingTemplates, scopeEdited.templates]);
 
     const nameError = validateCredentialName(name);
     const parsed = parseEnvEntries(valuesText);
@@ -347,38 +380,56 @@ export function CredentialPanel({namespace, pool, permissions}: Props) {
             return;
         }
         const credentialName = name.trim();
+        const identity = identitySeq.current;
         setSaving(true);
         try {
             const metadata = await services.runnerFleet.setCredential(namespace, pool, credentialName, parsed.entries, scopeToStore());
+            if (identity !== identitySeq.current) {
+                return;
+            }
             const version = typeof metadata?.version === 'number' ? ` (version ${metadata.version})` : '';
             notifications.show({content: `Saved credential ${credentialName}${version}`, type: NotificationType.Success});
             setFormOpen(false);
             resetForm();
             await load();
         } catch (err: any) {
+            if (identity !== identitySeq.current) {
+                return;
+            }
             notifications.show({content: actionFailure(`Failed to save credential ${credentialName}`, err), type: NotificationType.Error});
         } finally {
-            setSaving(false);
+            if (identity === identitySeq.current) {
+                setSaving(false);
+            }
         }
     }
 
     async function handleDelete(credential: CredentialMetadata) {
+        const identity = identitySeq.current;
         const confirmed = await popup.confirm(
             'Delete credential',
             `Delete credential ${credential.name} from ${namespace}/${pool}? Jobs that list it under credentials will fail to claim until it is replaced.`
         );
-        if (!confirmed) {
+        if (!confirmed || identity !== identitySeq.current) {
             return;
         }
         setDeleting(credential.name);
         try {
             await services.runnerFleet.deleteCredential(namespace, pool, credential.name);
+            if (identity !== identitySeq.current) {
+                return;
+            }
             notifications.show({content: `Deleted credential ${credential.name}`, type: NotificationType.Success});
             await load();
         } catch (err: any) {
+            if (identity !== identitySeq.current) {
+                return;
+            }
             notifications.show({content: actionFailure(`Failed to delete credential ${credential.name}`, err), type: NotificationType.Error});
         } finally {
-            setDeleting(null);
+            if (identity === identitySeq.current) {
+                setDeleting(null);
+            }
         }
     }
 

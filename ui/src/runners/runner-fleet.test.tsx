@@ -755,6 +755,7 @@ describe('delayed jobs', () => {
         // A job that is not delayed is described as none, even with a retry time left over.
         expect(describeJobDelay(queuedJob, '2026-04-01T12:00:30Z')).toBeNull();
         expect(describeJobDelay({...job, blockedReason: ''}, '2026-04-01T12:00:30Z')).toBeNull();
+        expect(describeJobDelay(job, 'not-a-date').retry).not.toContain('NaN');
     });
 });
 
@@ -934,6 +935,35 @@ describe('scheduling explanations', () => {
         const table = await screen.findByRole('table', {name: 'Active and queued jobs'});
         expect(within(jobRow(table, 'nightly-build-xyz')).getByText('30s')).toBeVisible();
     });
+});
+
+test('keys busy actions by pool and worker and uses each pool serverTime', async () => {
+    const poolA: PoolSnapshot = {...samplePool, pool: 'build', workers: [samplePool.workers[0]], activeJobs: [], permissions: LIFECYCLE_OPERATOR};
+    const poolB: PoolSnapshot = {
+        ...samplePool,
+        pool: 'release',
+        serverTime: '2026-04-01T12:01:20Z',
+        workers: [{...samplePool.workers[0], hostname: 'release-worker'}],
+        activeJobs: [],
+        permissions: LIFECYCLE_OPERATOR
+    };
+    jest.spyOn(services.runnerFleet, 'getFleet').mockResolvedValue({configured: true, pools: [poolA, poolB]});
+    let resolveDrain: (value: WorkerStatus) => void = () => undefined;
+    jest.spyOn(services.runnerFleet, 'drainWorker').mockReturnValue(new Promise<WorkerStatus>(resolve => (resolveDrain = resolve)));
+    renderFleet();
+
+    const table = await workersTable();
+    const rows = within(table).getAllByRole('row').slice(1);
+    expect(within(rows[0]).getByText('10s ago')).toBeInTheDocument();
+    expect(within(rows[1]).getByText('1m ago')).toBeInTheDocument();
+
+    const drains = within(table).getAllByRole('button', {name: 'Drain'});
+    fireEvent.click(drains[0]);
+    await waitFor(() => expect(drains[0]).toBeDisabled());
+    // The same worker id in another pool is not marked busy.
+    expect(drains[1]).toBeEnabled();
+    resolveDrain({...samplePool.workers[0], draining: true});
+    await waitFor(() => expect(drains[0]).toBeEnabled());
 });
 
 test('mounts a credentials panel for every pool whose credentials the caller may read', async () => {

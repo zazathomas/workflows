@@ -33,4 +33,16 @@ describe('UserInfo', () => {
             expect(screen.getByText('alpha, beta, zeta')).toBeInTheDocument();
         });
     });
+
+    test('preserves the current location as the login redirect', async () => {
+        window.history.pushState({}, '', '/userinfo?tab=cli');
+        jest.spyOn(requests, 'get').mockResolvedValue({body: {subject: 'me'}} as any);
+        try {
+            render(<UserInfo />);
+            const link = screen.getByRole('link', {name: /Login \/ Logout/});
+            expect(link).toHaveAttribute('href', '/login?redirect=%2Fuserinfo%3Ftab%3Dcli');
+        } finally {
+            window.history.pushState({}, '', '/');
+        }
+    });
 });

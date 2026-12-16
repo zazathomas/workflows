@@ -429,6 +429,21 @@ test('shows the server message when reading credentials is forbidden', async () 
     expect(screen.queryByRole('button', {name: 'Add or update credential'})).not.toBeInTheDocument();
 });
 
+test('clears stale credentials when a refresh fails', async () => {
+    const list = jest
+        .fn()
+        .mockResolvedValueOnce({credentials: [registry]})
+        .mockRejectedValueOnce({status: 403, response: {body: {message: 'forbidden now'}}});
+    renderPanel({list});
+    await waitForTable();
+    expect(screen.getByText('registry')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', {name: 'Refresh credentials'}));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('forbidden now');
+    expect(screen.queryByText('registry')).not.toBeInTheDocument();
+});
+
 test('shows other failures with their message and keeps the panel retryable', async () => {
     renderPanel({
         list: jest
@@ -509,6 +524,13 @@ describe('parseEnvEntries', () => {
         const large = 'x'.repeat(128 * 1024);
         expect(parseEnvEntries(`A=${large}\nB=${large}`)).toEqual({error: 'Credential values are limited to 256 KiB in total.'});
         expect(parseEnvEntries(`A=${large}\nB=${large.slice(0, large.length - 1024)}`)).toMatchObject({entries: [{name: 'A'}, {name: 'B'}]});
+    });
+
+    test('counts surrogate pairs and lone surrogates as UTF-8 bytes', () => {
+        expect(parseEnvEntries('A=😀')).toMatchObject({entries: [{name: 'A', value: '😀'}]});
+        // 80,000 lone surrogates are 3 bytes each (240,001 total), within the
+        // 256 KiB limit; counting a lone high surrogate as 4 would reject it.
+        expect(parseEnvEntries(`A=${'\ud800'.repeat(80000)}`)).toMatchObject({entries: [{name: 'A'}]});
     });
 });
 

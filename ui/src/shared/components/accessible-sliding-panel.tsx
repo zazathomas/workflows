@@ -8,6 +8,55 @@ import './console-panel.scss';
 
 let sheetIdCounter = 0;
 
+interface OpenPanel {
+    dialog: HTMLDialogElement;
+    native: boolean;
+}
+
+const openPanels: OpenPanel[] = [];
+const hiddenPanelSiblings = new Map<HTMLElement, {inert: boolean; ariaHidden: string | null}>();
+
+function restorePanelSiblings() {
+    for (const [element, state] of hiddenPanelSiblings) {
+        if (state.inert) {
+            element.setAttribute('inert', '');
+        } else {
+            element.removeAttribute('inert');
+        }
+        if (state.ariaHidden === null) {
+            element.removeAttribute('aria-hidden');
+        } else {
+            element.setAttribute('aria-hidden', state.ariaHidden);
+        }
+    }
+    hiddenPanelSiblings.clear();
+}
+
+// Hide every branch beside the topmost open panel, so the background is hidden
+// from assistive technology and, where native dialogs are unavailable, inert.
+// Recomputing from the top panel on every open/close keeps stacked panels from
+// restoring attributes that a panel above them still needs hidden.
+function syncPanelSiblings() {
+    restorePanelSiblings();
+    const top = openPanels[openPanels.length - 1];
+    if (!top) return;
+    const hideInert = !top.native;
+    let current: HTMLElement | null = top.dialog;
+    while (current && current.parentElement) {
+        const parent: HTMLElement = current.parentElement;
+        Array.from(parent.children).forEach(sibling => {
+            if (sibling === current || !(sibling instanceof HTMLElement)) return;
+            if (!hiddenPanelSiblings.has(sibling)) {
+                hiddenPanelSiblings.set(sibling, {inert: sibling.hasAttribute('inert'), ariaHidden: sibling.getAttribute('aria-hidden')});
+            }
+            if (hideInert) sibling.setAttribute('inert', '');
+            sibling.setAttribute('aria-hidden', 'true');
+        });
+        if (parent === document.body) break;
+        current = parent;
+    }
+}
+
 export type PanelVariant = 'drawer' | 'modal';
 export type PanelSize = 'sm' | 'md' | 'lg' | 'xl';
 
@@ -94,6 +143,9 @@ export function AccessibleSlidingPanel({
             dialog.setAttribute('open', '');
             dialog.setAttribute('aria-modal', 'true');
         }
+        const panel: OpenPanel = {dialog, native};
+        openPanels.push(panel);
+        syncPanelSiblings();
 
         // Focus an explicitly marked control if present; otherwise focus the close button
         // so keyboard users immediately hear the dialog context and can dismiss or tab in.
@@ -111,26 +163,7 @@ export function AccessibleSlidingPanel({
 
         dialog.addEventListener('close', handleClose);
         dialog.addEventListener('cancel', handleCancel);
-        const detachBackdrop = native ? attachBackdropDismissFallback(dialog) : (): void => undefined;
-
-        // Mirror aria-hidden="true" on ancestor siblings while open so DOM-based
-        // accessibility queries (and assistive tech) hide the background tree;
-        // native showModal() already handles inertness in supporting browsers.
-        const hiddenSiblings: Array<{element: HTMLElement; inert: boolean; ariaHidden: string | null}> = [];
-        let current: HTMLElement | null = dialog;
-        while (current && current.parentElement) {
-            const parent: HTMLElement = current.parentElement;
-            Array.from(parent.children).forEach(sibling => {
-                if (sibling === current || !(sibling instanceof HTMLElement)) return;
-                hiddenSiblings.push({element: sibling, inert: sibling.hasAttribute('inert'), ariaHidden: sibling.getAttribute('aria-hidden')});
-                if (!native) {
-                    sibling.setAttribute('inert', '');
-                }
-                sibling.setAttribute('aria-hidden', 'true');
-            });
-            if (parent === document.body) break;
-            current = parent;
-        }
+        const detachBackdrop = attachBackdropDismissFallback(dialog, handleClose);
 
         return () => {
             detachBackdrop();
@@ -139,12 +172,13 @@ export function AccessibleSlidingPanel({
             if (native && dialog.open) {
                 dialog.close();
             }
-            hiddenSiblings.forEach(({element, inert, ariaHidden}) => {
-                if (!native && !inert) element.removeAttribute('inert');
-                if (ariaHidden === null) element.removeAttribute('aria-hidden');
-                else element.setAttribute('aria-hidden', ariaHidden);
-            });
-            if (previousFocusRef.current && document.contains(previousFocusRef.current) && document.activeElement !== previousFocusRef.current) {
+            const index = openPanels.indexOf(panel);
+            const wasTop = index !== -1 && index === openPanels.length - 1;
+            if (index !== -1) {
+                openPanels.splice(index, 1);
+            }
+            syncPanelSiblings();
+            if (wasTop && previousFocusRef.current && document.contains(previousFocusRef.current) && document.activeElement !== previousFocusRef.current) {
                 previousFocusRef.current.focus();
             }
         };

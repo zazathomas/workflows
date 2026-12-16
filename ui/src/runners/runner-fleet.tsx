@@ -39,6 +39,7 @@ interface WorkerRow {
     pool: string;
     worker: WorkerStatus;
     permissions: PoolPermissions;
+    serverTime: string;
 }
 
 interface JobRow {
@@ -76,7 +77,8 @@ function formatRelativeTime(iso?: string, referenceIso?: string): string {
     if (Number.isNaN(then)) {
         return 'Unknown';
     }
-    const now = referenceIso ? new Date(referenceIso).getTime() : Date.now();
+    const parsedReference = referenceIso ? Date.parse(referenceIso) : Date.now();
+    const now = Number.isFinite(parsedReference) ? parsedReference : Date.now();
     const diffSec = Math.max(0, Math.round((now - then) / 1000));
     if (diffSec < 5) {
         return 'Just now';
@@ -142,7 +144,9 @@ export function describeJobDelay(job: SchedulingActiveJob, nowIso?: string): Job
         return {reason, retry: 'Retry due at the next worker claim'};
     }
     // retryAt may already have passed: the broker tries again when a worker next asks for a job.
-    const remainingSec = Math.round((new Date(retryAt).getTime() - new Date(nowIso ?? Date.now()).getTime()) / 1000);
+    const parsedNow = nowIso ? Date.parse(nowIso) : Date.now();
+    const now = Number.isFinite(parsedNow) ? parsedNow : Date.now();
+    const remainingSec = Math.round((new Date(retryAt).getTime() - now) / 1000);
     return remainingSec > 0 ? {reason, retry: `Next retry in ${formatDuration(remainingSec, 1)}`, retryAt} : {reason, retry: 'Retry due at the next worker claim', retryAt};
 }
 
@@ -226,6 +230,7 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
         loadFleet();
         return () => {
             pageSeq.current++;
+            loadSeq.current++;
         };
     }, [loadFleet]);
 
@@ -284,7 +289,7 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                         continue;
                     }
                 }
-                rows.push({namespace: p.namespace, pool: p.pool, worker, permissions});
+                rows.push({namespace: p.namespace, pool: p.pool, worker, permissions, serverTime: p.serverTime});
             }
         }
         return rows;
@@ -319,7 +324,8 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
     // is no longer shown and nothing is loaded for that page.
     async function applyWorkerChange(row: WorkerRow, failure: string, success: string, change: () => Promise<unknown>) {
         const page = pageSeq.current;
-        setBusyWorker(row.worker.id);
+        const rowKey = `${row.namespace}/${row.pool}/${row.worker.id}`;
+        setBusyWorker(rowKey);
         try {
             await change();
             if (page !== pageSeq.current) {
@@ -366,17 +372,14 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
 
     const selectedWorkerRow = useMemo<WorkerRow | null>(() => {
         if (!selectedWorkerKey) return null;
-        for (const p of pools) {
-            for (const worker of p.workers || []) {
-                if (`${p.namespace}/${p.pool}/${worker.id}` === selectedWorkerKey) {
-                    return {namespace: p.namespace, pool: p.pool, worker, permissions: permissionsOf(p)};
-                }
-            }
-        }
-        return null;
-    }, [pools, selectedWorkerKey]);
+        return workerRows.find(row => `${row.namespace}/${row.pool}/${row.worker.id}` === selectedWorkerKey) || null;
+    }, [workerRows, selectedWorkerKey]);
 
-    const referenceTime = pools[0]?.serverTime;
+    useEffect(() => {
+        if (selectedWorkerKey && !selectedWorkerRow) {
+            setSelectedWorkerKey(null);
+        }
+    }, [selectedWorkerKey, selectedWorkerRow]);
 
     const workersSection = (
         <section className='runner-fleet__section'>
@@ -407,7 +410,7 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                             {workerRows.slice(0, visibleWorkerCount).map(row => {
                                 const {worker} = row;
                                 const rowKey = `${row.namespace}/${row.pool}/${worker.id}`;
-                                const isBusy = busyWorker === worker.id;
+                                const isBusy = busyWorker === rowKey;
                                 const isSelected = selectedWorkerKey === rowKey;
                                 return (
                                     <tr key={rowKey} className={isSelected ? 'runner-fleet__row--selected' : undefined}>
@@ -437,7 +440,7 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                                                 <span className='runner-fleet__meta'>—</span>
                                             )}
                                         </td>
-                                        <td title={worker.lastHeartbeat || 'Never'}>{formatRelativeTime(worker.lastHeartbeat, referenceTime)}</td>
+                                        <td title={worker.lastHeartbeat || 'Never'}>{formatRelativeTime(worker.lastHeartbeat, row.serverTime)}</td>
                                         <td>
                                             {worker.activeJob ? (
                                                 <div>
@@ -454,7 +457,7 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                                         </td>
                                         {showWorkerActions && (
                                             <td>
-                                                {!worker.active ? (
+                                                {worker.state === 'revoked' ? (
                                                     <span className='runner-fleet__meta'>Revoked</span>
                                                 ) : row.permissions.manageWorkers ? (
                                                     <div className='runner-fleet__actions'>
@@ -828,20 +831,20 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                 }
                 headerActions={
                     selectedWorkerRow &&
-                    selectedWorkerRow.worker.active &&
+                    selectedWorkerRow.worker.state !== 'revoked' &&
                     selectedWorkerRow.permissions.manageWorkers && (
                         <>
                             <button
                                 type='button'
                                 className='argo-button argo-button--base-o argo-button--sm'
-                                disabled={busyWorker === selectedWorkerRow.worker.id}
+                                disabled={busyWorker === `${selectedWorkerRow.namespace}/${selectedWorkerRow.pool}/${selectedWorkerRow.worker.id}`}
                                 onClick={() => handleDrainToggle(selectedWorkerRow)}>
                                 {selectedWorkerRow.worker.draining ? 'Resume' : 'Drain'}
                             </button>
                             <button
                                 type='button'
                                 className='argo-button argo-button--base-o argo-button--sm'
-                                disabled={busyWorker === selectedWorkerRow.worker.id}
+                                disabled={busyWorker === `${selectedWorkerRow.namespace}/${selectedWorkerRow.pool}/${selectedWorkerRow.worker.id}`}
                                 onClick={() => handleRevoke(selectedWorkerRow)}>
                                 Revoke
                             </button>
@@ -863,7 +866,7 @@ export function RunnerFleet({match}: RouteComponentProps<{namespace?: string}>) 
                                     {
                                         label: 'Last heartbeat',
                                         value: selectedWorkerRow.worker.lastHeartbeat
-                                            ? `${formatRelativeTime(selectedWorkerRow.worker.lastHeartbeat, referenceTime)} (${selectedWorkerRow.worker.lastHeartbeat})`
+                                            ? `${formatRelativeTime(selectedWorkerRow.worker.lastHeartbeat, selectedWorkerRow.serverTime)} (${selectedWorkerRow.worker.lastHeartbeat})`
                                             : undefined,
                                         mono: true
                                     }

@@ -8,9 +8,26 @@ import {useColorTheme} from '../shared/use-color-theme';
 
 import './login.scss';
 
+function safeRedirectPath(raw: string | null): string | undefined {
+    if (!raw) {
+        return undefined;
+    }
+    if (!raw.startsWith('/') || raw.startsWith('//') || raw.includes('\\')) {
+        return undefined;
+    }
+    for (let i = 0; i < raw.length; i++) {
+        const code = raw.charCodeAt(i);
+        if (code <= 0x1f || code === 0x7f) {
+            return undefined;
+        }
+    }
+    return raw;
+}
+
 export function Login({location}: RouteComponentProps<any>) {
     const urlParams = new URLSearchParams(location.search);
-    const redirect = new URLSearchParams({redirect: urlParams.get('redirect') ?? uiUrl('workflows')});
+    const validatedRedirect = safeRedirectPath(urlParams.get('redirect'));
+    const redirect = new URLSearchParams({redirect: validatedRedirect ?? uiUrl('workflows')});
     const [token, setToken] = useState('');
     const [mode, setMode] = useState<'sso' | 'token'>('sso');
     const [error, setError] = useState('');
@@ -18,13 +35,24 @@ export function Login({location}: RouteComponentProps<any>) {
     const [tokenVisible, setTokenVisible] = useState(false);
     const tokenInput = useRef<HTMLInputElement>(null);
 
+    useEffect(() => {
+        if (mode === 'token') {
+            tokenInput.current?.focus();
+        }
+    }, [mode]);
+
     async function signIn() {
         setError('');
         setSubmitting(true);
         try {
-            const response = await fetch(uiUrl('auth/token'), {method: 'POST', headers: {'Content-Type': 'text/plain'}, body: token, credentials: 'same-origin'});
+            const response = await fetch(uiUrl('auth/token'), {
+                method: 'POST',
+                headers: {'Content-Type': 'text/plain'},
+                body: token.trim(),
+                credentials: 'same-origin'
+            });
             if (!response.ok) throw new Error('Invalid token or client authentication is unavailable.');
-            window.location.assign(uiUrl(''));
+            window.location.assign(validatedRedirect ?? uiUrl(''));
         } catch (err) {
             setError(err instanceof Error ? err.message : 'Sign in failed.');
             // Move focus to the field that needs attention instead of leaving it

@@ -45,8 +45,8 @@ case "$*" in
     log "$*"
     if [[ -n "$(state '.dryRun // empty')" ]]; then state '.dryRun'
     else jq -n --arg amd "$(hex "$5")" --arg arm "$(hex "$6")" '{manifests: [
-      {digest: "sha256:" + $amd, platform: {os: "linux", architecture: "amd64"}},
-      {digest: "sha256:" + $arm, platform: {os: "linux", architecture: "arm64"}}]}'
+      {digest: ("sha256:" + $amd), platform: {os: "linux", architecture: "amd64"}},
+      {digest: ("sha256:" + $arm), platform: {os: "linux", architecture: "arm64"}}]}'
     fi ;;
   'buildx imagetools create --tag '*)
     log "$*"
@@ -62,9 +62,9 @@ case "$*" in
     fi
     if [[ -n "$(state '.index // empty')" ]]; then state '.index'
     else jq -n --arg i "$(hex "$index")" --arg amd "$(hex "$amd64")" --arg arm "$(hex "$arm64")" \
-      '{digest: "sha256:" + $i, manifests: [
-        {digest: "sha256:" + $amd, platform: {os: "linux", architecture: "amd64"}},
-        {digest: "sha256:" + $arm, platform: {os: "linux", architecture: "arm64"}}]}'
+      '{digest: ("sha256:" + $i), manifests: [
+        {digest: ("sha256:" + $amd), platform: {os: "linux", architecture: "amd64"}},
+        {digest: ("sha256:" + $arm), platform: {os: "linux", architecture: "arm64"}}]}'
     fi ;;
   'pull '*)
     log "$*"
@@ -111,7 +111,7 @@ case "$1" in
   verify)
     subject=$(state '.signatureSubject // empty')
     jq -cn --arg d "$(hex "\${subject:-$digest}")" \
-      '[{critical: {image: {"docker-manifest-digest": "sha256:" + $d}}}]' ;;
+      '[{critical: {image: {"docker-manifest-digest": ("sha256:" + $d)}}}]' ;;
   verify-attestation)
     subject=$(state ".attestationSubject.$RELEASE_GATE_ARCH // empty")
     type=$(state '.attestationType // "https://cyclonedx.org/bom"')

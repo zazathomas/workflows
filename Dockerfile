@@ -7,7 +7,7 @@ ARG BUILD_DATE=unknown
 
 # Build Kit is required for multi-arch: the Go toolchain and Node run on the
 # build platform and cross-compile, so no emulation is needed per architecture.
-FROM --platform=$BUILDPLATFORM golang:1.27.3-alpine3.23@sha256:8a5046497cda39860b832ffdbe8dd66018a0f05bb01352f533a36e7e2ced66a0 AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine3.25@sha256:5f45016684b61f62471a0fb44e9f5db16a4583df2cd2897c8e601123415c124d AS builder
 
 RUN apk add --no-cache git make ca-certificates bash
 

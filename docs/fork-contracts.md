@@ -39,7 +39,7 @@ For the latest version only:
 
 ```shell
 docker run --rm -v "$PWD":/src:ro -v workflows-go-mod:/go/pkg/mod -v workflows-go-cache:/root/.cache/go-build \
-  -w /src -e CGO_ENABLED=0 -e GOMAXPROCS=2 golang:1.27.3-alpine3.23 \
+  -w /src -e CGO_ENABLED=0 -e GOMAXPROCS=2 golang:1.27.5-alpine3.25 \
   go test -mod=readonly -tags=kubernetes_protomessage_one_more_release -count=1 -run ForkContract \
   ./server/parameter ./server/runaction ./server/workflow ./server/runnerfleet ./runner/broker ./pkg/runner/api ./hack/fork-contracts/...
 ```

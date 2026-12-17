@@ -186,7 +186,7 @@ Run the focused profile test directly in the Go image when you are changing only
 docker run --rm -v "$PWD":/src -w /src \
   -v workflows-go-mod:/go/pkg/mod -v workflows-go-cache:/root/.cache/go-build \
   -e GOFLAGS='-mod=readonly -tags=kubernetes_protomessage_one_more_release' \
-  golang:1.27.3-alpine3.23 go test -p 3 ./runner -run 'Profile|Policy'
+  golang:1.27.5-alpine3.25 go test -p 3 ./runner -run 'Profile|Policy'
 ```
 
 ## Limitations

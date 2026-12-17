@@ -62,7 +62,7 @@ The script fetches the upstream tag, updates the local `upstream-sync` branch, c
   docker run --rm --tmpfs /tmp:rw,exec,size=2g \
     -v "$PWD":/src -v argo-review-go-mod:/go/pkg/mod -w /src \
     -e GOCACHE=/tmp/go-cache -e GOFLAGS='-mod=mod -tags=kubernetes_protomessage_one_more_release' \
-    golang:1.27.3-alpine3.23 \
+    golang:1.27.5-alpine3.25 \
     go get golang.org/x/crypto@vX.Y.Z
   ```
 
@@ -100,7 +100,7 @@ Port genuine bugfixes manually into the fork's UI components and ignore upstream
      -v "$PWD":/src -v argo-review-go-mod:/go/pkg/mod -w /src \
      -e GOCACHE=/tmp/go-cache -e GOPROXY=off \
      -e GOFLAGS='-mod=mod -tags=kubernetes_protomessage_one_more_release' \
-     golang:1.27.3-alpine3.23 sh -c '
+     golang:1.27.5-alpine3.25 sh -c '
        go build -o /tmp/argo ./cmd/argo &&
        go build -o /tmp/argo-runner ./cmd/argo-runner &&
        go build -o /tmp/argo-runner-broker ./cmd/argo-runner-broker &&

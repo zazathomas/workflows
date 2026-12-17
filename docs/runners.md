@@ -15,7 +15,7 @@ The release image is `ghcr.io/zazathomas/workflows-runner:4.1.6` for release 4.1
 For stronger job isolation, install the runtime and use the [Sysbox](../deploy/runners/policy-sysbox.json) or [gVisor](../deploy/runners/policy-gvisor.json) policy.
 
 `Dockerfile.runner` builds one image with the runner binary and a Docker daemon.
-It pins Docker 29.10.0 rootless DinD and rebuilds runc 1.5.3, RootlessKit 3.3.0 and the containerd 2.4.2 shim with `golang.org/x/net` 0.62.0 to fix vulnerabilities in the bundled helpers.
+It pins Docker 29.10.2 rootless DinD and rebuilds runc 1.5.3, RootlessKit 3.3.0 and the containerd 2.4.2 shim with `golang.org/x/net` 0.64.0 to fix vulnerabilities in the bundled helpers.
 The helper sources have pinned commits and archive checksums in the Dockerfile.
 The worker omits the unused Compose, buildx and `ctr` clients.
 When updating these pins, scan both architectures and run the DinD smoke test and stock-Argo runner conformance before publishing.

@@ -14,7 +14,7 @@ docker run --rm -v "$PWD":/src -v workflows-ui-nm:/src/ui/node_modules -w /src n
   sh -c 'apk add git && yarn --cwd ui install --frozen-lockfile && yarn --cwd ui build'
 
 # server binary at dist/argo (Go pin from Dockerfile's builder stage)
-docker run --rm -v "$PWD":/src -v workflows-go-mod:/go/pkg/mod -w /src golang:1.27.3-alpine3.23 \
+docker run --rm -v "$PWD":/src -v workflows-go-mod:/go/pkg/mod -w /src golang:1.27.5-alpine3.25 \
   sh -c 'apk add git make ca-certificates bash && make dist/argo'
 ```
 

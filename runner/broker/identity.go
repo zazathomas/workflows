@@ -398,8 +398,9 @@ func (v *IdentityVerifier) verify(ctx context.Context, sub identitySubmission) (
 		Assertion string `json:"assertion"`
 	}
 	raw, err := io.ReadAll(io.LimitReader(res.Body, maxIdentityResponseBytes+1))
-	if err != nil {
-		// A connection reset or a timeout after headers is still a provider outage.
+	if err != nil || exchange.Err() != nil {
+		// A connection reset or a timeout after headers is still a provider outage,
+		// even if the peer closes a chunked response cleanly right as the deadline expires.
 		return identityGrant{}, errIdentityUnavailable
 	}
 	if len(raw) > maxIdentityResponseBytes {

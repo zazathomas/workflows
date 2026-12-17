@@ -656,6 +656,26 @@ func TestIdentityVerifierUsesContextTimeout(t *testing.T) {
 	assert.ErrorIs(t, err, errIdentityUnavailable)
 }
 
+// TestIdentityVerifierPostHeaderTimeoutIsUnavailable checks that a timeout
+// after 200 OK headers is classified as unavailable even when the peer closes
+// the chunked body cleanly as the request context expires.
+func TestIdentityVerifierPostHeaderTimeoutIsUnavailable(t *testing.T) {
+	_, key, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+	v := testIdentityVerifier(t, srv, testIdentityKeys(t, "k1", key), 100*time.Millisecond)
+	v.timeout = 30 * time.Millisecond
+	for range 10 {
+		_, err := v.verify(t.Context(), testIdentitySubmission())
+		assert.ErrorIs(t, err, errIdentityUnavailable)
+	}
+}
+
 func TestPostgresIdentityNonceIsSingleUse(t *testing.T) {
 	db, ctx := postgresDB(t)
 	s := postgresServer(t, db, "identity-")

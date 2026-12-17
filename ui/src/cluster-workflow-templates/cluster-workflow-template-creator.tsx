@@ -1,5 +1,5 @@
 import * as React from 'react';
-import {useState} from 'react';
+import {useRef, useState} from 'react';
 
 import {ErrorNotice} from '../shared/components/error-notice';
 import {ExampleManifests} from '../shared/components/example-manifests';
@@ -14,12 +14,22 @@ export function ClusterWorkflowTemplateCreator({onCreate}: {onCreate: (workflow:
     const {object: template, setObject: setTemplate, serialization, lang, setLang} = useEditableObject(exampleClusterWorkflowTemplate());
     const [error, setError] = useState<Error>();
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const submittingRef = useRef(false);
     return (
         <>
             <div className='console-creator-bar'>
                 <span className='console-form__pill'>Cluster-scoped</span>
                 <div className='console-creator-bar__actions'>
-                    <UploadButton onUpload={setTemplate} onError={setError} />
+                    <UploadButton
+                        onUpload={(value: ClusterWorkflowTemplate) => {
+                            if (!value || typeof value !== 'object' || Array.isArray(value)) {
+                                setError(new Error('Uploaded manifest must be an object'));
+                                return;
+                            }
+                            setTemplate({...value, metadata: value.metadata || {}, spec: value.spec || {}});
+                        }}
+                        onError={setError}
+                    />
                     <button
                         type='button'
                         className='argo-button argo-button--base'
@@ -27,12 +37,13 @@ export function ClusterWorkflowTemplateCreator({onCreate}: {onCreate: (workflow:
                         disabled={isSubmitting}
                         aria-busy={isSubmitting}
                         onClick={async () => {
-                            if (isSubmitting) return;
+                            if (submittingRef.current || isSubmitting) return;
                             const name = template?.metadata?.name?.trim();
                             if (!name) {
                                 setError(new Error('Cluster workflow template name is required'));
                                 return;
                             }
+                            submittingRef.current = true;
                             setIsSubmitting(true);
                             setError(undefined);
                             try {
@@ -44,6 +55,7 @@ export function ClusterWorkflowTemplateCreator({onCreate}: {onCreate: (workflow:
                             } catch (err) {
                                 setError(err);
                             } finally {
+                                submittingRef.current = false;
                                 setIsSubmitting(false);
                             }
                         }}>

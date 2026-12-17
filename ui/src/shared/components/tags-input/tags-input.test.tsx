@@ -110,4 +110,22 @@ describe('TagsInput', () => {
         fireEvent.click(screen.getByRole('button', {name: 'Pick first'}));
         expect(onChange).toHaveBeenCalledWith(['child']);
     });
+
+    it('resets sublist mode on blur so top-level autocomplete options reappear', async () => {
+        let resolveSublist: (value: string[]) => void = () => undefined;
+        const sublistQuery = jest.fn(() => new Promise<string[]>(resolve => (resolveSublist = resolve)));
+        render(<TagsInput tags={[]} ariaLabel='Tags' autocomplete={['parent']} sublistQuery={sublistQuery} onChange={jest.fn()} />);
+        const input = screen.getByLabelText('Tags');
+        fireEvent.click(screen.getByRole('button', {name: 'Pick first'}));
+        expect(screen.getByTestId('items')).toHaveTextContent('[]');
+
+        fireEvent.blur(input);
+        expect(screen.getByTestId('items')).toHaveTextContent('["parent"]');
+
+        await act(async () => {
+            resolveSublist(['stale-child']);
+            await Promise.resolve();
+        });
+        expect(screen.getByTestId('items')).toHaveTextContent('["parent"]');
+    });
 });

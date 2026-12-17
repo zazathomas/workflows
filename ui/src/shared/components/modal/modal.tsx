@@ -34,11 +34,12 @@ export interface ModalProps {
  * Requires both pointerdown and pointerup outside the dialog's bounding box so
  * text-selection drags ending on the backdrop never dismiss accidentally.
  */
-export function attachBackdropDismissFallback(dialog: HTMLDialogElement, onDismiss?: () => void): () => void {
+export function attachBackdropDismissFallback(dialog: HTMLDialogElement, onDismiss?: () => void, isTop?: () => boolean): () => void {
     if (typeof HTMLDialogElement !== 'undefined' && 'closedBy' in HTMLDialogElement.prototype) {
         return (): void => undefined;
     }
     const isOpen = () => dialog.open || dialog.hasAttribute('open');
+    const isActive = () => isOpen() && (!isTop || isTop());
     const isOutside = (event: PointerEvent) => {
         const r = dialog.getBoundingClientRect();
         return event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom;
@@ -46,7 +47,7 @@ export function attachBackdropDismissFallback(dialog: HTMLDialogElement, onDismi
     let pressedOutside = false;
     let pressedPointer: number | null = null;
     const onPointerDown = (event: PointerEvent) => {
-        if (!isOpen()) {
+        if (!isActive()) {
             return;
         }
         if (event.button !== undefined && event.button !== 0) {
@@ -59,7 +60,7 @@ export function attachBackdropDismissFallback(dialog: HTMLDialogElement, onDismi
         pressedPointer = pressedOutside ? (event.pointerId ?? null) : null;
     };
     const onPointerUp = (event: PointerEvent) => {
-        if (!pressedOutside || !isOpen()) {
+        if (!pressedOutside || !isActive()) {
             pressedOutside = false;
             pressedPointer = null;
             return;
@@ -163,7 +164,11 @@ export function Modal({eyebrow, title, subtitle, dismiss, footer, size = 'md', c
         };
         dialog.addEventListener('close', close);
         dialog.addEventListener('cancel', cancel);
-        const detachBackdrop = attachBackdropDismissFallback(dialog, () => dismissOnceRef.current());
+        const detachBackdrop = attachBackdropDismissFallback(
+            dialog,
+            () => dismissOnceRef.current(),
+            () => native || fallbackModalStack[fallbackModalStack.length - 1] === dialog
+        );
         return () => {
             detachBackdrop();
             dialog.removeEventListener('close', close);
@@ -174,6 +179,8 @@ export function Modal({eyebrow, title, subtitle, dismiss, footer, size = 'md', c
                 if (index !== -1) {
                     fallbackModalStack.splice(index, 1);
                 }
+                dialog.removeAttribute('open');
+                dialog.removeAttribute('aria-modal');
             }
             if (native && dialog.open) {
                 dialog.close();
@@ -220,10 +227,14 @@ export function Modal({eyebrow, title, subtitle, dismiss, footer, size = 'md', c
             }
             const first = focusable[0];
             const last = focusable[focusable.length - 1];
-            if (event.shiftKey && (document.activeElement === first || document.activeElement === dialog)) {
+            const active = document.activeElement;
+            if (!active || !dialog.contains(active)) {
+                event.preventDefault();
+                (event.shiftKey ? last : first).focus();
+            } else if (event.shiftKey && (active === first || active === dialog)) {
                 event.preventDefault();
                 last.focus();
-            } else if (!event.shiftKey && document.activeElement === last) {
+            } else if (!event.shiftKey && active === last) {
                 event.preventDefault();
                 first.focus();
             }

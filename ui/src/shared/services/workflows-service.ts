@@ -343,9 +343,9 @@ export const WorkflowsService = {
 
                 return from(requests.get(this.getArtifactLogsPath(workflow, nodeId, container, archived)));
             }),
-            mergeMap(r => r.text.split('\n')),
+            mergeMap(r => (r.text ? r.text.replace(/\n$/, '').split('\n') : [])),
             map(content => ({content, podName: workflow.status?.nodes?.[nodeId]?.displayName ?? workflow.status?.nodes?.[nodeId]?.name}) as LogEntry),
-            filter(x => !!x.content && matches(x.content))
+            filter(x => matches(x.content))
         );
     },
 
@@ -398,7 +398,10 @@ export const WorkflowsService = {
             const streams = runnerNodes.map(node => RunnerFleetService.streamRemoteLogs(targetWorkflow, node, grep));
             const podNodes = Object.values(targetWorkflow?.status?.nodes || {}).filter(node => node.type === 'Pod');
             if (podNodes.length === 0) {
-                return merge(...streams);
+                if (streams.length === 1) {
+                    return streams[0];
+                }
+                return merge(...streams.map(stream => stream.pipe(catchError(() => EMPTY))));
             }
             // Mixed workflows show both live pod logs and remote runner logs.
             return merge(
@@ -426,7 +429,9 @@ export const WorkflowsService = {
         return from(this.getWorkflowNodePendingOrRunning(workflow, nodeId)).pipe(
             switchMap(({workflow: updatedWorkflow, isPendingOrRunning}) => {
                 if (!isPendingOrRunning && hasArchivedLogs(updatedWorkflow)) {
-                    const archived = getLogsFromArtifacts(updatedWorkflow).pipe(catchError(() => getLogsFromCluster(updatedWorkflow)));
+                    const archived = getLogsFromArtifacts(updatedWorkflow).pipe(
+                        catchError(() => (nodeId ? getLogsFromCluster(updatedWorkflow) : this.getContainerLogsFromCluster(updatedWorkflow, podName, container, grep)))
+                    );
                     return merge(archived, nodeId ? EMPTY : getRemoteLogs(updatedWorkflow));
                 }
                 return getLogsFromCluster(updatedWorkflow).pipe(catchError(() => getLogsFromArtifacts(updatedWorkflow)));

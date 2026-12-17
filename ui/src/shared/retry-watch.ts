@@ -20,12 +20,8 @@ export class RetryWatch<T extends Resource> {
     constructor(watch: (resourceVersion?: string) => Observable<WatchEvent<T>>, onOpen: () => void, onEvent: (event: WatchEvent<T>) => void, onError: (error: Error) => void) {
         this.ro = new RetryObservable<kubernetes.WatchEvent<T>, string>(
             watch,
-            () => {
-                this.resetBackoff();
-                onOpen();
-            },
+            onOpen,
             event => {
-                this.resetBackoff();
                 if (event?.type === 'ERROR') {
                     // A watch error (including 410 Gone) rejects the current version;
                     // reconnect without it so the next stream starts fresh.
@@ -43,12 +39,6 @@ export class RetryWatch<T extends Resource> {
         );
     }
 
-    private resetBackoff() {
-        // RetryObservable owns the reconnect delay; reset it whenever the stream
-        // opens, receives an event, or the caller stops the watch.
-        (this.ro as any).reconnectAfterMs = 3000;
-    }
-
     public start(resourceVersion?: string) {
         this.stop();
         if (resourceVersion !== undefined) {
@@ -60,6 +50,5 @@ export class RetryWatch<T extends Resource> {
     // Must invoke on component unload.
     public stop() {
         this.ro.stop();
-        this.resetBackoff();
     }
 }

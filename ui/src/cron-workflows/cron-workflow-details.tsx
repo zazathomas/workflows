@@ -109,6 +109,8 @@ export function CronWorkflowDetails({match, location, history}: RouteComponentPr
     const [updating, setUpdating] = useState(false);
     const [deleting, setDeleting] = useState(false);
     const [suspendBusy, setSuspendBusy] = useState(false);
+    const [submitting, setSubmitting] = useState(false);
+    const submittingRef = useRef(false);
 
     useEffect(
         useQueryParams(history, p => {
@@ -184,7 +186,7 @@ export function CronWorkflowDetails({match, location, history}: RouteComponentPr
     const refreshWorkflows = () => setRefreshToken(token => token + 1);
 
     const toggleSuspend = (operation: () => Promise<CronWorkflow>) => {
-        if (!cronWorkflow || suspendBusy || updating || deleting) return;
+        if (!cronWorkflow || suspendBusy || updating || deleting || submitting) return;
         setSuspendBusy(true);
         setError(undefined);
         operation()
@@ -205,13 +207,13 @@ export function CronWorkflowDetails({match, location, history}: RouteComponentPr
               title: 'Resume',
               iconClassName: 'fa fa-play',
               action: () => toggleSuspend(() => services.cronWorkflows.resume(name, namespace)),
-              disabled: !cronWorkflow || edited || updating || deleting || suspendBusy
+              disabled: !cronWorkflow || edited || updating || deleting || suspendBusy || submitting
           }
         : {
               title: 'Suspend',
               iconClassName: 'fa fa-pause',
               action: () => toggleSuspend(() => services.cronWorkflows.suspend(name, namespace)),
-              disabled: !cronWorkflow || edited || updating || deleting || suspendBusy
+              disabled: !cronWorkflow || edited || updating || deleting || suspendBusy || submitting
           };
 
     const getItems = () => {
@@ -219,9 +221,13 @@ export function CronWorkflowDetails({match, location, history}: RouteComponentPr
             {
                 title: 'Submit',
                 iconClassName: 'fa fa-plus',
-                disabled: edited || !cronWorkflow || updating || deleting || suspendBusy,
-                action: () =>
-                    services.workflows
+                disabled: edited || !cronWorkflow || updating || deleting || suspendBusy || submitting,
+                action: () => {
+                    if (submittingRef.current || submitting || updating || deleting || suspendBusy) return;
+                    submittingRef.current = true;
+                    setSubmitting(true);
+                    setError(undefined);
+                    return services.workflows
                         .submit('cronwf', name, namespace)
                         .then(wf => {
                             refreshWorkflows();
@@ -229,11 +235,16 @@ export function CronWorkflowDetails({match, location, history}: RouteComponentPr
                         })
                         .then(() => setError(undefined))
                         .catch(setError)
+                        .finally(() => {
+                            submittingRef.current = false;
+                            setSubmitting(false);
+                        });
+                }
             },
             {
                 title: 'Update',
                 iconClassName: 'fa fa-save',
-                disabled: !edited || !cronWorkflow || updating || deleting || suspendBusy,
+                disabled: !edited || !cronWorkflow || updating || deleting || suspendBusy || submitting,
                 action: () => {
                     if (!cronWorkflow || updating) return;
                     setUpdating(true);

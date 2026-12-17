@@ -1,7 +1,8 @@
 import * as React from 'react';
 import {useEffect, useRef, useState} from 'react';
 
-import {uiUrl, uiUrlWithParams} from '../../base';
+import {uiUrl} from '../../base';
+import {redirectToLoginOnUnauthorized} from '../../services/requests';
 
 import './artifacts-input.scss';
 
@@ -20,15 +21,6 @@ export interface ArtifactUploadResponse {
 }
 
 type UploadStatus = 'idle' | 'uploading' | 'success' | 'error';
-
-function redirectToLoginOnUnauthorized() {
-    if (!document.location.href.includes('login')) {
-        const params = new URLSearchParams({
-            redirect: document.location.pathname + document.location.search
-        });
-        document.location.href = uiUrlWithParams('login', params);
-    }
-}
 
 export function ArtifactsInput({namespace, workflowTemplateName, artifactName, onUploadStart, onUploadComplete, onError}: ArtifactsInputProps) {
     const [status, setStatus] = useState<UploadStatus>('idle');

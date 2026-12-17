@@ -363,7 +363,7 @@ test('a failed artifact re-upload does not submit the previous key', async ({pag
     expect(JSON.stringify(state.submissions[0])).not.toContain('uploads/first-key');
 });
 
-test('CWT submission resets state across opens and supports artifacts', async ({page}) => {
+test('CWT submission resets state across opens and omits unsupported namespace-only uploads', async ({page}) => {
     await mockApi(page, {
         clusterTemplates: [
             clusterTemplate('shared-job', {
@@ -371,17 +371,14 @@ test('CWT submission resets state across opens and supports artifacts', async ({
                 arguments: {parameters: [{name: 'message', default: 'hello'}], artifacts: [{name: 'input', path: '/tmp/input'}]},
                 templates: [{name: 'main', container: {image: 'alpine'}}]
             })
-        ],
-        uploads: [{status: 201, name: 'input', key: 'uploads/cwt-key'}]
+        ]
     });
     await page.goto('/cluster-workflow-templates/shared-job?sidePanel=submit');
     let dialog = page.getByRole('dialog', {name: 'job panel'});
-    await expect(dialog.getByText('Input artifacts', {exact: true})).toBeVisible();
-    await expect(dialog.locator('.artifacts-input')).toBeVisible();
+    await expect(dialog.getByText(/File uploads are not available for cluster workflow templates/)).toBeVisible();
+    await expect(dialog.locator('.artifacts-input')).toHaveCount(0);
     const message = dialog.getByLabel('Message (optional)');
     await message.fill('first attempt');
-    await dialog.locator('.artifacts-input input[type=file]').setInputFiles({name: 'input.txt', mimeType: 'text/plain', buffer: Buffer.from('cwt')});
-    await expect(dialog.getByText('Uploaded: uploads/cwt-key')).toBeVisible();
 
     await dialog.getByRole('button', {name: 'Close job panel'}).click();
     await expect(dialog).toBeHidden();
@@ -389,9 +386,8 @@ test('CWT submission resets state across opens and supports artifacts', async ({
     dialog = page.getByRole('dialog', {name: 'job panel'});
     await expect(dialog).toBeVisible();
     await expect(dialog.getByLabel('Message (optional)')).toHaveValue('');
-    await expect(dialog.getByText(/Uploaded:/)).toHaveCount(0);
-    await expect(dialog.getByText('Input artifacts', {exact: true})).toBeVisible();
-    await expect(dialog.locator('.artifacts-input')).toBeVisible();
+    await expect(dialog.getByText(/File uploads are not available for cluster workflow templates/)).toBeVisible();
+    await expect(dialog.locator('.artifacts-input')).toHaveCount(0);
 });
 
 test('workflow multi-select keeps every selected row for batch actions', async ({page}) => {
@@ -439,6 +435,9 @@ test('a failed batch action reports the failure without a false success toast', 
     await expect.poll(() => state.retries.length).toBe(2);
     await expect(page.locator('.notifications__toast--error').first()).toContainText('Unable to RETRY workflow: denied');
     await expect(page.locator('.notifications__toast--success')).toHaveCount(0);
+    await expect(page.locator('.workflows-toolbar__count')).toContainText('2 workflows selected');
+    await expect(checkbox('failed-one')).toBeChecked();
+    await expect(checkbox('failed-two')).toBeChecked();
 });
 
 test('details and logs load for a workflow without status or nodes', async ({page}) => {

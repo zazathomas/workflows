@@ -81,6 +81,16 @@ describe('RetryWorkflowPanel', () => {
 
         await waitFor(() => expect(retry).toHaveBeenCalledWith('wf', 'argo', {parameters: [], restartSuccessful: true, nodeFieldSelector: 'templateName=build'}));
     });
+
+    test('resets submitting state in finally when navigation does not unmount the panel', async () => {
+        const retry = jest.spyOn(services.workflows, 'retry').mockResolvedValue(workflow());
+        provide(<RetryWorkflowPanel workflow={workflow()} isArchived={false} isWorkflowInCluster={true} />);
+
+        const button = screen.getByRole('button', {name: 'Retry'});
+        fireEvent.click(button);
+        await waitFor(() => expect(retry).toHaveBeenCalledTimes(1));
+        await waitFor(() => expect(button).not.toBeDisabled());
+    });
 });
 
 describe('RetryWorkflowNode', () => {

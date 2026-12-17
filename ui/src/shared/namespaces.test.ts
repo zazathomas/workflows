@@ -10,15 +10,24 @@ describe('namespaces', () => {
         jest.restoreAllMocks();
     });
 
-    test('treats an empty current namespace as cleared so fallbacks apply', () => {
+    test('preserves empty string for All namespaces and falls back to user namespace only when cleared', () => {
         const onChange = jest.fn();
         nsUtils.setOnNamespaceChange(onChange);
         nsUtils.setUserNamespace('user-ns');
 
+        expect(nsUtils.getCurrentNamespace()).toBe('user-ns');
+
         nsUtils.setCurrentNamespace('selected');
         expect(nsUtils.getCurrentNamespace()).toBe('selected');
 
+        // Empty string explicitly selects All namespaces and must not snap back to userNamespace.
         nsUtils.setCurrentNamespace('');
+        expect(localStorage.getItem('current_namespace')).toBe('');
+        expect(nsUtils.getCurrentNamespace()).toBe('');
+        expect(onChange).toHaveBeenLastCalledWith('');
+        expect(nsUtils.getNamespaceWithDefault('')).toBe('user-ns');
+
+        nsUtils.setCurrentNamespace(undefined);
         expect(localStorage.getItem('current_namespace')).toBeNull();
         expect(nsUtils.getCurrentNamespace()).toBe('user-ns');
         expect(onChange).toHaveBeenLastCalledWith('user-ns');

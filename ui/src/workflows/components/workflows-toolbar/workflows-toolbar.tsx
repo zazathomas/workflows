@@ -16,7 +16,7 @@ interface WorkflowsToolbarProps {
     disabledActions: Actions.OperationDisabled;
     clearSelection: () => void;
     removeWorkflows?: (uids: string[]) => void;
-    loadWorkflows: () => void;
+    loadWorkflows?: () => void;
 }
 
 interface WorkflowsOperationResult {
@@ -105,7 +105,7 @@ export function WorkflowsToolbar(props: WorkflowsToolbarProps) {
                             });
                         }
                     }
-                    props.loadWorkflows();
+                    props.loadWorkflows?.();
                 },
                 disabled: () => false
             } as WorkflowsOperation;

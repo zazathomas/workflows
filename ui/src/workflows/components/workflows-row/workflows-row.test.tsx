@@ -1,4 +1,4 @@
-import {fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {NotificationType} from 'argo-ui/src/components/notifications/notifications';
 import * as React from 'react';
 import {MemoryRouter} from 'react-router-dom';
@@ -125,4 +125,20 @@ test('renders safely when the workflow has no status yet', () => {
     const chips = screen.getAllByText('Unknown').filter(element => element.classList.contains('phase-chip'));
     expect(chips).toHaveLength(2);
     expect(screen.getAllByText('-').length).toBeGreaterThan(0);
+});
+
+test('recomputes live duration on each Ticker tick for a Running workflow', () => {
+    jest.useFakeTimers();
+    try {
+        jest.setSystemTime(new Date('2026-01-01T00:00:05Z'));
+        renderRow(false, {status: {phase: 'Running', startedAt: '2026-01-01T00:00:00Z', finishedAt: null} as unknown as Workflow['status']});
+        expect(screen.getAllByText('5s').length).toBeGreaterThan(0);
+
+        act(() => {
+            jest.advanceTimersByTime(3000);
+        });
+        expect(screen.getAllByText('8s').length).toBeGreaterThan(0);
+    } finally {
+        jest.useRealTimers();
+    }
 });

@@ -175,7 +175,10 @@ export function SubmitWorkflowPanel(props: Props) {
     const querySearch = props.history.location.search;
     const prefillKeyRef = useRef<string>();
     useEffect(() => {
-        const key = `${props.kind}/${props.namespace}/${props.name}:${querySearch}`;
+        // ClusterWorkflowTemplate lets the user switch the target namespace inside the modal;
+        // keying by template identity rather than target namespace keeps their edits intact.
+        const scopeNamespace = props.kind === 'ClusterWorkflowTemplate' ? '' : props.namespace;
+        const key = `${props.kind}/${scopeNamespace}/${props.name}:${querySearch}`;
         if (prefillKeyRef.current === key) {
             return;
         }

@@ -136,6 +136,9 @@ export function parseMultiSelectAnswer(value: string, options?: string[]): strin
 
 /** Serialize multiselect choices, keeping plain comma-separated answers when unambiguous. */
 export function formatMultiSelectAnswer(values: string[], options?: string[]): string {
+    if (values.length === 0) {
+        return '';
+    }
     if (optionsMayContainCommas(options) || values.some(value => value.includes(','))) {
         return JSON.stringify(values);
     }

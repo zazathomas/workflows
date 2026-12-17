@@ -24,9 +24,9 @@ function readLocalStorage(key: string): string | undefined {
     }
 }
 
-function writeLocalStorage(key: string, value: string) {
+function writeLocalStorage(key: string, value: string | null | undefined, allowEmpty = false) {
     try {
-        if (value) {
+        if (allowEmpty ? value != null : Boolean(value)) {
             localStorage.setItem(key, value);
         } else {
             localStorage.removeItem(key);
@@ -53,12 +53,13 @@ export function getManagedNamespace() {
 }
 
 export function setCurrentNamespace(value: string) {
-    writeLocalStorage(currentNamespaceKey, value);
+    // Empty string represents "All namespaces"; only null/undefined clears the stored preference.
+    writeLocalStorage(currentNamespaceKey, value, true);
     onNamespaceChange(getCurrentNamespace());
 }
 
 export function getCurrentNamespace() {
-    return getManagedNamespace() || readLocalStorage(currentNamespaceKey) || getUserNamespace();
+    return getManagedNamespace() || (readLocalStorage(currentNamespaceKey) ?? getUserNamespace());
 }
 
 // return a namespace, favoring managed namespace when set

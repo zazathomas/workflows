@@ -425,4 +425,62 @@ describe('workflow service', () => {
         expect(remoteLogs).toHaveBeenCalledWith(remoteWorkflow, remoteWorkflow.status.nodes['node-remote'], '');
         expect(getClusterLogs).not.toHaveBeenCalled();
     });
+
+    test('isolates failing remote runner log streams in multi-remote workflows and avoids duplicating remote logs on archive fallback', async () => {
+        const multiRemoteWorkflow = {
+            ...workflow('multi-remote', 'builds', 'multi-uid'),
+            spec: {templates: [{name: 'remote', plugin: {runner: {pool: 'build'}}}]},
+            status: {
+                phase: 'Running',
+                nodes: {
+                    'remote-a': {id: 'remote-a', name: 'multi-remote.a', templateName: 'remote', type: 'Plugin', phase: 'Running'},
+                    'remote-b': {id: 'remote-b', name: 'multi-remote.b', templateName: 'remote', type: 'Plugin', phase: 'Running'}
+                }
+            }
+        } as unknown as Workflow;
+        jest.spyOn(service, 'get').mockResolvedValue(multiRemoteWorkflow);
+        jest.spyOn(RunnerFleetService, 'streamRemoteLogs').mockImplementation((_wf, node) =>
+            node.id === 'remote-a' ? throwError(() => new Error('broker unavailable')) : of({content: 'from remote-b', podName: 'b'})
+        );
+        const multiEntries = await firstValueFrom(service.getContainerLogs(multiRemoteWorkflow, '', undefined, 'main', '', false).pipe(toArray()));
+        expect(multiEntries.map(entry => entry.content)).toEqual(['from remote-b']);
+
+        const mixedCompletedWorkflow = {
+            ...workflow('mixed-done', 'builds', 'mixed-done-uid'),
+            spec: {templates: [{name: 'remote', plugin: {runner: {pool: 'build'}}}]},
+            status: {
+                phase: 'Succeeded',
+                nodes: {
+                    'pod-1': {id: 'pod-1', name: 'mixed-done.pod', type: 'Pod', phase: 'Succeeded', outputs: {artifacts: [{name: 'main-logs'}]}},
+                    'remote-1': {id: 'remote-1', name: 'mixed-done.remote', templateName: 'remote', type: 'Plugin', phase: 'Succeeded'}
+                }
+            }
+        } as unknown as Workflow;
+        jest.spyOn(service, 'get').mockResolvedValue(mixedCompletedWorkflow);
+        jest.spyOn(service, 'getContainerLogsFromArtifacts').mockReturnValue(throwError(() => new Error('archive error')));
+        jest.spyOn(service, 'getContainerLogsFromCluster').mockReturnValue(of({content: 'pod fallback', podName: 'pod-1'}));
+        const remoteStream = jest
+            .spyOn(RunnerFleetService, 'streamRemoteLogs')
+            .mockClear()
+            .mockReturnValue(of({content: 'remote once', podName: 'remote-1'}));
+
+        const mixedEntries = await firstValueFrom(service.getContainerLogs(mixedCompletedWorkflow, '', undefined, 'main', '', false).pipe(toArray()));
+        expect(mixedEntries.map(entry => entry.content)).toEqual(['pod fallback', 'remote once']);
+        expect(remoteStream).toHaveBeenCalledTimes(1);
+    });
+
+    test('preserves blank lines in archived logs when grep is empty', async () => {
+        const completedWorkflow = {
+            ...workflow('job', 'argo', 'uid'),
+            status: {
+                phase: 'Succeeded',
+                nodes: {
+                    'node-1': {id: 'node-1', phase: 'Succeeded', type: 'Pod', outputs: {artifacts: [{name: 'main-logs'}]}}
+                }
+            }
+        } as unknown as Workflow;
+        (requests.get as jest.Mock).mockClear().mockResolvedValue({text: 'first\n\nthird\n'});
+        const entries = await firstValueFrom(service.getContainerLogsFromArtifact(completedWorkflow, 'node-1', 'main', '', false).pipe(toArray()));
+        expect(entries.map(entry => entry.content)).toEqual(['first', '', 'third']);
+    });
 });

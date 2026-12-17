@@ -192,6 +192,7 @@ export function DynamicParametersInput(props: Props) {
             const resolvedLoading = {...loadingNames};
             results.forEach(result => {
                 if (result.aborted) {
+                    delete resolvedLoading[result.name];
                     return;
                 }
                 cache.current[result.name] = {
@@ -310,7 +311,7 @@ export function DynamicParametersInput(props: Props) {
                             <select
                                 id={inputId}
                                 className='argo-field'
-                                value={value}
+                                value={parameter.enum.includes(value) ? value : ''}
                                 aria-required={required}
                                 aria-describedby={parameter.description ? descriptionId : undefined}
                                 onChange={event => onParameterChange(parameter, event.target.value)}>

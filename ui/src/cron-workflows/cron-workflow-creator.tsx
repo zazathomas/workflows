@@ -1,5 +1,5 @@
 import * as React from 'react';
-import {useEffect, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 
 import {ErrorNotice} from '../shared/components/error-notice';
 import {ExampleManifests} from '../shared/components/example-manifests';
@@ -23,7 +23,8 @@ export function CronWorkflowCreator({onCreate, namespace}: {namespace: string; o
     } = useEditableObject(exampleCronWorkflow(nsUtils.getNamespaceWithDefault(namespace)));
     const [error, setError] = useState<Error>();
     const [isSubmitting, setIsSubmitting] = useState(false);
-    const targetNamespace = nsUtils.getNamespaceWithDefault(cronWorkflow?.metadata?.namespace || namespace);
+    const submittingRef = useRef(false);
+    const targetNamespace = nsUtils.getNamespaceWithDefault(cronWorkflow?.metadata?.namespace?.trim() || namespace);
 
     useEffect(() => {
         if (edited || !namespace || !cronWorkflow) return;
@@ -38,7 +39,16 @@ export function CronWorkflowCreator({onCreate, namespace}: {namespace: string; o
             <div className='console-creator-bar'>
                 <span className='console-form__pill console-form__pill--mono'>ns/{targetNamespace}</span>
                 <div className='console-creator-bar__actions'>
-                    <UploadButton onUpload={setCronWorkflow} onError={setError} />
+                    <UploadButton
+                        onUpload={(value: CronWorkflow) => {
+                            if (!value || typeof value !== 'object' || Array.isArray(value)) {
+                                setError(new Error('Uploaded manifest must be an object'));
+                                return;
+                            }
+                            setCronWorkflow({...value, metadata: value.metadata || {}, spec: value.spec || ({schedules: []} as CronWorkflow['spec'])});
+                        }}
+                        onError={setError}
+                    />
                     <button
                         type='button'
                         className='argo-button argo-button--base'
@@ -46,24 +56,26 @@ export function CronWorkflowCreator({onCreate, namespace}: {namespace: string; o
                         disabled={isSubmitting}
                         aria-busy={isSubmitting}
                         onClick={async () => {
-                            if (isSubmitting) return;
+                            if (submittingRef.current || isSubmitting) return;
                             const name = cronWorkflow?.metadata?.name?.trim();
                             if (!name) {
                                 setError(new Error('Cron workflow name is required'));
                                 return;
                             }
+                            submittingRef.current = true;
                             setIsSubmitting(true);
                             setError(undefined);
                             try {
-                                const createNamespace = nsUtils.getNamespaceWithDefault(cronWorkflow?.metadata?.namespace || namespace);
+                                const createNamespace = nsUtils.getNamespaceWithDefault(cronWorkflow?.metadata?.namespace?.trim() || namespace);
                                 const newCronWorkflow = await services.cronWorkflows.create(
-                                    {...cronWorkflow, metadata: {...(cronWorkflow?.metadata || {}), name, namespace: cronWorkflow?.metadata?.namespace || createNamespace}},
+                                    {...cronWorkflow, metadata: {...(cronWorkflow?.metadata || {}), name, namespace: cronWorkflow?.metadata?.namespace?.trim() || createNamespace}},
                                     createNamespace
                                 );
                                 onCreate(newCronWorkflow);
                             } catch (err) {
                                 setError(err);
                             } finally {
+                                submittingRef.current = false;
                                 setIsSubmitting(false);
                             }
                         }}>

@@ -78,6 +78,9 @@ describe('survey', () => {
             expect(parseMultiSelectAnswer(encoded, question.options)).toEqual(['a,b', 'c']);
             expect(validateSurveyAnswer(question, encoded)).toBeUndefined();
             expect(validateSurveyAnswer(question, 'a,b')).toBeUndefined();
+            expect(formatMultiSelectAnswer([], question.options)).toBe('');
+            expect(validateSurveyAnswer(question, formatMultiSelectAnswer([], question.options))).toBeUndefined();
+            expect(validateSurveyAnswer({...question, required: true}, formatMultiSelectAnswer([], question.options))).toBe('tags is required');
             expect(formatMultiSelectAnswer(['a', 'b'], ['a', 'b'])).toBe('a,b');
             expect(parseMultiSelectAnswer('a,b', ['a', 'b'])).toEqual(['a', 'b']);
         });

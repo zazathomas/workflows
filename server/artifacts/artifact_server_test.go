@@ -1082,6 +1082,55 @@ func TestArtifactServer_MissingArtifactIsNotFoundWithoutStatusLeak(t *testing.T)
 	assert.Equal(t, http.StatusNotFound, recorder.Result().StatusCode)
 }
 
+type failingMidStreamReader struct {
+	sent bool
+}
+
+func (r *failingMidStreamReader) Read(p []byte) (int, error) {
+	if !r.sent {
+		r.sent = true
+		return copy(p, "partial-bytes"), nil
+	}
+	return 0, errors.New("broken pipe")
+}
+
+func (r *failingMidStreamReader) Close() error { return nil }
+
+type failingStreamDriver struct {
+	fakeArtifactDriver
+}
+
+func (d *failingStreamDriver) OpenStream(context.Context, *wfv1.Artifact) (io.ReadCloser, error) {
+	return &failingMidStreamReader{}, nil
+}
+
+func TestArtifactServer_MidStreamErrorDoesNotAppendErrorBody(t *testing.T) {
+	s := newServer(t)
+	s.artDriverFactory = func(context.Context, *wfv1.Artifact, resource.Interface) (artifactscommon.ArtifactDriver, error) {
+		return &failingStreamDriver{}, nil
+	}
+	recorder := httptest.NewRecorder()
+	s.GetOutputArtifact(recorder, &http.Request{URL: mustParse("/artifacts/my-ns/my-wf/my-node-1/my-s3-artifact")})
+	assert.Equal(t, http.StatusOK, recorder.Result().StatusCode)
+	assert.Equal(t, "partial-bytes", recorder.Body.String())
+	assert.NotContains(t, recorder.Body.String(), "Internal Server Error")
+}
+
+func TestArtifactServer_GetArtifactFileMissingWorkflowIsNotFound(t *testing.T) {
+	s := newServer(t)
+	recorder := httptest.NewRecorder()
+	s.GetArtifactFile(recorder, &http.Request{URL: mustParse("/artifact-files/my-ns/workflows/no-such-wf/my-node-1/outputs/my-s3-artifact")})
+	assert.Equal(t, http.StatusNotFound, recorder.Result().StatusCode)
+}
+
+func TestRedirectLocationPreservesEscapedPathAndQuery(t *testing.T) {
+	assert.Equal(
+		t,
+		"/artifact-files/my-ns/workflows/my-wf/my-node-1/outputs/dir%20with%3Fchars/?download=1",
+		redirectLocation(mustParse("/artifact-files/my-ns/workflows/my-wf/my-node-1/outputs/dir%20with%3Fchars?download=1"), "/"),
+	)
+}
+
 func newArchivedArtifactServer(t *testing.T, wf *wfv1.Workflow, h hydrator.Interface) *ArtifactServer {
 	t.Helper()
 	gatekeeper := &authmocks.Gatekeeper{}

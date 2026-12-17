@@ -60,12 +60,11 @@ function WorkflowsRowImpl(props: WorkflowsRowProps) {
 
     function renderDuration() {
         const status = wf.status;
-        const duration = status ? wfDuration(status) : 0;
         // Only tick live runs; completed/archived runs have an immutable duration.
         if (status?.phase === 'Running' || status?.phase === 'Pending') {
-            return <Ticker>{() => <DurationPanel phase={status.phase} duration={duration} estimatedDuration={status.estimatedDuration} />}</Ticker>;
+            return <Ticker>{() => <DurationPanel phase={status.phase} duration={wfDuration(status)} estimatedDuration={status.estimatedDuration} />}</Ticker>;
         }
-        return <DurationPanel phase={status?.phase} duration={duration} estimatedDuration={status?.estimatedDuration} />;
+        return <DurationPanel phase={status?.phase} duration={status ? wfDuration(status) : 0} estimatedDuration={status?.estimatedDuration} />;
     }
 
     // A run without a phase yet reads as unknown rather than as an empty chip.

@@ -126,6 +126,8 @@ export function TagsInput(props: TagsInputProps) {
                         }}
                         onBlur={e => {
                             sublistRequest.current++;
+                            setSubTagsActive(false);
+                            setSubTags([]);
                             inputProps.onBlur?.(e);
                             setFocused(false);
                         }}

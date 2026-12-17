@@ -515,7 +515,6 @@ export function WorkflowsList({match, location, history}: RouteComponentProps<an
                 clearSelection={clearSelectedWorkflows}
                 removeWorkflows={removeSelectedWorkflows}
                 disabledActions={batchActionDisabled}
-                loadWorkflows={clearSelectedWorkflows}
             />
             <div className={`workflows-list__body ${selectedWorkflows.size === 0 ? '' : 'pt-60'}`}>
                 <div className='workflows-list__controls'>

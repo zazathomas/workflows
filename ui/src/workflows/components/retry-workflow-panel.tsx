@@ -51,8 +51,9 @@ export function RetryWorkflowPanel(props: Props) {
             showReplaceWarning(notifications, submitted);
             navigation.goto(uiUrl(`workflows/${submitted.metadata.namespace}/${submitted.metadata.name}#`));
         } catch (err) {
-            submittingRef.current = false;
             setError(err);
+        } finally {
+            submittingRef.current = false;
             setIsSubmitting(false);
         }
     }

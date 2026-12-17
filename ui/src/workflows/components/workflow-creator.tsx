@@ -228,7 +228,16 @@ export function WorkflowCreator({namespace, onCreate, onCancel, history}: {names
                             <i className='fa fa-arrow-left' aria-hidden='true' /> Back
                         </button>
                         <div className='console-creator-bar__actions'>
-                            <UploadButton onUpload={setWorkflow} onError={setError} />
+                            <UploadButton
+                                onUpload={(value: Workflow) => {
+                                    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+                                        setError(new Error('Uploaded manifest must be an object'));
+                                        return;
+                                    }
+                                    setWorkflow({...value, metadata: value.metadata || {}, spec: value.spec || ({templates: []} as Workflow['spec'])});
+                                }}
+                                onError={setError}
+                            />
                             <button
                                 type='button'
                                 style={{marginBottom: 2, marginRight: 2}}
@@ -241,7 +250,8 @@ export function WorkflowCreator({namespace, onCreate, onCancel, history}: {names
                                     setIsSubmitting(true);
                                     setError(undefined);
                                     try {
-                                        const newWorkflow = await services.workflows.create(workflow, nsUtils.getNamespaceWithDefault(workflow?.metadata?.namespace));
+                                        const targetNs = nsUtils.getNamespaceWithDefault(workflow?.metadata?.namespace?.trim() || namespace);
+                                        const newWorkflow = await services.workflows.create(workflow, targetNs);
                                         showReplaceWarning(notifications, newWorkflow);
                                         onCreate(newWorkflow);
                                     } catch (err) {

@@ -1,5 +1,5 @@
 import {uiUrl} from '../base';
-import requests from './requests';
+import requests, {buildUnauthorizedLoginUrl, redirectToLoginOnUnauthorized, resetLoginRedirectState} from './requests';
 
 class MockEventSource {
     static readonly CONNECTING = 0;
@@ -35,6 +35,8 @@ describe('requests.loadEventSource', () => {
     afterEach(() => {
         base.remove();
         globalThis.EventSource = originalEventSource;
+        resetLoginRedirectState();
+        jest.useRealTimers();
     });
 
     test.each([
@@ -49,15 +51,11 @@ describe('requests.loadEventSource', () => {
         expect(MockEventSource.instances[0].close).toHaveBeenCalled();
     });
 
-    test('keeps the stream alive across transient CONNECTING errors and errors when closed', () => {
+    test('errors and closes on CONNECTING disconnects so callers can relist or stop completed streams', () => {
         const next = jest.fn();
         const error = jest.fn();
         const subscription = requests.loadEventSource('api/v1/workflows').subscribe({next, error});
         const eventSource = MockEventSource.instances[0];
-
-        eventSource.onerror();
-        expect(error).not.toHaveBeenCalled();
-        expect(eventSource.close).not.toHaveBeenCalled();
 
         eventSource.readyState = MockEventSource.OPEN;
         eventSource.onopen();
@@ -65,10 +63,64 @@ describe('requests.loadEventSource', () => {
         expect(next).toHaveBeenCalledWith(null);
         expect(next).toHaveBeenCalledWith('line');
 
+        // SSE EOF and network disconnects transition EventSource to CONNECTING.
+        eventSource.readyState = MockEventSource.CONNECTING;
+        eventSource.onerror();
+        expect(error).toHaveBeenCalledWith(expect.objectContaining({message: 'Failed to connect to /argo/api/v1/workflows'}));
+        expect(eventSource.close).toHaveBeenCalledTimes(1);
+
+        // Late callbacks after teardown must be ignored.
+        eventSource.onmessage({data: 'stale'});
+        expect(next).toHaveBeenCalledTimes(2);
+        subscription.unsubscribe();
+    });
+
+    test('errors and closes when EventSource is CLOSED', () => {
+        const error = jest.fn();
+        const subscription = requests.loadEventSource('api/v1/workflows').subscribe({error});
+        const eventSource = MockEventSource.instances[0];
+
         eventSource.readyState = MockEventSource.CLOSED;
         eventSource.onerror();
         expect(error).toHaveBeenCalledWith(expect.objectContaining({message: 'Connection closed to /argo/api/v1/workflows'}));
+        expect(eventSource.close).toHaveBeenCalledTimes(1);
         subscription.unsubscribe();
-        expect(eventSource.close).toHaveBeenCalled();
+    });
+});
+
+describe('requests unauthorized redirect', () => {
+    let base: HTMLBaseElement;
+
+    beforeEach(() => {
+        resetLoginRedirectState();
+        base = document.createElement('base');
+        base.setAttribute('href', '/argo/');
+        document.head.appendChild(base);
+    });
+
+    afterEach(() => {
+        base.remove();
+        resetLoginRedirectState();
+        jest.useRealTimers();
+    });
+
+    test('skips login routes but still redirects workflows named login', () => {
+        expect(buildUnauthorizedLoginUrl({pathname: '/argo/login', search: ''})).toBeNull();
+        expect(buildUnauthorizedLoginUrl({pathname: '/argo/login/', search: ''})).toBeNull();
+        expect(buildUnauthorizedLoginUrl({pathname: '/argo/workflows/default/login', search: '?tab=summary'})).toBe(
+            '/argo/login?redirect=%2Fargo%2Fworkflows%2Fdefault%2Flogin%3Ftab%3Dsummary'
+        );
+    });
+
+    test('deduplicates concurrent redirects and resets after timeout', () => {
+        jest.useFakeTimers();
+        const navigate = jest.fn();
+        expect(redirectToLoginOnUnauthorized(navigate)).toBe(true);
+        expect(redirectToLoginOnUnauthorized(navigate)).toBe(false);
+        expect(navigate).toHaveBeenCalledTimes(1);
+
+        jest.advanceTimersByTime(5000);
+        expect(redirectToLoginOnUnauthorized(navigate)).toBe(true);
+        expect(navigate).toHaveBeenCalledTimes(2);
     });
 });

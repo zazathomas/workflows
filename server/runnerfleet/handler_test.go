@@ -965,15 +965,40 @@ func TestLogHubBoundsBufferedData(t *testing.T) {
 	s := &sharedLogStream{notify: make(chan struct{})}
 	old := strings.Repeat("a", 100)
 	chunk := strings.Repeat("b", maxLogBufferBytes-50)
+	tail := "final-line\n"
+
 	s.mu.Lock()
 	s.appendDataLocked([]byte(old))
+	s.mu.Unlock()
+	first, gen, pos, rewound, _, _ := s.snapshot(0, 0)
+	require.False(t, rewound)
+	require.Equal(t, old, string(first))
+	require.EqualValues(t, 100, pos)
+
+	s.mu.Lock()
 	s.appendDataLocked([]byte(chunk))
 	s.mu.Unlock()
 	require.Len(t, s.data, maxLogBufferBytes)
-	assert.EqualValues(t, 1, s.generation)
+	assert.EqualValues(t, 0, s.generation)
+	assert.EqualValues(t, 50, s.baseOffset)
 	assert.Equal(t, old[50:]+chunk, string(s.data))
-	_, _, _, rewound, _, _ := s.snapshot(0, 10)
-	assert.True(t, rewound, "trimming the buffer must make existing viewers rewind")
+
+	// A caught-up viewer receives only the new bytes without rewinding or duplicating the 1 MiB buffer.
+	second, gen, pos, rewound, _, _ := s.snapshot(gen, pos)
+	assert.False(t, rewound, "a caught-up viewer must not rewind on buffer trim")
+	assert.Equal(t, chunk, string(second))
+
+	s.mu.Lock()
+	s.appendDataLocked([]byte(tail))
+	s.mu.Unlock()
+	third, _, _, rewound, _, _ := s.snapshot(gen, pos)
+	assert.False(t, rewound)
+	assert.Equal(t, tail, string(third))
+
+	// A viewer whose cursor fell behind baseOffset rewinds to the retained tail.
+	lagged, _, _, rewound, _, _ := s.snapshot(0, 10)
+	assert.True(t, rewound, "a lagging viewer behind baseOffset must rewind")
+	assert.Len(t, lagged, maxLogBufferBytes)
 
 	s = &sharedLogStream{notify: make(chan struct{})}
 	big := strings.Repeat("c", maxLogBufferBytes+25)
@@ -981,8 +1006,11 @@ func TestLogHubBoundsBufferedData(t *testing.T) {
 	s.appendDataLocked([]byte(big))
 	s.mu.Unlock()
 	require.Len(t, s.data, maxLogBufferBytes)
-	assert.EqualValues(t, 1, s.generation)
+	assert.EqualValues(t, 0, s.generation)
+	assert.EqualValues(t, 25, s.baseOffset)
 	assert.Equal(t, big[25:], string(s.data))
+	_, _, _, rewound, _, _ = s.snapshot(0, 0)
+	assert.True(t, rewound, "dropping bytes ahead of offset 0 must rewind offset-0 viewers")
 }
 
 // TestStreamRemoteLogsBacksOffEmptyPolls covers P2: while the broker has nothing new

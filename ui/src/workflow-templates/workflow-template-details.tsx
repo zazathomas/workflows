@@ -229,7 +229,7 @@ export function WorkflowTemplateDetails({history, location, match}: RouteCompone
             </>
             {template && (
                 <AccessibleSlidingPanel
-                    isShown={!!sidePanel}
+                    isShown={sidePanel === 'submit' || sidePanel === 'share' || sidePanel === 'trigger'}
                     variant={sidePanel === 'submit' ? 'modal' : 'drawer'}
                     size={sidePanel === 'submit' ? 'lg' : 'md'}
                     onClose={() => setSidePanel(undefined)}

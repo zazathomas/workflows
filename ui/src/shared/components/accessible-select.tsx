@@ -60,7 +60,7 @@ export function Select(props: SelectProps) {
             id={props.id}
             aria-label={props.ariaLabel}
             className='argo-field'
-            value={value}
+            value={matched ? value : ''}
             onChange={event => {
                 const selected = options.find(option => option.value === event.target.value);
                 if (props.onChange) {

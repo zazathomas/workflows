@@ -219,4 +219,38 @@ describe('DynamicParametersInput', () => {
         expect(await findByRole('alert')).toHaveTextContent('source unavailable');
         expect(await findByRole('textbox')).toBeInTheDocument();
     });
+
+    it('clears the loading state when a source request aborts without an effect re-run', async () => {
+        const abortError = new Error('The operation was aborted');
+        abortError.name = 'AbortError';
+        jest.spyOn(services.parameterOptions, 'get').mockRejectedValueOnce(abortError);
+
+        const {queryByRole, queryByText} = render(
+            <DynamicParametersInput
+                namespace='argo'
+                templateKind='WorkflowTemplate'
+                templateName='sample'
+                parameters={[{name: 'repository'}]}
+                sources={{repository: {url: 'https://example.test/repositories'}}}
+                onChange={() => undefined}
+            />
+        );
+
+        await waitFor(() => expect(queryByText('Loading options...')).not.toBeInTheDocument());
+        expect(queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('falls back to empty selection when an enum value is not in the enum list', () => {
+        const {getByLabelText} = render(
+            <DynamicParametersInput
+                namespace='argo'
+                templateKind='WorkflowTemplate'
+                templateName='sample'
+                parameters={[{name: 'region', value: 'stale', enum: ['eu', 'us']}]}
+                sources={{}}
+                onChange={() => undefined}
+            />
+        );
+        expect(getByLabelText(/region/)).toHaveValue('');
+    });
 });

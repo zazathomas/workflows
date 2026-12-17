@@ -163,7 +163,7 @@ export function AccessibleSlidingPanel({
 
         dialog.addEventListener('close', handleClose);
         dialog.addEventListener('cancel', handleCancel);
-        const detachBackdrop = attachBackdropDismissFallback(dialog, handleClose);
+        const detachBackdrop = attachBackdropDismissFallback(dialog, handleClose, () => openPanels[openPanels.length - 1]?.dialog === dialog);
 
         return () => {
             detachBackdrop();
@@ -171,6 +171,9 @@ export function AccessibleSlidingPanel({
             dialog.removeEventListener('cancel', handleCancel);
             if (native && dialog.open) {
                 dialog.close();
+            } else if (!native) {
+                dialog.removeAttribute('open');
+                dialog.removeAttribute('aria-modal');
             }
             const index = openPanels.indexOf(panel);
             const wasTop = index !== -1 && index === openPanels.length - 1;
@@ -194,6 +197,9 @@ export function AccessibleSlidingPanel({
         }
         const native = typeof dialog.showModal === 'function';
         const handleKeyDown = (event: KeyboardEvent) => {
+            if (openPanels[openPanels.length - 1]?.dialog !== dialog) {
+                return;
+            }
             if (!native && event.key === 'Escape') {
                 event.preventDefault();
                 event.stopPropagation();

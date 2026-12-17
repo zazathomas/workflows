@@ -142,7 +142,10 @@ describe('WorkflowTemplateCreator', () => {
         const nameInput = screen.getAllByRole('textbox')[0];
         fireEvent.change(nameInput, {target: {value: 'deploy'}});
         const createButton = screen.getByRole('button', {name: /Create/});
-        fireEvent.click(createButton);
+        // Two clicks in the same tick before React re-renders must still create once.
+        createButton.click();
+        createButton.click();
+        expect(createSpy).toHaveBeenCalledTimes(1);
         await waitFor(() => expect(createButton).toBeDisabled());
         fireEvent.click(createButton);
         expect(createSpy).toHaveBeenCalledTimes(1);
@@ -162,7 +165,9 @@ describe('ClusterWorkflowTemplateCreator', () => {
 
         fireEvent.change(screen.getAllByRole('textbox')[0], {target: {value: 'shared'}});
         const createButton = screen.getByRole('button', {name: /Create/});
-        fireEvent.click(createButton);
+        createButton.click();
+        createButton.click();
+        expect(createSpy).toHaveBeenCalledTimes(1);
         await waitFor(() => expect(createButton).toBeDisabled());
         fireEvent.click(createButton);
         expect(createSpy).toHaveBeenCalledTimes(1);

@@ -31,4 +31,35 @@ describe('RetryObservable', () => {
         expect(watch).toHaveBeenNthCalledWith(2, 'latest');
         retry.stop();
     });
+
+    it('grows reconnect backoff between failures and resets it after an event or stop', () => {
+        jest.useFakeTimers();
+        const streams = Array.from({length: 6}, () => new Subject<string>());
+        let call = 0;
+        const watch = jest.fn(() => streams[call++]);
+        const retry = new RetryObservable(watch, jest.fn(), jest.fn(), jest.fn());
+
+        retry.start('v1');
+        streams[0].error(new Error('first'));
+        jest.advanceTimersByTime(3000);
+        expect(watch).toHaveBeenCalledTimes(2);
+
+        streams[1].error(new Error('second'));
+        jest.advanceTimersByTime(4499);
+        expect(watch).toHaveBeenCalledTimes(2);
+        jest.advanceTimersByTime(1);
+        expect(watch).toHaveBeenCalledTimes(3);
+
+        streams[2].next('event');
+        streams[2].error(new Error('third'));
+        jest.advanceTimersByTime(3000);
+        expect(watch).toHaveBeenCalledTimes(4);
+
+        retry.stop();
+        retry.start('v1');
+        streams[4].error(new Error('fourth'));
+        jest.advanceTimersByTime(3000);
+        expect(watch).toHaveBeenCalledTimes(6);
+        retry.stop();
+    });
 });

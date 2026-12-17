@@ -587,6 +587,34 @@ describe('SubmitWorkflowPanel', () => {
         expect(screen.getByRole('button', {name: 'Run job'})).not.toBeDisabled();
         expect(screen.getByRole('button', {name: 'Run job'})).not.toHaveAttribute('aria-busy', 'true');
     });
+
+    it('keeps user edits when changing target namespace on a ClusterWorkflowTemplate with query prefill', () => {
+        const history = createMemoryHistory({initialEntries: ['/cluster-workflow-templates/shared?parameters[message]=from-url']});
+        const context = {navigation: {goto: jest.fn()}, popup: {}, notifications: {show: jest.fn()}, history} as any;
+        const panel = (namespace: string) => (
+            <Context.Provider value={context}>
+                <SubmitWorkflowPanel
+                    kind='ClusterWorkflowTemplate'
+                    namespace={namespace}
+                    onNamespaceChange={jest.fn()}
+                    name='shared'
+                    entrypoint='main'
+                    templates={[]}
+                    workflowParameters={[{name: 'message', value: 'default'}]}
+                    history={history}
+                />
+            </Context.Provider>
+        );
+        const {rerender} = render(panel('argo'));
+        const input = screen.getByLabelText(/message/) as HTMLTextAreaElement;
+        expect(input).toHaveValue('from-url');
+
+        fireEvent.change(input, {target: {value: 'user-edited'}});
+        expect(input).toHaveValue('user-edited');
+
+        rerender(panel('team-b'));
+        expect(screen.getByLabelText(/message/)).toHaveValue('user-edited');
+    });
 });
 
 describe('replaceWarning', () => {

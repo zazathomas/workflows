@@ -839,7 +839,7 @@ func (h *Handler) handleRemoteNode(w http.ResponseWriter, r *http.Request, histo
 	var (
 		pending []byte
 		gen     uint64
-		pos     int
+		pos     int64
 	)
 
 	emitLine := func(line []byte) bool {

@@ -382,7 +382,7 @@ func (a *ArtifactServer) GetArtifactFile(w http.ResponseWriter, r *http.Request)
 
 		wf, err = a.getWorkflowAndValidate(ctx, namespace, workflowName)
 		if err != nil {
-			a.serverInternalError(ctx, err, w)
+			a.httpFromError(ctx, err, w)
 			return
 		}
 	case "archived-workflows":
@@ -824,12 +824,14 @@ func (a *ArtifactServer) returnArtifact(ctx context.Context, w http.ResponseWrit
 	w.Header().Add("Content-Type", mime.TypeByExtension(path.Ext(key)))
 	a.setSecurityHeaders(w)
 
+	w.WriteHeader(http.StatusOK)
+
 	_, err = io.Copy(w, stream)
 	if err != nil {
+		// Response headers and status have already been committed; log the error
+		// instead of returning one that would append an HTTP error body to the stream.
 		logger.WithError(err).Error(ctx, "Failed to stream artifact")
-		return errors.New("failed to stream artifact")
 	}
-	w.WriteHeader(http.StatusOK)
 	return nil
 }
 
@@ -914,9 +916,9 @@ func relativeObjectPath(object, key string) (string, bool) {
 	return rel, true
 }
 
-// redirectLocation builds a redirect target that preserves the query string.
+// redirectLocation builds a redirect target that preserves path escaping and the query string.
 func redirectLocation(u *url.URL, suffix string) string {
-	location := u.Path + suffix
+	location := u.EscapedPath() + suffix
 	if u.RawQuery != "" {
 		location += "?" + u.RawQuery
 	}

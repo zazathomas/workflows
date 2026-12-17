@@ -5,6 +5,42 @@ import {SuperAgentRequest} from 'superagent';
 import {apiUrl, uiUrl, uiUrlWithParams} from '../base';
 
 let redirectingToLogin = false;
+let redirectResetTimer: ReturnType<typeof setTimeout> | undefined;
+
+export function buildUnauthorizedLoginUrl(loc: Pick<Location, 'pathname' | 'search'> = document.location): string | null {
+    const path = loc?.pathname || '';
+    const loginPath = uiUrl('login');
+    const normalizedLoginPath = loginPath.startsWith('/') ? loginPath : '/' + loginPath;
+    if (path === normalizedLoginPath || path === normalizedLoginPath + '/') {
+        return null;
+    }
+    const params = new URLSearchParams({
+        redirect: path + (loc?.search || '')
+    });
+    return uiUrlWithParams('login', params);
+}
+
+export function redirectToLoginOnUnauthorized(navigate: (url: string) => void = url => (document.location.href = url)): boolean {
+    const target = buildUnauthorizedLoginUrl();
+    if (!target || redirectingToLogin) {
+        return false;
+    }
+    redirectingToLogin = true;
+    clearTimeout(redirectResetTimer);
+    redirectResetTimer = setTimeout(() => {
+        redirectingToLogin = false;
+        redirectResetTimer = undefined;
+    }, 5000);
+    (redirectResetTimer as any)?.unref?.();
+    navigate(target);
+    return true;
+}
+
+export function resetLoginRedirectState() {
+    redirectingToLogin = false;
+    clearTimeout(redirectResetTimer);
+    redirectResetTimer = undefined;
+}
 
 function auth(req: SuperAgentRequest) {
     return req.on('error', handle);
@@ -18,20 +54,7 @@ function handle(err: any) {
     if (err.aborted || err.code === 'ECONNABORTED' || err.name === 'AbortError') {
         return;
     }
-    const path = document.location?.pathname || '';
-    const loginPath = uiUrl('login');
-    const normalizedLoginPath = loginPath.startsWith('/') ? loginPath : '/' + loginPath;
-    if (path === normalizedLoginPath || path === normalizedLoginPath + '/' || path.endsWith('/login')) {
-        return;
-    }
-    if (redirectingToLogin) {
-        return;
-    }
-    redirectingToLogin = true;
-    const params = new URLSearchParams({
-        redirect: path + document.location.search
-    });
-    document.location.href = uiUrlWithParams('login', params);
+    redirectToLoginOnUnauthorized();
 }
 
 function eventSourceUrl(url: string): string {
@@ -81,25 +104,33 @@ export default {
             };
             eventSource.onerror = () => {
                 if (closed) return;
+                closed = true;
+                let error: Error;
                 switch (eventSource.readyState) {
                     case EventSource.CONNECTING:
-                        // The browser retries a transient disconnect itself; keep the
-                        // stream alive until it closes or fails permanently.
-                        return;
+                        // Surface disconnects and HTTP 200 SSE EOFs to the subscriber so
+                        // ListWatch can relist, RetryWatch can resume from its latest
+                        // resourceVersion, and pod log streams can stop or fall back.
+                        error = new Error('Failed to connect to ' + targetUrl);
+                        break;
                     case EventSource.OPEN:
-                        observer.error(new Error('Error in open connection to ' + targetUrl));
+                        error = new Error('Error in open connection to ' + targetUrl);
                         break;
                     case EventSource.CLOSED:
-                        observer.error(new Error('Connection closed to ' + targetUrl));
+                        error = new Error('Connection closed to ' + targetUrl);
                         break;
                     default:
-                        observer.error(new Error('Unknown error with ' + targetUrl));
+                        error = new Error('Unknown error with ' + targetUrl);
                 }
+                eventSource.close();
+                observer.error(error);
             };
 
             return () => {
-                closed = true;
-                eventSource.close();
+                if (!closed) {
+                    closed = true;
+                    eventSource.close();
+                }
             };
         });
     }

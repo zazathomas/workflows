@@ -163,3 +163,17 @@ test('WorkflowEditor guards missing metadata and spec', () => {
     fireEvent.click(screen.getByRole('tab', {name: 'MetaData'}));
     expect(screen.getByLabelText('Name')).toBeInTheDocument();
 });
+
+test('falls back to the creator namespace prop when workflow metadata has no namespace', async () => {
+    mockTemplateLists();
+    const create = jest.spyOn(services.workflows, 'create').mockResolvedValue({metadata: {namespace: 'team-x', name: 'created'}} as any);
+    renderCreator({namespace: 'team-x'});
+
+    fireEvent.click(screen.getByRole('button', {name: /Use the full workflow editor/i}));
+    const editor = (await screen.findByTestId('editor')) as HTMLTextAreaElement;
+    fireEvent.change(editor, {target: {value: 'apiVersion: argoproj.io/v1alpha1\nkind: Workflow\nmetadata:\n  generateName: demo-\nspec:\n  templates: []\n'}});
+    fireEvent.click(screen.getByRole('button', {name: 'Create'}));
+
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create.mock.calls[0][1]).toBe('team-x');
+});

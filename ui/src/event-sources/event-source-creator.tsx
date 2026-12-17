@@ -1,5 +1,5 @@
 import * as React from 'react';
-import {useEffect, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 
 import {ErrorNotice} from '../shared/components/error-notice';
 import {UploadButton} from '../shared/components/upload-button';
@@ -22,7 +22,8 @@ export function EventSourceCreator({onCreate, namespace}: {namespace: string; on
     } = useEditableObject(exampleEventSource(nsUtils.getNamespaceWithDefault(namespace)));
     const [error, setError] = useState<Error>();
     const [isSubmitting, setIsSubmitting] = useState(false);
-    const targetNamespace = nsUtils.getNamespaceWithDefault(eventSource?.metadata?.namespace || namespace);
+    const submittingRef = useRef(false);
+    const targetNamespace = nsUtils.getNamespaceWithDefault(eventSource?.metadata?.namespace?.trim() || namespace);
 
     useEffect(() => {
         if (edited || !namespace || !eventSource) return;
@@ -39,7 +40,7 @@ export function EventSourceCreator({onCreate, namespace}: {namespace: string; on
                 <div className='console-creator-bar__actions'>
                     <UploadButton
                         onUpload={(value: EventSource) => {
-                            if (!value || typeof value !== 'object') {
+                            if (!value || typeof value !== 'object' || Array.isArray(value)) {
                                 setError(new Error('Uploaded manifest must be an object'));
                                 return;
                             }
@@ -54,24 +55,26 @@ export function EventSourceCreator({onCreate, namespace}: {namespace: string; on
                         disabled={isSubmitting}
                         aria-busy={isSubmitting}
                         onClick={async () => {
-                            if (isSubmitting) return;
+                            if (submittingRef.current || isSubmitting) return;
                             const name = eventSource?.metadata?.name?.trim();
                             if (!name) {
                                 setError(new Error('Event source name is required'));
                                 return;
                             }
+                            submittingRef.current = true;
                             setIsSubmitting(true);
                             setError(undefined);
                             try {
-                                const createNamespace = nsUtils.getNamespaceWithDefault(eventSource?.metadata?.namespace || namespace);
+                                const createNamespace = nsUtils.getNamespaceWithDefault(eventSource?.metadata?.namespace?.trim() || namespace);
                                 const newEventSource = await services.eventSource.create(
-                                    {...eventSource, metadata: {...(eventSource?.metadata || {}), name, namespace: eventSource?.metadata?.namespace || createNamespace}},
+                                    {...eventSource, metadata: {...(eventSource?.metadata || {}), name, namespace: eventSource?.metadata?.namespace?.trim() || createNamespace}},
                                     createNamespace
                                 );
                                 onCreate(newEventSource);
                             } catch (err) {
                                 setError(err);
                             } finally {
+                                submittingRef.current = false;
                                 setIsSubmitting(false);
                             }
                         }}>

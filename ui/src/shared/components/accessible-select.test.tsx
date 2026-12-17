@@ -16,6 +16,7 @@ describe('Select', () => {
         rerender(<Select value='' options={['alpha', 'beta']} />);
         expect(select).toHaveValue('');
         rerender(<Select value='missing' options={['alpha', 'beta']} />);
+        expect(select).toHaveValue('');
         expect(container.querySelector('option[value=""]')).toBeTruthy();
     });
 

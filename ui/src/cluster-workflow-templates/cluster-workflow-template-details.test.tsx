@@ -79,7 +79,7 @@ afterEach(() => {
     jest.restoreAllMocks();
 });
 
-test('mounts SubmitWorkflowPanel only when Submit is open and passes workflow artifacts', async () => {
+test('mounts SubmitWorkflowPanel only when Submit is open and omits unsupported CWT artifact uploads', async () => {
     jest.spyOn(services.clusterWorkflowTemplate, 'get').mockResolvedValue(makeTemplate());
     renderDetails();
     await screen.findByRole('tab', {name: 'Manifest'});
@@ -90,7 +90,8 @@ test('mounts SubmitWorkflowPanel only when Submit is open and passes workflow ar
     expect(panel).toHaveAttribute('data-kind', 'ClusterWorkflowTemplate');
     expect(panel).toHaveAttribute('data-namespace', 'argo');
     expect(panel).toHaveAttribute('data-name', 'shared');
-    expect(JSON.parse(panel.getAttribute('data-artifacts') || '[]')).toEqual([{name: 'input', path: '/tmp/input'}]);
+    expect(panel.getAttribute('data-artifacts')).toBeNull();
+    expect(screen.getByRole('note')).toHaveTextContent('File uploads are not available for cluster workflow templates');
 
     fireEvent.click(screen.getByRole('button', {name: 'Close job panel'}));
     expect(screen.queryByTestId('submit-panel')).not.toBeInTheDocument();
@@ -165,12 +166,13 @@ test('keeps a template load error and removes the duplicate error notice', async
     expect(screen.getAllByRole('alert')).toHaveLength(1);
 });
 
-test('shows the zero state for an empty workflow list and refetches when namespace changes', async () => {
+test('shows the zero state for an empty workflow list without double-fetching when info resolves namespace', async () => {
     jest.spyOn(services.clusterWorkflowTemplate, 'get').mockResolvedValue(makeTemplate());
     const listSpy = jest.spyOn(services.workflows, 'list');
     renderDetails();
     expect(await screen.findByText('No completed cluster workflow templates')).toBeInTheDocument();
-    await waitFor(() => expect(listSpy).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(services.info.getInfo).toHaveBeenCalledTimes(1));
+    expect(listSpy).toHaveBeenCalledTimes(1);
 });
 
 test('does not push history on first render and preserves namespace when closing the panel', async () => {

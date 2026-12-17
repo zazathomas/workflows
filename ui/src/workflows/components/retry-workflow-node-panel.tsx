@@ -51,8 +51,9 @@ export function RetryWorkflowNode(props: Props) {
             showReplaceWarning(notifications, retried);
             props.onRetrySuccess();
         } catch (err) {
-            submittingRef.current = false;
             setError(err);
+        } finally {
+            submittingRef.current = false;
             setIsSubmitting(false);
         }
     }

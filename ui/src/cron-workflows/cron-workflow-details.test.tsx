@@ -226,3 +226,24 @@ test('CronWorkflowEditor guards missing metadata and spec', async () => {
     fireEvent.click(screen.getByRole('tab', {name: 'MetaData'}));
     expect(screen.getByText('Name')).toBeInTheDocument();
 });
+
+test('prevents same-tick duplicate Submit requests on CronWorkflowDetails', async () => {
+    jest.spyOn(services.cronWorkflows, 'get').mockResolvedValue(makeCron());
+    let resolveSubmit: ((wf: any) => void) | undefined;
+    const submitSpy = jest.spyOn(services.workflows, 'submit').mockReturnValue(
+        new Promise(resolve => {
+            resolveSubmit = resolve;
+        })
+    );
+    renderDetails();
+    const submitButton = await screen.findByRole('button', {name: 'Submit'});
+    await waitFor(() => expect(submitButton).not.toBeDisabled());
+
+    submitButton.click();
+    submitButton.click();
+    expect(submitSpy).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+        resolveSubmit?.({metadata: {name: 'nightly-1', namespace: 'argo'}});
+    });
+});

@@ -9,8 +9,9 @@ import (
 )
 
 // maxLogBufferBytes bounds the log bytes a shared stream retains in memory.
-// When a long-running job exceeds it, the oldest bytes are dropped and the
-// stream generation advances so existing viewers rewind to the retained tail.
+// When a long-running job exceeds it, the oldest bytes are dropped and
+// baseOffset advances so caught-up viewers keep reading only new bytes while
+// viewers that fell behind the retained window rewind to baseOffset.
 const maxLogBufferBytes = 1 << 20
 
 type logStreamKey struct {
@@ -32,6 +33,7 @@ type sharedLogStream struct {
 	mu         sync.Mutex
 	viewers    int
 	data       []byte
+	baseOffset int64
 	generation uint64
 	finished   bool
 	closed     bool
@@ -118,16 +120,17 @@ func (s *sharedLogStream) wakeLocked() {
 }
 
 // appendDataLocked appends data to the shared log buffer while keeping it
-// bounded. Dropping the oldest bytes advances generation so viewers whose
-// position no longer maps to the buffer rewind to the retained tail.
+// bounded. Dropping the oldest bytes advances baseOffset rather than
+// generation so caught-up viewers only receive the newly appended bytes.
 func (s *sharedLogStream) appendDataLocked(data []byte) {
 	if len(data) == 0 {
 		return
 	}
 	if len(data) >= maxLogBufferBytes {
+		dropped := int64(len(s.data)) + int64(len(data)-maxLogBufferBytes)
 		tail := data[len(data)-maxLogBufferBytes:]
 		s.data = append(make([]byte, 0, len(tail)), tail...)
-		s.generation++
+		s.baseOffset += dropped
 		return
 	}
 	if overflow := len(s.data) + len(data) - maxLogBufferBytes; overflow > 0 {
@@ -135,23 +138,27 @@ func (s *sharedLogStream) appendDataLocked(data []byte) {
 		trimmed = append(trimmed, s.data[overflow:]...)
 		trimmed = append(trimmed, data...)
 		s.data = trimmed
-		s.generation++
+		s.baseOffset += int64(overflow)
 		return
 	}
 	s.data = append(s.data, data...)
 }
 
-func (s *sharedLogStream) snapshot(gen uint64, pos int) (chunk []byte, nextGen uint64, nextPos int, rewound bool, done bool, waitCh <-chan struct{}) {
+func (s *sharedLogStream) snapshot(gen uint64, pos int64) (chunk []byte, nextGen uint64, nextPos int64, rewound bool, done bool, waitCh <-chan struct{}) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.generation != gen {
 		rewound = true
 		gen = s.generation
-		pos = 0
+		pos = s.baseOffset
+	} else if pos < s.baseOffset {
+		rewound = true
+		pos = s.baseOffset
 	}
-	if pos < len(s.data) {
-		chunk = append([]byte(nil), s.data[pos:]...)
-		pos = len(s.data)
+	rel := int(pos - s.baseOffset)
+	if rel < len(s.data) {
+		chunk = append([]byte(nil), s.data[rel:]...)
+		pos = s.baseOffset + int64(len(s.data))
 	}
 	return chunk, gen, pos, rewound, s.finished || s.closed, s.notify
 }
@@ -207,6 +214,7 @@ func (s *sharedLogStream) run(
 			s.mu.Lock()
 			if rewound {
 				s.data = nil
+				s.baseOffset = 0
 				s.generation++
 			}
 			if len(data) > 0 {

@@ -107,7 +107,7 @@ export function ClusterWorkflowTemplateDetails({history, location, match}: Route
         return () => {
             cancelled = true;
         };
-    }, [name, namespace]);
+    }, [name]);
 
     useCollectEvent('openedClusterWorkflowTemplateDetails');
 
@@ -202,7 +202,7 @@ export function ClusterWorkflowTemplateDetails({history, location, match}: Route
             </>
             {template && (
                 <AccessibleSlidingPanel
-                    isShown={!!sidePanel}
+                    isShown={sidePanel === 'submit' || sidePanel === 'true' || sidePanel === 'trigger'}
                     variant={sidePanel === 'trigger' ? 'drawer' : 'modal'}
                     size={sidePanel === 'trigger' ? 'md' : 'lg'}
                     onClose={() => setSidePanel(undefined)}
@@ -210,19 +210,23 @@ export function ClusterWorkflowTemplateDetails({history, location, match}: Route
                     closeLabel='Close job panel'>
                     {sidePanel === 'trigger' && <TriggerPanel kind='ClusterWorkflowTemplate' namespace={namespace || ''} name={name} />}
                     {(sidePanel === 'submit' || sidePanel === 'true') && (
-                        <SubmitWorkflowPanel
-                            kind='ClusterWorkflowTemplate'
-                            namespace={namespace || ''}
-                            onNamespaceChange={setNamespace}
-                            name={name}
-                            entrypoint={template.spec?.entrypoint || ''}
-                            templates={template.spec?.templates || []}
-                            workflowParameters={template.spec?.arguments?.parameters || []}
-                            workflowArtifacts={template.spec?.arguments?.artifacts || []}
-                            templateAnnotations={template.metadata?.annotations}
-                            history={history}
-                            onCancel={() => setSidePanel(undefined)}
-                        />
+                        <>
+                            {(template.spec?.arguments?.artifacts || []).length > 0 && (
+                                <p role='note'>File uploads are not available for cluster workflow templates. The run will use the template’s configured input artifacts.</p>
+                            )}
+                            <SubmitWorkflowPanel
+                                kind='ClusterWorkflowTemplate'
+                                namespace={namespace || ''}
+                                onNamespaceChange={setNamespace}
+                                name={name}
+                                entrypoint={template.spec?.entrypoint || ''}
+                                templates={template.spec?.templates || []}
+                                workflowParameters={template.spec?.arguments?.parameters || []}
+                                templateAnnotations={template.metadata?.annotations}
+                                history={history}
+                                onCancel={() => setSidePanel(undefined)}
+                            />
+                        </>
                     )}
                 </AccessibleSlidingPanel>
             )}

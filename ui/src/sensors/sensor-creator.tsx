@@ -1,5 +1,5 @@
 import * as React from 'react';
-import {useEffect, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 
 import {ErrorNotice} from '../shared/components/error-notice';
 import {UploadButton} from '../shared/components/upload-button';
@@ -22,7 +22,8 @@ export function SensorCreator({namespace, onCreate}: {namespace: string; onCreat
     } = useEditableObject(exampleSensor(nsUtils.getNamespaceWithDefault(namespace)));
     const [error, setError] = useState<Error>();
     const [isSubmitting, setIsSubmitting] = useState(false);
-    const targetNamespace = nsUtils.getNamespaceWithDefault(sensor?.metadata?.namespace || namespace);
+    const submittingRef = useRef(false);
+    const targetNamespace = nsUtils.getNamespaceWithDefault(sensor?.metadata?.namespace?.trim() || namespace);
 
     useEffect(() => {
         if (edited || !namespace || !sensor) return;
@@ -39,7 +40,7 @@ export function SensorCreator({namespace, onCreate}: {namespace: string; onCreat
                 <div className='console-creator-bar__actions'>
                     <UploadButton
                         onUpload={(value: Sensor) => {
-                            if (!value || typeof value !== 'object') {
+                            if (!value || typeof value !== 'object' || Array.isArray(value)) {
                                 setError(new Error('Uploaded manifest must be an object'));
                                 return;
                             }
@@ -54,24 +55,26 @@ export function SensorCreator({namespace, onCreate}: {namespace: string; onCreat
                         disabled={isSubmitting}
                         aria-busy={isSubmitting}
                         onClick={async () => {
-                            if (isSubmitting) return;
+                            if (submittingRef.current || isSubmitting) return;
                             const name = sensor?.metadata?.name?.trim();
                             if (!name) {
                                 setError(new Error('Sensor name is required'));
                                 return;
                             }
+                            submittingRef.current = true;
                             setIsSubmitting(true);
                             setError(undefined);
                             try {
-                                const createNamespace = nsUtils.getNamespaceWithDefault(sensor?.metadata?.namespace || namespace);
+                                const createNamespace = nsUtils.getNamespaceWithDefault(sensor?.metadata?.namespace?.trim() || namespace);
                                 const newSensor = await services.sensor.create(
-                                    {...sensor, metadata: {...(sensor?.metadata || {}), name, namespace: sensor?.metadata?.namespace || createNamespace}},
+                                    {...sensor, metadata: {...(sensor?.metadata || {}), name, namespace: sensor?.metadata?.namespace?.trim() || createNamespace}},
                                     createNamespace
                                 );
                                 onCreate(newSensor);
                             } catch (err) {
                                 setError(err);
                             } finally {
+                                submittingRef.current = false;
                                 setIsSubmitting(false);
                             }
                         }}>
